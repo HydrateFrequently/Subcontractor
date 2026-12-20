@@ -1,8 +1,8 @@
 <Publish>
   <!-- Filled in after the first upload. Needed for every later one. -->
-  <ModId Value="" />
+  <ModId Value="173110" />
   <DisplayName Value="Subcontractor" />
-  <ShortDescription Value="Brings agentic interaction to Cities: Skylines II: an AI agent that looks at your city and builds in it, from a chat window in the game. Needs your own Claude Code and Python." />
+  <ShortDescription Value="Brings agentic interaction to Cities: Skylines II: an AI agent that looks at your city and builds in it, from a chat window in the game. Use your Claude plan or an API key." />
   <LongDescription>
 # Subcontractor
 
@@ -11,21 +11,27 @@ Subcontractor brings agentic interaction to Cities: Skylines II. Your imaginatio
 Select an area, type what you want, and the agent builds it: roads, zoning, services, districts, transit lines, terrain and more. It follows the game's own costs, unlocks and placement checks.
 
 ## Early version
-- Tested on Linux only. Windows may or may not work.
+- Played on Linux only so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
 - The newest parts are not fully proven in the game yet. Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
-## What you need
-- **Claude Code**, installed and logged in with your own account. The agent uses your own plan or credit.
-- **Python 3** with Tkinter. On Linux also PyGObject, for the tray icon.
+## Two ways to connect
+You choose. You need only one of them, and you can switch at any time.
+
+**With your Claude plan, no API key:** use the optional companion app that comes with the mod. It works through Claude Code, logged in with your own account, and counts towards your plan's limits. It needs Python 3.10 or newer with Tkinter (on Windows, the one from python.org has it), and on Linux also PyGObject for the tray icon.
+
+**With a Claude API key, nothing to install:** everything runs inside the game. You pay Anthropic for what you use. The window shows the cost, and the agent stops at 2 dollars per game start until you allow more.
 
 ## Setup
-1. Subscribe, start the game once, and load a city. The mod then puts its companion app in the folder `ModsData/CityMcp/app` of the game's user data.
+**With the companion app:**
+1. Subscribe and start the game once. The mod then puts the app in the folder `ModsData/CityMcp/app` of the game's user data.
 2. Linux: run `python3 citymcp_bridge.py --install` in that folder once, then open **Subcontractor** from your application menu. Windows: double-click `Subcontractor.pyw` in that folder.
-3. In the game, click **Agent**, then **Connect**. Compare the six digits in the game and in the app, and click **Allow**.
+3. In the game, click **Agent**, then **Connect app**. Compare the six digits in the game and in the app, and click **Allow**.
+
+**With an API key:** load a city, click **Agent**, then **Use API key**, and paste your key. The key is saved on your computer, not encrypted, so give it a workspace of its own with a monthly spend limit in the Claude Console.
 
 ## Good to know
-- This mod works with a program outside the game. The app runs only when you start it, and talks to the game on your own computer only.
-- Your prompts, and the city data that the agent reads, go to Anthropic through your own Claude Code.
+- With an API key, the game itself connects to Anthropic. The companion app is a program outside the game: it runs only when you start it, and talks to the game on your own computer only.
+- Your prompts, and the city data and map pictures that the agent reads, go to Anthropic.
 - The agent gets only the city tools: no shell and no files.
 - **Stay inside** keeps the agent in the area you selected. **Stop** ends its work. It can undo its own latest changes.
 - Your chats are saved on your computer only.
@@ -42,11 +48,11 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="0.1.0" />
+  <ModVersion Value="0.2.0" />
   <GameVersion Value="1.7.*" />
   <Dependency Id="74604" DisplayName="Anarchy" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
-  <Disclosure>Subcontractor lets an AI agent act in the game: it connects the game to the player's own Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="First version." />
+  <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key or Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
+  <ChangeLog Value="New: you can also connect with a Claude API key, with nothing to install. It shows the cost and stops at a spending limit. The companion app stays, for playing with your Claude plan." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

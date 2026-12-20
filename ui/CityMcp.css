@@ -23,3 +23,6 @@
 .citymcp-tool { opacity: 0.55; margin-top: -6rem; }
 .citymcp-next { justify-content: space-between; align-items: center; padding: 0 12rem 4rem 12rem; opacity: 0.85; }
 .citymcp-cut { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.citymcp-cost { opacity: 0.55; }
+.citymcp-col { display: flex; flex-direction: column; flex: 0 0 auto; }
+.citymcp-key { width: 420rem; margin: 8rem 0; }

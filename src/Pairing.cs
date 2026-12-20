@@ -273,6 +273,33 @@ namespace CityMcp
             return found != null;
         }
 
+        /// <summary>A session for the agent inside the game. Its token hash is random, so nothing can log in to it from outside.</summary>
+        internal static CancellationToken Local()
+        {
+            var gone = new List<Session>();
+            var s = new Session { id = Hex(Random(32)), hash = Random(32), proofKey = Random(32), born = Now, used = Now };
+            lock (s_Lock)
+            {
+                while (s_Sessions.Count >= MaxSessions) { gone.Add(s_Sessions[0]); s_Sessions.RemoveAt(0); }
+                s_Sessions.Add(s);
+                Forget();
+            }
+            End(gone);
+            Chat.Touch();
+            return s.life.Token;
+        }
+
+        /// <summary>Keeps that session from becoming idle, and gives the token that Stop cancels. False: it has ended.</summary>
+        internal static bool Use(CancellationToken life, out CancellationToken work)
+        {
+            lock (s_Lock)
+                foreach (var s in s_Sessions) if (s.life.Token == life) { s.born = s.used = Now; work = s.work.Token; return true; }
+            work = new CancellationToken(true);
+            return false;
+        }
+
+        internal static bool Use(CancellationToken life) => Use(life, out var unused);
+
         /// <summary>Ends the running tool calls of all clients and refuses new ones until ResumeWork. They stay connected.</summary>
         public static void StopWork()
         {

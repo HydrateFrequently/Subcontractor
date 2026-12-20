@@ -1,12 +1,20 @@
 # Login and secrets
 
-The mod and the bridge write no code, token or key to disk or to a log. They live in memory and end with the game or the bridge.
+The mod and the bridge write no pairing code, session token or session key to disk or to a log. They live in memory and end with the game or the bridge. An API key that you enter is saved, see below.
 The optional job log (`jobLogs`, off by default) writes your prompts, the tool calls, the answers and pictures of your game screen to `ModsData/CityMcp/jobs`, unencrypted. It holds no code or token. Look at the pictures before you share them.
 Things that are **not** covered by that sentence: Claude Code keeps its own login file and its own chat transcripts (see below).
 
+## Your API key
+Only when you choose **Use API key**:
+- The key is saved in `ModsData/CityMcp/api-key.txt`, **not encrypted**. Every program and every mod that runs under your user name can read it. Give the key a workspace of its own with a monthly spend limit, and an expiry date. **Forget key** deletes the file; delete the key in the Claude Console too when it may have leaked.
+- The game sends it only to `https://api.anthropic.com`, and does not follow redirects. It is not in the log, the chat, the job log or the state of the window. A prompt that holds a key is not sent or saved.
+- Your prompts, a selected area, the results of the city tools and pictures of the map go to Anthropic.
+- This agent runs inside the game and has the city tools only. Stop and Disconnect work as below. It has no pairing, because nothing outside the game is let in.
+- The spending limit is checked before each request with list prices. It is a brake, not a guarantee: the limit in the Claude Console is the one that counts.
+
 ## Pairing
 It works like pairing a phone with Bluetooth: both sides show the same digits, and you confirm.
-1. The player clicks **Connect**. For two minutes one program may ask.
+1. The player clicks **Connect app**. For two minutes one program may ask.
 2. The bridge sends a SHA-256 hash of its public key and a random number. The game answers with its own public key and random number. Then the bridge sends the values it had hashed.
 3. Both compute a shared key with Diffie-Hellman in the group ffdhe3072. The key never goes over the connection, so recording the traffic does not give it away.
 4. Both show six digits, made from everything that was exchanged. A program in between has a different exchange with each side, so the digits differ. Because of the hash in step 2 it cannot pick values until they fit: each try has one chance in a million. The app waits longer after each try, so there are at most about seven tries per Connect.
@@ -68,4 +76,4 @@ Earlier test builds could store a Claude login in the system keyring. That optio
 - On Linux, a program that runs under your own user name while the game runs could still take the game's port first and pose as the game to the app. Then the game shows no digits, but the app says it is connected. Such a program could normally start Claude Code by itself anyway, unless it is in a sandbox.
 - Any program on this computer can still be a nuisance: it can ask at the same time as the bridge so that both are refused, or open connections very fast. It gets no access that way, and the window says when two programs asked.
 - Programs with the right to capture loopback traffic (root, or a tool like Wireshark set up for your user) can read a session's traffic and its token, because the traffic after pairing is not encrypted.
-- The security tests so far were made by AI agents on Linux. No person has audited this, and Windows is not tested.
+- The security tests so far were made by AI agents on Linux. No person has audited this. On Windows, the app was tested in Wine only.

@@ -59,6 +59,8 @@ namespace CityMcp
         {
             text = (text ?? "").Trim();
             if (text.Length == 0) return;
+            // Before anything is stored, logged or sent.
+            if (Direct.HasKey(text)) { Note("That prompt holds an API key, so it was not sent. Click Connect to enter a key."); return; }
             if (text.Length > MaxPrompt) text = text.Substring(0, MaxPrompt);
             JObject sent;
             lock (s_Lock)
@@ -289,7 +291,7 @@ namespace CityMcp
         public static string Snapshot(bool connected)
         {
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { connected, clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
+                return JsonConvert.SerializeObject(new { connected, api = Direct.State, clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
         }
     }
 }

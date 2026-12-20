@@ -29,7 +29,7 @@ namespace CityMcp
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
         public static Action<string, JObject, JObject, long> Called;
 
-        private const string Instructions =
+        internal const string Instructions =
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
             "Find exact prefab names with search_prefabs before building. Look at the area with query_area first, and use dry_run for anything large. " +
@@ -60,7 +60,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.1.0" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.2.0" },
                         ["instructions"] = Instructions
                     });
                 case "ping": return Ok(id, new JObject());
@@ -76,14 +76,23 @@ namespace CityMcp
                         }))
                     });
                 case "tools/call":
-                    if (!s_Tools.TryGetValue(Json.Str(p["name"]) ?? "", out var tool)) return Err(id, -32602, "unknown tool");
-                    var args = p["arguments"] as JObject ?? new JObject();
-                    var age = System.Diagnostics.Stopwatch.StartNew();
-                    var answer = Call(tool, args, work, gone);
-                    Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds);
-                    return Ok(id, answer);
+                    if (!s_Tools.ContainsKey(Json.Str(p["name"]) ?? "")) return Err(id, -32602, "unknown tool");
+                    return Ok(id, Run(Json.Str(p["name"]), p["arguments"] as JObject ?? new JObject(), work, gone));
                 default: return Err(id, -32601, "method not found");
             }
+        }
+
+        /// <summary>The tools in the form of the Claude API.</summary>
+        internal static JArray ApiTools() => new JArray(s_Tools.Values.Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
+
+        /// <summary>Runs a tool by name and reports it to the job log.</summary>
+        internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone)
+        {
+            if (!s_Tools.TryGetValue(name, out var tool)) return new JObject { ["content"] = new JArray(Text("unknown tool")), ["isError"] = true };
+            var age = System.Diagnostics.Stopwatch.StartNew();
+            var answer = Call(tool, args, work, gone);
+            Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds);
+            return answer;
         }
 
         /// <summary>

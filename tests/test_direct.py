@@ -1,0 +1,101 @@
+"""The agent inside the mod against a fake Claude API. No network, no key, no cost. python3 tests/test_direct.py stub.exe"""
+import json, os, pathlib, socket, subprocess, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+KEY = "sk-ant-" + "api03-" + "x" * 40; bad = 0; seen, heads, plan, models = [], [], [], []; hits = {"redirect": 0}
+def ok(name, cond, extra=""):
+    global bad
+    print(("ok   " if cond else "FAIL ") + name, "" if cond else extra); bad += not cond
+def ev(t, **k): return {"type": t, **k}
+def text(i, *parts): return [ev("content_block_start", index=i, content_block={"type": "text", "text": ""})] + [ev("content_block_delta", index=i, delta={"type": "text_delta", "text": p}) for p in parts] + [ev("content_block_stop", index=i)]
+def think(i, note): return [ev("content_block_start", index=i, content_block={"type": "thinking", "thinking": "", "signature": ""}), ev("content_block_delta", index=i, delta={"type": "thinking_delta", "thinking": note}), ev("content_block_delta", index=i, delta={"type": "signature_delta", "signature": "SIG"}), ev("content_block_stop", index=i)]
+def tool(i, name, args, id):
+    j = json.dumps(args); h = len(j) // 2
+    return [ev("content_block_start", index=i, content_block={"type": "tool_use", "id": id, "name": name, "input": {}})] + [ev("content_block_delta", index=i, delta={"type": "input_json_delta", "partial_json": p}) for p in (j[:h], j[h:])] + [ev("content_block_stop", index=i)]
+def reply(*blocks, stop="end_turn", inp=1000, out=100, read=0, write=0):
+    return [ev("message_start", message={"usage": {"input_tokens": inp, "cache_read_input_tokens": read, "cache_creation_input_tokens": write, "output_tokens": 1}}), ev("ping")] + sum(blocks, []) + [ev("message_delta", delta={"stop_reason": stop}, usage={"output_tokens": out}), ev("message_stop")]
+class Api(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def send(self, code, o, **h):
+        d = json.dumps(o).encode(); self.send_response(code); self.send_header("Content-Length", str(len(d)))
+        for k, v in h.items(): self.send_header(k.replace("_", "-"), v)
+        self.end_headers(); self.wfile.write(d)
+    def do_GET(self):
+        if self.path == "/elsewhere": hits["redirect"] += 1; return self.send(200, {})
+        models.append(self.path)
+        if self.headers.get("x-api-key") == KEY: self.send(200, {"id": "m"})
+        elif "redirect" in (self.headers.get("x-api-key") or ""): self.send(302, {}, Location="/elsewhere")
+        else: self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"])); seen.append(json.loads(raw)); heads.append(dict(self.headers)); step = plan.pop(0) if plan else reply(text(0, "unplanned"))
+        if isinstance(step, tuple): return self.send(*step[:2], **(step[2] if len(step) > 2 else {}))
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
+        try:
+            for e in step:
+                if callable(e): e(); continue
+                self.wfile.write(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode()); self.wfile.flush()
+        except OSError: pass
+api = ThreadingHTTPServer(("127.0.0.1", 0), Api); api.daemon_threads = True; threading.Thread(target=api.serve_forever, daemon=True).start()
+with socket.socket() as f: f.bind(("127.0.0.1", 0)); port = f.getsockname()[1]
+d = pathlib.Path(tempfile.mkdtemp()); errs = open(d / "err", "w+")
+game = subprocess.Popen(["mono", sys.argv[1], str(port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errs, text=True, env={**os.environ, "MOD_DIR": str(d), "CHAT_LOGS": str(d / "chats"), "CLAUDE_API": f"http://127.0.0.1:{api.server_port}"})
+assert game.stdout.readline().strip() == "ready"
+def cmd(s="show"): game.stdin.write(s + "\n"); game.stdin.flush(); return json.loads(game.stdout.readline())
+def until(f, sec=10):
+    end = time.time() + sec
+    while time.time() < end:
+        s = cmd()
+        if f(s): return s
+        time.sleep(0.02)
+    return cmd()
+def run(text, *steps):
+    """Sends a prompt and waits for its end. Gives the new messages and the requests."""
+    plan[:] = steps; n, q = len(cmd()["messages"]), len(seen); cmd("send " + text); s = until(lambda s: not s["busy"])
+    return [(m["role"], m["text"]) for m in s["messages"][n:]], seen[q:], s
+def roles(ms, r): return [t for k, t in ms if k == r]
+try:
+    s = cmd(); ok("no key at the start", not s["api"]["key"] and not s["api"]["on"], s["api"])
+    cmd("key hello"); ok("something else is not taken as a key", "not a Claude API key" in cmd()["messages"][-1]["text"] and not models)
+    cmd("key sk-ant-" + "admin01-" + "y" * 40); ok("an Admin key is refused", "Admin key" in cmd()["messages"][-1]["text"] and not models)
+    cmd("key sk-ant-" + "wrong-" + "z" * 40); s = until(lambda s: "not accepted" in s["messages"][-1]["text"]); ok("a wrong key is refused and not saved", "not accepted" in s["messages"][-1]["text"] and not s["connected"] and not (d / "api-key.txt").exists(), s)
+    cmd("key sk-ant-" + "redirect-" + "z" * 40); until(lambda s: "302" in s["messages"][-1]["text"]); ok("the key does not follow a redirect", hits["redirect"] == 0 and "302" in cmd()["messages"][-1]["text"])
+    cmd("key " + KEY); s = until(lambda s: s["connected"]); ok("a good key connects and is saved", s["connected"] and s["api"]["on"] and (d / "api-key.txt").read_text() == KEY, s)
+    ok("the window never gets the key", KEY not in json.dumps(s))
+    cmd("sel"); ms, rq, s = run("Look at the city", reply(think(0, "Looking first."), tool(1, "get_city", {}, "t1"), tool(2, "fail", {"name": "Small Road", "lanes": 2}, "t2"), stop="tool_use", write=8000), reply(text(0, "It is ", "Testville."), read=9000))
+    ok("it answers with tools", roles(ms, "agent") == ["Looking first.", "It is Testville."] and sorted(roles(ms, "tool")) == ["fail: Small Road, lanes 2 - failed: expected failure", "get city"] and not roles(ms, "error"), ms)
+    a, b = rq; ok("the request is right", a["model"] == "claude-opus-5-5" and a["stream"] and a["thinking"] == {"type": "adaptive", "display": "updates"} and a["output_config"] == {"effort": "medium"} and a["system"][0]["cache_control"] and "tool_choice" not in a and all(set(t) == {"name", "description", "input_schema"} for t in a["tools"]), {k: v for k, v in a.items() if k != "tools"})
+    ok("the headers are right", heads[0].get("x-api-key") == KEY and heads[0].get("anthropic-version") == "2026-10-21" and heads[0].get("anthropic-beta") == "thinking-display-updates-2026-08-18", list(heads[0]))
+    ok("the selected area goes along", a["messages"][0]["content"][0]["text"].startswith("[Selected area: {"), a["messages"]); cmd("unsel")
+    ok("its thinking goes back unchanged", b["messages"][1]["content"][0] == {"type": "thinking", "thinking": "Looking first.", "signature": "SIG"}, b["messages"][1])
+    res = b["messages"][2]["content"]; ok("all results go back together", [r["tool_use_id"] for r in res] == ["t1", "t2"] and "Testville" in res[0]["content"][0]["text"] and res[1].get("is_error") and "is_error" not in res[0], res)
+    ok("the cost is right", roles(ms, "cost") == ["19k tokens in, 200 out, about $0.05. This session: $0.05"], roles(ms, "cost"))  # 2000*4 + 8000*5 + 9000*.2 + 200*20 = 53,800 / 1M
+    old = b["messages"]; ms, rq, s = run("And now a picture", reply(tool(0, "image", {}, "t3"), stop="tool_use"), reply(text(0, "Nice."))); pre = rq[0]["messages"]
+    ok("the earlier chat is never changed", pre[:len(old)] == old and rq[0]["tools"] == a["tools"] and rq[0]["system"] == a["system"] and "past" not in json.dumps(pre[-1]), pre)
+    ok("a picture goes back as one", rq[1]["messages"][-1]["content"][0]["content"][0] == {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AQID"}}, rq[1]["messages"][-1])
+    over = (529, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}); ms, rq, s = run("busy", over, (429, {"type": "error", "error": {"type": "rate_limit_error", "message": "slow"}}, {"Retry_After": "3"}), reply(text(0, "Here."))); ok("a busy API is asked again", len(rq) == 3 and roles(ms, "agent") == ["Here."] and not roles(ms, "error"), ms)
+    ms, rq, s = run("still busy", *[over] * 6); ok("but not for ever", len(rq) == 4 and "Overloaded" in roles(ms, "error")[0], (len(rq), ms))
+    ms, rq, s = run("poor", (400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low"}})); ok("no credit is said once", len(rq) == 1 and "credit balance" in roles(ms, "error")[0], ms)
+    ok("after a failure the next prompt says so", seen[-1]["messages"][-1]["content"][0]["text"].startswith("[The work on the message before"), seen[-1]["messages"][-1])
+    cut = reply(text(0, "Half an ans"))[:-3]; ms, rq, s = run("cut", cut); ok("a broken answer is not shown twice", len(rq) == 1 and roles(ms, "agent") == ["Half an ans"] and "broke" in roles(ms, "error")[0], (len(rq), ms))
+    ms, rq, s = run("silent", [lambda: time.sleep(2.5)], reply(text(0, "Back."))); ok("a silent API is asked again", len(rq) == 2 and roles(ms, "agent") == ["Back."], (len(rq), ms))
+    ms, rq, s = run("long", reply(text(0, "a"), tool(1, "get_city", {}, "t9")[:-2], stop="max_tokens")); ok("a cut off tool call is not run", not roles(ms, "tool") and "cut off" in roles(ms, "error")[0], ms)
+    ms, rq, s = run("next", reply(text(0, "Fine."))); ok("and not kept", "t9" not in json.dumps(rq[0]["messages"]) and roles(ms, "agent") == ["Fine."], ms)
+    ms, rq, s = run("declined", reply(stop="refusal")); ok("a refusal is said", "declined" in roles(ms, "error")[0], ms)
+    ms, rq, s = run("strange", [ev("content_block_delta", index=7, delta={"type": "text_delta", "text": "x"})], reply(text(0, "Good."))); ok("a strange answer does no harm", roles(ms, "agent") == ["Good."], ms)
+    gate = threading.Event(); plan[:] = [reply(tool(0, "steps", {}, "t5"), stop="tool_use")]; before = cmd()["steps"]; cmd("send work"); until(lambda s: s["steps"] > before + 2); cmd("stop"); s = until(lambda s: not s["busy"], 5); done = s["steps"]; time.sleep(0.4)
+    ok("Stop ends a running tool", not s["busy"] and s["messages"][-1]["text"] == "Stopped." and cmd()["steps"] <= done + 1 and s["connected"], s["messages"][-2:])
+    ms, rq, s = run("go", reply(text(0, "Ok."))); last = rq[0]["messages"]; ok("a stopped call still has its answer", last[-2]["content"][0]["tool_use_id"] == "t5" and last[-2]["content"][0]["is_error"] and "ended early" in last[-1]["content"][0]["text"], last[-2:])
+    plan[:] = [reply(text(0, "One "))[:4] + [lambda: gate.wait(20)]]; cmd("send talk"); until(lambda s: s["messages"][-1]["role"] == "agent"); t = time.time(); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("Stop ends an answer at once", time.time() - t < 1 and s["messages"][-1]["text"] == "Stopped.", (time.time() - t, s["messages"][-2:])); gate.set()
+    n = len(seen); cmd("send my key is " + KEY); s = cmd(); ok("a key in the chat is not sent", len(seen) == n and not s["busy"] and "holds an API key" in s["messages"][-1]["text"] and KEY not in json.dumps(s), s["messages"][-1])
+    cmd("model"); ms, rq, s = run("cheap", reply(text(0, "Hi."), inp=0, out=100000)); ok("the other model, with its own price", rq[0]["model"] == "claude-sonnet-5-5" and "about $1.00" in roles(ms, "cost")[0] and s["api"]["model"] == "Sonnet 5.5", ms); cmd("model")
+    ms, rq, s = run("dear", reply(tool(0, "get_city", {}, "t6"), stop="tool_use", out=60000), reply(text(0, "never"))); ok("the spending limit stops it", len(rq) == 1 and "spending limit of $2.00" in roles(ms, "error")[0] and s["api"]["full"], (len(rq), ms))
+    ms, rq, s = run("again"); ok("and the next prompt", len(rq) == 0 and s["api"]["full"], (len(rq), ms))
+    plan[:] = [reply(text(0, "Done."))]; n = len(seen); cmd("more"); s = until(lambda s: not s["busy"] and len(seen) > n); ok("Allow more goes on", any(m["text"] == "Done." for m in s["messages"][-3:]) and not s["api"]["full"], s["messages"][-4:])
+    cmd("clear"); ms, rq, s = run("fresh", reply(text(0, "New."))); ok("Clear starts over", len(rq[0]["messages"]) == 1 and rq[0]["messages"][0]["content"][0]["text"] == "fresh", rq[0]["messages"])
+    cmd("limit 100"); run("big", reply(text(0, "Big."), inp=160000)); ms, rq, s = run("after", reply(text(0, "Small."))); t = rq[0]["messages"]; ok("a long chat goes on from its text", len(t) == 1 and t[0]["content"][0]["text"].startswith("[Earlier in this chat:]") and "Agent: Big." in t[0]["content"][0]["text"] and t[0]["content"][0]["text"].endswith("after"), t)
+    plan[:] = [reply(tool(0, "steps", {}, "t7"), stop="tool_use")]; before = cmd()["steps"]; cmd("send work"); until(lambda s: s["steps"] > before + 1); cmd("revoke"); s = until(lambda s: not s["connected"] and not s["api"]["on"]); ok("Disconnect ends all", not s["connected"] and not s["busy"] and s["clients"] == 0 and not s["api"]["on"], s)
+    cmd("api"); s = until(lambda s: s["connected"]); ms, rq, s = run("back", reply(text(0, "Here again."))); ok("the saved key connects again", s["api"]["on"] and roles(ms, "agent") == ["Here again."], ms)
+    cmd("forget"); s = until(lambda s: not s["connected"]); ok("Forget key deletes it and disconnects", not (d / "api-key.txt").exists() and not s["api"]["key"] and not s["connected"], s["api"])
+    cmd("flush"); errs.flush(); everything = "".join(p.read_text() for p in d.rglob("*") if p.is_file()); ok("the key is in no log and no chat", KEY not in everything and len(list((d / "chats").iterdir())) > 0); e = (d / "err").read_text(); ok("no unexpected errors", "Exception" not in e, e[-800:])
+finally: game.kill()
+print("failures:", bad); sys.exit(bool(bad))

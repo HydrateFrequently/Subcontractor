@@ -5,7 +5,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>CityMcp</AssemblyName>
     <RootNamespace>CityMcp</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
@@ -18,7 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
-    <Reference Include="Game;Colossal.Core;Colossal.Logging;Colossal.IO.AssetDatabase;Colossal.UI.Binding;Colossal.UI;Colossal.Localization;Colossal.Mathematics;Colossal.Collections;Colossal.PSI.Common;Newtonsoft.Json;netstandard;System.Numerics;Unity.Burst;Unity.Collections;Unity.Entities;Unity.Mathematics;Unity.InputSystem;UnityEngine.CoreModule;UnityEngine.ImageConversionModule;UnityEngine.ScreenCaptureModule;Colossal.AssetPipeline;Unity.RenderPipelines.Core.Runtime;Cinemachine">
+    <Reference Include="Game;Colossal.Core;Colossal.Logging;Colossal.IO.AssetDatabase;Colossal.UI.Binding;Colossal.UI;Colossal.Localization;Colossal.Mathematics;Colossal.Collections;Colossal.PSI.Common;Newtonsoft.Json;netstandard;System.Numerics;Unity.Burst;Unity.Collections;Unity.Entities;Unity.Mathematics;Unity.InputSystem;UnityEngine.CoreModule;System.Net.Http;UnityEngine.ImageConversionModule;UnityEngine.ScreenCaptureModule;Colossal.AssetPipeline;Unity.RenderPipelines.Core.Runtime;Cinemachine">
       <Private>false</Private>
     </Reference>
   </ItemGroup>

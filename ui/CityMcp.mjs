@@ -3,7 +3,7 @@
  *
  * Id: CityMcp
  * Author: CityMcp
- * Version: 0.1.0
+ * Version: 0.2.0
  * Dependencies: 
  */
 const React = window.React;
@@ -81,6 +81,10 @@ function Window({ onClose }) {
   };
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
+  const api = s.api || {};
+  const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
+  React.useEffect(() => { if (s.connected) setKey(null); }, [s.connected]);
+  const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
   const status = !s.connected ? "" : s.busy && s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
 
   return h("div", { className: "citymcp-window" },
@@ -110,7 +114,20 @@ function Window({ onClose }) {
           act("Allow", () => trigger(G, "allow", s.digits)),
           act("No", () => trigger(G, "cancel"))))
       : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
-      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app, then click Connect."), act(s.clients ? "Connect chat" : "Connect", () => trigger(G, "connect"))) : null,
+      : key_ !== null ? h("div", { className: "citymcp-pair" },
+        h("div", null, "Paste your Claude API key. You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
+        h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-ant-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
+        h("div", { className: "citymcp-row" }, act("Save and connect", keyDone), act("Cancel", () => setKey(null))))
+      : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Checking the API key..."))
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Use an API key, or open the Subcontractor app to use your Claude plan."),
+        h("div", { className: "citymcp-col" },
+          act(s.clients ? "Connect chat" : "Connect app", () => trigger(G, "connect")),
+          act(api.key ? "Use saved key" : "Use API key", () => api.key ? trigger(G, "api") : setKey("")),
+          api.key ? act("Forget key", () => trigger(G, "forget")) : null)) : null,
+    api.on ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
+      h("div", { className: "citymcp-row" },
+        api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null,
+        s.busy ? null : act("Change model", () => trigger(G, "model")))) : null,
     s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Other programs with access: " + (s.clients - 1))) : null,
     s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
       h("div", { className: "citymcp-row" },

@@ -1,22 +1,26 @@
-# Subcontractor 0.1.0
+# Subcontractor 0.2.0
 
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
-**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain) are tested outside the game only. Windows is not tested. Use a city you can afford to lose.
+**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain) are tested outside the game only. It has not run on a real Windows PC yet. Use a city you can afford to lose.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
 ## Use
-1. There is no ready-made download yet, so build it on Linux with the .NET SDK: `./build.sh --install` makes `dist/CityMcp` and copies it to the game's `Mods` folder. Then start the game.
-2. Linux: run `python3 bridge/citymcp_bridge.py --install` once. It puts a **Subcontractor** icon in your application menu; add `--autostart` to start it at every login. Open the icon.
-   Windows (not tested yet): double-click `bridge/Subcontractor.pyw`. It needs Python.
-3. In the game, click **Agent**, then **Connect**. The game and the Subcontractor app show the same six digits. Compare them and click **Allow**. You do this once per game start. On Windows, confirm the digits in the app too.
+1. Subscribe to **Subcontractor** on Paradox Mods (id 173110), start the game and load a city. The mod puts its companion app in `ModsData/CityMcp/app` in the game's user data.
+   Developers: `./build.sh` builds `dist/CityMcp`, and `./publish.sh` uploads it. `./build.sh --install` copies it to the local `Mods` folder instead; do not use that together with the subscribed mod, or the game loads two copies.
+2. Choose how the agent connects:
+   - **API key:** nothing to install. Make a key for the Claude API in the Claude Console, in a workspace of its own with a monthly spend limit. In the game, click **Agent**, then **Use API key**, and paste it. You pay for the use. The window shows the cost, and the agent stops at 2 dollars per game start until you allow more (`spendLimitUsd` in `ModsData/CityMcp/config.json`, 0 is no limit). An answer that is already running is finished, so the cost can go a little over. The shown cost is calculated from list prices; the Claude Console has the real one. **Change model** switches between Opus and the cheaper Sonnet.
+   - **Subcontractor app:** uses your Claude plan through Claude Code. Go on with step 3.
+3. Linux: in that `app` folder, run `python3 citymcp_bridge.py --install` once. With Steam's Proton, the game's user data is usually in `~/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II`. It puts a **Subcontractor** icon in your application menu; add `--autostart` to start it at every login. Open the icon.
+   Windows: install Python from python.org, then double-click `Subcontractor.pyw` in that folder. Tested with Python for Windows in Wine, not yet on a real Windows PC.
+4. In the game, click **Agent**, then **Connect app**. The game and the Subcontractor app show the same six digits. Compare them and click **Allow**. You do this once per game start. On Windows, confirm the digits in the app too.
    The app uses your own Claude Code. Claude gets only the city tools: no shell, no files.
    The app is a small window with its status, the digits, the current prompt and **Stop**. Closing it leaves the app running in the tray.
    To end the app, right-click the tray icon and choose **Exit**, or run the bridge with `--quit`. On a desktop without tray icons, the window has an **Exit** button and closing only minimizes it.
-   The window needs Tkinter (on some Linux systems a separate package), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
-4. To use the city tools in normal Claude Code (Linux), run `python3 bridge/citymcp_bridge.py --terminal` instead. Read [SECURITY.md](SECURITY.md) first.
+   The app needs Python 3.10 or newer. The window needs Tkinter (on some Linux systems a separate package; the one from python.org has it), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
+5. To use the city tools in normal Claude Code (Linux), run `python3 citymcp_bridge.py --terminal` in the `app` folder instead. Read [SECURITY.md](SECURITY.md) first.
 
 Login details are in [SECURITY.md](SECURITY.md).
 
@@ -97,7 +101,7 @@ The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData
 Points on the way of a transit line, choice of vehicle models, painting of natural resources, and the map editor.
 
 ## Build and test
-`./build.sh` compiles with no Unity editor. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
+`./build.sh` compiles with no Unity editor. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
 
 ## License
 GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`.

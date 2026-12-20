@@ -166,7 +166,7 @@ class LinuxTray(Tray):
 
 
 class WindowsTray(Tray):
-    """Shell_NotifyIcon with a hidden window. Not tested on Windows yet."""
+    """Shell_NotifyIcon with a hidden window. Tested in Wine only, see tests/test_windows.py."""
 
     def work(self):
         import ctypes as c

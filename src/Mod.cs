@@ -25,6 +25,11 @@ namespace CityMcp
         /// <summary>City money per US cent of AI cost.</summary>
         public int hardmodeRate = 10000;
 
+        /// <summary>For the agent that uses an API key. See Direct.Models.</summary>
+        public string model = "claude-opus-5-5";
+        /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
+        public double spendLimitUsd = 2;
+
         public static string Dir => Path.Combine(EnvPath.kUserDataPath, "ModsData", "CityMcp");
 
         public static Config Load()
@@ -39,9 +44,16 @@ namespace CityMcp
             c.frameBudgetMs = c.frameBudgetMs >= 0.1f && c.frameBudgetMs <= 50f ? c.frameBudgetMs : 2f; // also replaces NaN
             c.hardmodeRate = Math.Min(Math.Max(0, c.hardmodeRate), 10000000);
             c.backupIdleMinutes = Math.Max(1, c.backupIdleMinutes);
-            // Rewriting also removes the token that version 0.1.0 test builds kept in this file.
-            File.WriteAllText(file, JsonConvert.SerializeObject(c, Formatting.Indented));
+            if (!(c.spendLimitUsd >= 0 && c.spendLimitUsd <= 1000)) c.spendLimitUsd = 2; // also replaces NaN
+            if (Array.FindIndex(Direct.Models, m => m.id == c.model) < 0) c.model = Direct.Models[0].id;
+            c.Save(); // also removes the token that version 0.1.0 test builds kept in this file
             return c;
+        }
+
+        public void Save()
+        {
+            try { File.WriteAllText(Path.Combine(Dir, "config.json"), JsonConvert.SerializeObject(this, Formatting.Indented)); }
+            catch (Exception e) { Mod.log.Warn("config.json cannot be written: " + e.Message); }
         }
     }
 
@@ -65,6 +77,7 @@ namespace CityMcp
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
             Chat.FindOld();
+            Direct.Load();
             try
             {
                 if (Game.SceneFlow.GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
@@ -73,7 +86,7 @@ namespace CityMcp
             catch (Exception e) { log.Warn("The Subcontractor app was not copied: " + e.Message); }
             m_Server = new HttpServer(config);
             m_Server.Start();
-            log.Info("Subcontractor (CityMcp) 0.1.0 loaded");
+            log.Info("Subcontractor (CityMcp) 0.2.0 loaded");
         }
 
         public void OnDispose()

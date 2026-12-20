@@ -81,10 +81,22 @@ def executable(name):
     path = shutil.which(name)
     if not path and os.path.basename(name) == name:
         # An icon does not get the PATH of your shell.
-        path = shutil.which(name, path=os.pathsep.join(str(Path.home() / p) for p in (".local/bin", ".claude/local", ".npm-global/bin")) + os.pathsep + "/usr/local/bin")
+        more = [str(Path.home() / p) for p in (".local/bin", ".claude/local", ".npm-global/bin")]
+        more += [os.path.join(os.environ.get("APPDATA") or Path.home(), "npm")] if os.name == "nt" else ["/usr/local/bin"]
+        path = shutil.which(name, path=os.pathsep.join(more))
     if not path:
         sys.exit(f"{name} was not found. Give its path with --claude.")
     return os.path.abspath(path)
+
+
+# Windows opens a console window for every console program that a program without one starts.
+HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+def kill_tree(pid):
+    """Windows: ends a program and everything it started."""
+    tool = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+    subprocess.run([tool, "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=10, **HIDDEN)
 
 
 def suspicious(port):
@@ -499,7 +511,7 @@ class Agent:
     def __init__(self, game, args):
         self.game, self.args = game, args
         self.claude = executable(args.claude)
-        self.home = tempfile.TemporaryDirectory(prefix="citymcp-")  # private and empty
+        self.home = tempfile.TemporaryDirectory(prefix="citymcp-", ignore_cleanup_errors=True)  # private and empty; Windows keeps it while a program still ends in it
         self.session, self.proc = None, None
         self.doing = ""  # the city tool in use, for the window
         self.number = 0  # of the last piece of a reply
@@ -573,8 +585,7 @@ class Agent:
             if os.name == "posix":
                 os.killpg(p.pid, signal.SIGKILL if hard else signal.SIGTERM)
             elif p.poll() is None:
-                tool = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
-                subprocess.run([tool, "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=10)
+                kill_tree(p.pid)
         except (OSError, subprocess.SubprocessError):
             pass  # already gone
 
@@ -607,7 +618,7 @@ class Agent:
                     p = None
                 else:
                     self.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name,
-                                                     start_new_session=True)
+                                                     start_new_session=True, **HIDDEN)
             if not p:
                 return self.game.event("error", "Stopped.")
             try:
@@ -904,6 +915,8 @@ def quit_other():
             args = []
         if not any(os.path.basename(a) == os.path.basename(__file__).encode() for a in args):
             sys.exit("Subcontractor is just starting or ending. Try again.")
+    if os.name == "nt":
+        return kill_tree(int(pid))  # there is no signal that lets it end Claude Code by itself
     os.kill(int(pid), signal.SIGTERM)
 
 
