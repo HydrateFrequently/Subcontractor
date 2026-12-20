@@ -86,7 +86,7 @@ namespace CityMcp
             catch (Exception e) { log.Warn("The Subcontractor app was not copied: " + e.Message); }
             m_Server = new HttpServer(config);
             m_Server.Start();
-            log.Info("Subcontractor (CityMcp) 0.2.0 loaded");
+            log.Info("Subcontractor (CityMcp) 0.2.1 loaded");
         }
 
         public void OnDispose()

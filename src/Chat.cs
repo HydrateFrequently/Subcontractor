@@ -42,6 +42,8 @@ namespace CityMcp
         /// <summary>For the job log: a prompt was sent, and it ended (how, reply).</summary>
         public static Action<JObject> Started;
         public static Action<string, string> Ended;
+        /// <summary>What can be built now, see City.Catalog. Null when it is not known.</summary>
+        public static Func<JObject> Catalog;
 
         private static string Reply() // all that the agent wrote since the last prompt
         {
@@ -62,7 +64,8 @@ namespace CityMcp
             // Before anything is stored, logged or sent.
             if (Direct.HasKey(text)) { Note("That prompt holds an API key, so it was not sent. Click Connect to enter a key."); return; }
             if (text.Length > MaxPrompt) text = text.Substring(0, MaxPrompt);
-            JObject sent;
+            JObject sent, prefabs = null;
+            if (!Busy) try { prefabs = Catalog?.Invoke(); } catch (Exception e) { Mod.log.Warn("prefab list: " + e.Message); } // the agent can still search
             lock (s_Lock)
             {
                 if (s_Busy || s_Ending)
@@ -86,6 +89,7 @@ namespace CityMcp
                 // The companion uses the earlier text only when it does not have this conversation any more.
                 o["chat"] = s_Id;
                 if (past != "") o["past"] = past;
+                if (prefabs != null) o["prefabs"] = prefabs;
                 Push(o);
             }
             Started?.Invoke(sent);

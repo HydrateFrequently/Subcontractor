@@ -139,7 +139,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 11)
+    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 12)
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
     ok("crash is contained", rpc("tools/call", {"name": "crash"})[1]["result"]["isError"])
@@ -302,7 +302,7 @@ def call(name):
         if m.get("request", {}).get("subtype") == "interrupt": out({"type": "result", "session_id": sid, "is_error": True, "subtype": "error_during_execution", "total_cost_usd": base + 0.005}); sys.exit(0)
         if m["type"] == "control_response": return m["response"]["response"]["mcp_response"]
 assert read()["request"]["subtype"] == "initialize"
-text = read()["message"]["content"]; past = "[Earlier in this chat:]" in text; text = text.split("[New message:]\\n")[-1]; res = a[a.index("--resume") + 1] if "--resume" in a else "-"
+text = read()["message"]["content"]; open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "got"), "w").write(text); past = "[Earlier in this chat:]" in text; text = text.split("[New message:]\\n")[-1]; res = a[a.index("--resume") + 1] if "--resume" in a else "-"
 env = "clean" if not [k for k in os.environ if "CITYMCP" in k] and p["mcpServers"]["city"] == {"type": "sdk", "name": "city"} and resource.getrlimit(resource.RLIMIT_CORE)[0] == 1 and os.listdir(".") == [] else "BAD"
 if text == "hang": subprocess.Popen(["sleep", "60"])
 base = 0.01 if res != "-" else 0
@@ -339,6 +339,14 @@ assert sys.stdin.read() == ""
         n0 = cmd("send slow")["steps"]; cmd("send later"); until(lambda s: s["steps"] > n0); cmd("stop"); s = until(lambda s: not s["busy"], 5); time.sleep(0.3); s = cmd("show"); ok("Stop also holds the waiting prompts", s["hold"] and len(s["queue"]) == 1 and not s["busy"], s["queue"])
         cmd("continue"); s = until(lambda s: not s["queue"] and not s["busy"]); ok("Continue lets them run", s["messages"][-1]["text"].startswith("later|") and not s["hold"], s["messages"][-1])
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"])
+        def got(s, text): cmd("send " + text); until(lambda s: not s["busy"]); return (d / "got").read_text()
+        A = {"road": ["Small Road|Two-Lane Road|32", "Alley|18"], "zone": ["Office Low"]}; B = {"road": ["Small Road|Two-Lane Road|32"], "zone": ["Office Low"], "building": ["Hospital01||1880000|23x10"]}
+        cmd("prefabs " + json.dumps(A)); cmd("clear"); x = got(0, "a1"); ok("a new chat starts with the prefab list", x == "[From the game: all that can be built now, as name|title|cost|lot size]\nroad:\nSmall Road|Two-Lane Road|32\nAlley|18\nzone:\nOffice Low\n[New message:]\na1", x)
+        x = got(0, "a2"); ok("it comes only once", x == "a2", x)
+        cmd("prefabs " + json.dumps(B)); x = got(0, "a3"); ok("then only what changed", x == "[From the game: new in the list of what can be built]\nbuilding:\nHospital01||1880000|23x10\n[From the game: no longer in that list]\nroad:\nAlley|18\n[New message:]\na3", x)
+        cmd("prefabs none"); x = got(0, "a4"); cmd("prefabs " + json.dumps(B)); y = got(0, "a5"); ok("a list that is not ready changes nothing", x == "a4" and y == "a5", (x, y))
+        cmd("prefabs broken"); x = got(0, "a6"); ok("a broken list does not stop a prompt", x == "a6", x); cmd("prefabs " + json.dumps(B))
+        cmd("clear"); n0 = cmd("send early")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); x = got(0, "a7"); ok("a chat that starts over gets the whole list again", x.startswith("[From the game: all that") and "[Earlier in this chat:]" in x and x.endswith("[New message:]\na7"), x); cmd("prefabs none")
         cmd("clear"); n0 = cmd("send early")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); cmd("send after"); s = until(lambda s: not s["busy"]); ok("a conversation that cannot be opened starts fresh", "after|clean|-|" in s["messages"][-1]["text"] and s["messages"][-1]["text"].endswith("|past"), s["messages"][-1]["text"])
         cmd("clear"); n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); cmd("send after"); s = until(lambda s: not s["busy"]); ok("a stopped first prompt is remembered", "|S1|" in s["messages"][-1]["text"])
         ok("no fees without hardmode", cmd("show")["fee"] == 0); cmd("hard"); cmd("clear")

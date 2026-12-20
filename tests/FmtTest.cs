@@ -15,4 +15,6 @@ static class F { static int bad; static void Ok(string n, bool c) { Console.Writ
   foreach (var v in new[]{"\"true\"","1","[]","{}"}) Ok("switch refused: "+v, No(() => Fmt.B(J("{\"dry_run\":"+v+"}"),"dry_run")));
   Ok("switch", Fmt.B(J("{\"a\":true}"),"a") && !Fmt.B(J("{\"a\":null}"),"a") && Fmt.B(J("{}"),"a",true));
   Ok("a present value outside the limits is kept, a given one refused", Fmt.In(J("{}"),"radius",5,100,300) == 300 && No(() => Fmt.In(J("{\"radius\":300}"),"radius",5,100,300)));
+  var g = new Grouped(2, "id", "x", "road"); g.Add("A", "1:1", 2.5, null); g.Add("B", "2:1", 3, "9:1"); g.Add("A", "3:1", 4, null); g.Skip(); string gs = Newtonsoft.Json.JsonConvert.SerializeObject(g);
+  Ok("rows grouped by prefab", gs == "{\"cols\":[\"id\",\"x\",\"road\"],\"by_prefab\":{\"A\":[[\"1:1\",2.5]],\"B\":[[\"2:1\",3,\"9:1\"]]},\"total\":4}"); if (bad>0) Console.WriteLine(gs);
   Console.WriteLine("failures: "+bad); return bad; } }

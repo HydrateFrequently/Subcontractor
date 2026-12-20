@@ -34,10 +34,10 @@ namespace CityMcp
 {
     public static class Tools
     {
-        private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
+        private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "get_entity", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
 
         /// <summary>These wait for the player's tool, so they can take long.</summary>
-        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_node", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
 
         private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run) => new Tool
         {
@@ -62,10 +62,10 @@ namespace CityMcp
             T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed.", "", "", a => Read(Overview)),
             T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
             T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
-            T("search_prefabs", false, "Find prefab names to build with. Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
-            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
+            T("search_prefabs", false, "Find names of things to build that are not in the list at the start of the chat. Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
+            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops. Roads and buildings are grouped by prefab; nodes has the position of each road node.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
             T("get_selection", false, "The area the player selected on the map: box, circle, freeform outline or district.", "", "", a => Read(() => Selection.Need().Json())),
-            T("get_entity", false, "Details of one entity: prefab, position, connections, upgrades, problems.", "'id':{'type':'string'}", "id", a => Read(() => Detail(a))),
+            T("get_entity", false, "Details of one entity: prefab, position, connections, upgrades it has and can get, problems.", "'id':{'type':'string'}", "id", a => Read(() => Detail(a))),
             T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
             T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
             T("get_terrain", false, "Grid of ground heights and water depths.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
@@ -83,8 +83,10 @@ namespace CityMcp
             T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Find names with search_prefabs category road_service. get_entity shows what a segment or junction has now.",
                 "'service':{'type':'string','description':'prefab name'},'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, or node ids for traffic lights and stop signs. A node id with a crosswalk or turn ban means every road at that junction'},'remove':{'type':'boolean','description':'take it away, also crosswalks and traffic lights that the game placed by itself'},'at_node':{'type':'string','description':'crosswalks and turn bans: only at this end of the segments. Default both ends'},'side':{'type':'string','enum':['left','right','both','middle'],'description':'side of the road, seen from start_node to end_node'}," + Dry, "service ids", a => RoadServices.Run(a, Ids(a), Build)),
             T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'}," + Dry, "prefab", PlaceBuilding),
-            T("add_upgrade", true, "Add an extension or upgrade to a service building.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
+            T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
+            T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
+            T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
             T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
             T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
             T("set_district", true, "Make a district, change its outline or name, or remove it. Without id it makes a new one.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
@@ -185,14 +187,23 @@ namespace CityMcp
             var words = Fmt.S(a, "query", "").ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             bool locked = Fmt.B(a, "include_locked");
             int limit = Fmt.I(a, "limit", 30, 1, 200);
-            var t = new Table("prefab", "untrusted_title", "category", "cost", "lot", "locked");
+            // Columns that would say the same in every row are left out.
+            var cols = new List<string> { "prefab", "untrusted_title", "cost" };
+            if (cat == null || cat == "road_service") cols.Add("category");
+            if (cat == null || cat == "building") cols.Add("lot");
+            if (locked) cols.Add("locked");
+            var t = new Table(cols.ToArray());
             foreach (var p in City.Prefabs())
             {
                 if (cat != null && p.category != cat && !(cat == "road_service" && p.service)) continue;
                 if (!words.All(w => p.key.Contains(w))) continue;
                 bool l = City.Locked(p.entity);
                 if (l && !locked) continue;
-                t.Add(limit, p.name, Fmt.Untrusted(p.title), p.category, p.cost, p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : null, l);
+                var row = new List<object> { p.name, Fmt.Untrusted(City.NewTitle(p)), p.cost };
+                if (cols.Contains("category")) row.Add(p.category);
+                if (cols.Contains("lot")) row.Add(p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : null);
+                if (locked) row.Add(l);
+                t.Add(limit, row.ToArray());
             }
             return t;
         }
@@ -222,11 +233,14 @@ namespace CityMcp
             int limit = Fmt.I(a, "limit", 60, 1, 500);
             var include = (a["include"] as JArray)?.Select(x => (string)x).ToArray();
             bool Want(string s) => include == null || include.Length == 0 || include.Contains(s);
-            Table roads = null, buildings = null, stops = null;
+            Grouped roads = null, buildings = null;
+            Table stops = null;
+            var nodes = new Dictionary<string, double[]>();
+            var streets = new List<string>();
             Dictionary<string, int[]> zones = null;
             if (Want("roads"))
             {
-                roads = new Table("id", "prefab", "untrusted_name", "start_node", "start", "end_node", "end", "length", "elevation");
+                roads = new Grouped(limit, "id", "start_node", "end_node", "street_index", "length_if_curved", "elevation");
                 var names = City.Sys<NameSystem>();
                 var found = City.Nets(box);
                 foreach (var e in found)
@@ -234,28 +248,33 @@ namespace CityMcp
                     if (!em.HasComponent<Edge>(e) || em.HasComponent<Owner>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
                     var curve = em.GetComponentData<Curve>(e);
                     if (!Touches(curve.m_Bezier.xz)) continue;
-                    if (roads.rows.Count >= limit) { roads.total++; continue; }
+                    if (roads.Full) { roads.Skip(); continue; }
                     var d = em.GetComponentData<Edge>(e);
                     string name = null;
                     if (em.HasComponent<Aggregated>(e)) { var g = em.GetComponentData<Aggregated>(e).m_Aggregate; if (em.Exists(g)) name = Fmt.Untrusted(names.GetRenderedLabelName(g)); }
                     object el = null;
                     if (em.HasComponent<Game.Net.Elevation>(e)) { var v = em.GetComponentData<Game.Net.Elevation>(e).m_Elevation; el = new[] { Fmt.R(v.x), Fmt.R(v.y) }; }
-                    roads.Add(limit, Fmt.Id(e), City.PrefabOf(e), name, Fmt.Id(d.m_Start), Fmt.XZ(curve.m_Bezier.a), Fmt.Id(d.m_End), Fmt.XZ(curve.m_Bezier.d), Fmt.R(curve.m_Length), el);
+                    int street = streets.IndexOf(name);
+                    if (street < 0 && !string.IsNullOrEmpty(name)) { street = streets.Count; streets.Add(name); }
+                    nodes[Fmt.Id(d.m_Start)] = Fmt.XZ(curve.m_Bezier.a);
+                    nodes[Fmt.Id(d.m_End)] = Fmt.XZ(curve.m_Bezier.d);
+                    bool curved = curve.m_Length - math.distance(curve.m_Bezier.a.xz, curve.m_Bezier.d.xz) >= 1f;
+                    roads.Add(City.PrefabOf(e), Fmt.Id(e), Fmt.Id(d.m_Start), Fmt.Id(d.m_End), street < 0 ? null : (object)street, curved ? (object)Fmt.R(curve.m_Length) : null, el);
                 }
                 found.Dispose();
             }
             if (Want("buildings"))
             {
-                buildings = new Table("id", "prefab", "pos", "rotation", "road");
+                buildings = new Grouped(limit, "id", "x", "z", "rotation", "road");
                 var found = City.Objects(box);
                 foreach (var e in found)
                 {
                     if (!em.HasComponent<Building>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
                     var t = em.GetComponentData<Transform>(e);
                     if (!Inside(t.m_Position.xz)) continue;
-                    if (buildings.rows.Count >= limit) { buildings.total++; continue; }
+                    if (buildings.Full) { buildings.Skip(); continue; }
                     var road = em.GetComponentData<Building>(e).m_RoadEdge;
-                    buildings.Add(limit, Fmt.Id(e), City.PrefabOf(e), Fmt.XZ(t.m_Position), Yaw(t.m_Rotation), road == Entity.Null ? null : Fmt.Id(road));
+                    buildings.Add(City.PrefabOf(e), Fmt.Id(e), Fmt.R(t.m_Position.x), Fmt.R(t.m_Position.z), Yaw(t.m_Rotation), road == Entity.Null ? null : Fmt.Id(road));
                 }
                 found.Dispose();
             }
@@ -290,7 +309,7 @@ namespace CityMcp
                 foreach (var kv in counts)
                     zones[kv.Key == 0 ? "none" : City.PrefabName(prefabs[new ZoneType { m_Index = kv.Key }])] = kv.Value;
             }
-            return new { roads, buildings, stops, zone_cells_total_and_occupied = zones };
+            return new { roads, nodes = roads == null ? null : nodes, untrusted_streets = streets.Count > 0 ? streets : null, buildings, stops, zone_cells_total_and_occupied = zones };
         }
 
         private static double Yaw(quaternion q)
@@ -340,7 +359,7 @@ namespace CityMcp
                 if (stops != null) o["transit_stops"] = JObject.FromObject(stops);
             }
             if (em.HasBuffer<Efficiency>(e)) o["efficiency_percent"] = Math.Round(BuildingUtils.GetEfficiency(em.GetBuffer<Efficiency>(e, true)) * 100f);
-            if (em.HasBuffer<InstalledUpgrade>(e)) { var l = new JArray(); foreach (var u in em.GetBuffer<InstalledUpgrade>(e, true)) l.Add(new JObject { ["id"] = Fmt.Id(u.m_Upgrade), ["prefab"] = City.PrefabOf(u.m_Upgrade) }); o["upgrades"] = l; }
+            if (em.HasBuffer<InstalledUpgrade>(e)) { var l = new JArray(); foreach (var u in em.GetBuffer<InstalledUpgrade>(e, true)) l.Add(new JObject { ["id"] = Fmt.Id(u.m_Upgrade), ["prefab"] = City.PrefabOf(u.m_Upgrade) }); o["upgrades"] = l; if (em.HasComponent<PrefabRef>(e)) { var can = City.UpgradesFor(e); if (can.Count > 0) o["can_get_upgrades"] = new JArray(can); } }
             if (em.HasBuffer<IconElement>(e)) { var l = new JArray(); foreach (var i in em.GetBuffer<IconElement>(e, true)) l.Add(City.PrefabOf(i.m_Icon)); if (l.Count > 0) o["icons"] = l; }
             return o;
         }
@@ -409,20 +428,23 @@ namespace CityMcp
             var w = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
             deps.Complete();
             var heights = new double[n][];
-            var water = new double[n][];
+            var water = new object[n];
             bool wet = false;
             for (int j = 0; j < n; j++)
             {
-                heights[j] = new double[n]; water[j] = new double[n];
+                heights[j] = new double[n];
+                var depth = new double[n];
                 for (int i = 0; i < n; i++)
                 {
                     var p = new float3(c.x - r + 2 * r * i / (n - 1), 0, c.y - r + 2 * r * j / (n - 1));
                     heights[j][i] = Fmt.R(TerrainUtils.SampleHeight(ref h, p));
-                    water[j][i] = Fmt.R(math.max(0, WaterUtils.SampleDepth(ref w, p)));
-                    wet |= water[j][i] > 0;
+                    depth[i] = Fmt.R(math.max(0, WaterUtils.SampleDepth(ref w, p)));
                 }
+                bool any = depth.Any(x => x > 0);
+                wet |= any;
+                water[j] = any ? depth : (object)0;
             }
-            return new { note = "rows go south to north, columns west to east", spacing = Fmt.R(2 * r / (n - 1)), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
+            return new { note = "rows go south to north, columns west to east; 0 for a whole water row means dry", spacing = Fmt.R(2 * r / (n - 1)), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
         }
 
         private static List<(Entity e, string name)> PolicyPrefabs(bool district = false)

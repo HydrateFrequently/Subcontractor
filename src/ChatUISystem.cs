@@ -15,6 +15,7 @@ namespace CityMcp
         protected override void OnCreate()
         {
             base.OnCreate();
+            Chat.Catalog = () => MainThreadSystem.InCity ? City.Catalog() : null;
             AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false)));
             AddBinding(new TriggerBinding<string>("cityMcp", "send", Send));
             AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
@@ -71,6 +72,7 @@ namespace CityMcp
             m_Next = now + 0.1f;
             Pairing.Tick();
             PayFee();
+            if (Chat.Connected && MainThreadSystem.InCity) City.Warm(); // so that the first prompt can have the prefab list
             string next = Chat.NextQueued();
             if (next != null && !TrySend(next)) Chat.Requeue(next);
             int v = Chat.Version;

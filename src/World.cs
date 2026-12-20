@@ -12,6 +12,7 @@ using Game.SceneFlow;
 using Game.Simulation;
 using Game.Tools;
 using Game.UI;
+using Newtonsoft.Json.Linq;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs;
@@ -77,6 +78,65 @@ namespace CityMcp
         public static async System.Threading.Tasks.Task WarmIndex()
         {
             while (!await MainThreadSystem.City(() => { OpenQuery(); return IndexStep(1.5); })) { }
+        }
+
+        private static volatile bool s_Warming;
+
+        /// <summary>Prepares the index in the background. Main thread, with a city loaded.</summary>
+        public static void Warm()
+        {
+            if (s_Warming || Indexed) return;
+            s_Warming = true;
+            WarmIndex().ContinueWith(t => { var seen = t.Exception; s_Warming = false; }, System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        private static bool Indexed { get { OpenQuery(); return s_Prefabs != null && s_PrefabQuery.CalculateEntityCountWithoutFiltering() == s_PrefabCount; } }
+
+        private const int MaxListed = 500; // of one category: downloads can add thousands
+        private static readonly string[] s_Listed = { "road", "track", "path", "utility", "road_service", "zone", "building" };
+
+        /// <summary>
+        /// What can be built now, for the agent's chat, so that it does not have to search: lists of "name|title|cost|lot" by category.
+        /// The companion gives it once per chat and then only what changed. Null until the index is ready. Main thread.
+        /// </summary>
+        public static JObject Catalog()
+        {
+            if (!Indexed) { Warm(); return null; }
+            var o = new JObject();
+            foreach (var c in s_Listed) o[c] = new JArray();
+            var more = new Dictionary<string, int>();
+            foreach (var p in s_Prefabs)
+            {
+                if (!(o[p.category] is JArray list) || !EM.Exists(p.entity) || Locked(p.entity)) continue;
+                // A name that would not arrive unchanged is left to search_prefabs.
+                if (list.Count >= MaxListed || p.name.IndexOfAny(new[] { '|', '[', ']' }) >= 0 || Fmt.Untrusted(p.name) != p.name) { more.TryGetValue(p.category, out int n); more[p.category] = n + 1; continue; }
+                list.Add(Line(p));
+            }
+            foreach (var m in more) ((JArray)o[m.Key]).Add($"({m.Value} more: use search_prefabs)");
+            return o;
+        }
+
+        private static string Line(PrefabInfo p) =>
+            (p.name + "|" + (Fmt.Untrusted(NewTitle(p)) ?? "").Replace('|', ' ').Replace('[', '(').Replace(']', ')') + "|" + (p.cost > 0 ? p.cost.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") + "|" + (p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : "")).TrimEnd('|');
+
+        /// <summary>The title, or null when it says the same as the name.</summary>
+        public static string NewTitle(PrefabInfo p) => p.title == null || Letters(p.title) == Letters(p.name) ? null : p.title;
+        private static string Letters(string s) => new string(s.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
+
+        /// <summary>Unlocked upgrades that this building can still get, as "name|title|cost".</summary>
+        public static List<string> UpgradesFor(Entity building)
+        {
+            var main = EM.GetComponentData<PrefabRef>(building).m_Prefab;
+            var have = new HashSet<Entity>();
+            foreach (var u in EM.GetBuffer<Game.Buildings.InstalledUpgrade>(building, true)) have.Add(EM.GetComponentData<PrefabRef>(u.m_Upgrade).m_Prefab);
+            var l = new List<string>();
+            foreach (var p in Prefabs())
+            {
+                if (p.category != "upgrade" || !EM.HasBuffer<ServiceUpgradeBuilding>(p.entity) || Locked(p.entity)) continue;
+                if (have.Contains(p.entity) && EM.GetComponentData<ServiceUpgradeData>(p.entity).m_ForbidMultiple) continue;
+                foreach (var s in EM.GetBuffer<ServiceUpgradeBuilding>(p.entity, true)) if (s.m_Building == main) { l.Add(Line(p)); break; }
+            }
+            return l;
         }
 
         private static void OpenQuery()

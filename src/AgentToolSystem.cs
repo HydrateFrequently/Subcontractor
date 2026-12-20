@@ -24,7 +24,7 @@ using Transform = Game.Objects.Transform;
 
 namespace CityMcp
 {
-    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line }
+    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line, Reshape }
 
     public sealed class BuildOp
     {
@@ -43,6 +43,10 @@ namespace CityMcp
         /// <summary>Transit lines: the stops in order.</summary>
         public List<Game.Routes.WaypointDefinition> stops;
         public UnityEngine.Color32 color;
+        /// <summary>Reshape: road nodes and their new positions.</summary>
+        public Dictionary<Entity, float3> moves;
+        /// <summary>Reshape: segments with a given new curve. Other segments at a moved node follow it.</summary>
+        public Dictionary<Entity, Bezier4x3> bends;
         /// <summary>Optional. A last check of the finished preview: an error text, or null.</summary>
         public Func<string> verify;
         public bool dryRun;
@@ -480,6 +484,7 @@ namespace CityMcp
                 }
                 case OpKind.Area: EmitArea(op); return default;
                 case OpKind.Line: EmitLine(op); return default;
+                case OpKind.Reshape: Reshape.Emit(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer(), op); return default;
                 default:
                     new Bulldozer(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer()).Run(op.entities);
                     return default;

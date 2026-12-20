@@ -17,6 +17,31 @@ namespace CityMcp
         public void Add(int limit, params object[] row) { total++; if (rows.Count < limit) rows.Add(row); }
     }
 
+    /// <summary>Like Table, with the rows grouped by prefab so that its name is written once. Empty values at the end of a row are left out.</summary>
+    public sealed class Grouped
+    {
+        private readonly int m_Limit;
+        private int m_Count, m_Total;
+        public string[] cols;
+        public Dictionary<string, List<object[]>> by_prefab = new Dictionary<string, List<object[]>>();
+        /// <summary>Only when there are more than shown.</summary>
+        public int? total => m_Total > m_Count ? m_Total : (int?)null;
+        public Grouped(int limit, params string[] c) { m_Limit = limit; cols = c; }
+        internal bool Full => m_Count >= m_Limit;
+        public void Skip() => m_Total++;
+        public void Add(string prefab, params object[] row)
+        {
+            m_Total++;
+            if (Full) return;
+            m_Count++;
+            int n = row.Length;
+            while (n > 1 && row[n - 1] == null) n--;
+            Array.Resize(ref row, n);
+            if (!by_prefab.TryGetValue(prefab ?? "", out var l)) by_prefab[prefab ?? ""] = l = new List<object[]>();
+            l.Add(row);
+        }
+    }
+
     public static class Fmt
     {
         private const int MaxEntity = 16384 * 8192; // blocks times block size in Unity.Entities

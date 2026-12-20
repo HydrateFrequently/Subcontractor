@@ -32,7 +32,7 @@ namespace CityMcp
         internal const string Instructions =
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
-            "Find exact prefab names with search_prefabs before building. Look at the area with query_area first, and use dry_run for anything large. " +
+            "A chat can begin with a list of what can be built, and later messages say what changed in it: take names from there and do not search for them. Use search_prefabs only for what is not in the list, such as trees, props, stops and transit lines, or when there is no list. Look at the area with query_area first, and use dry_run for anything large. " +
             "A failed build returns the game's own error names. A road that fails half way is removed again. In a list of ids, the ones that worked stay. undo_last takes back your own latest changes; use it when the player wants something undone, instead of demolishing by hand. One zone cell is 8 m. Building costs the city money. " +
             "The player keeps playing while you work: never try to take over their view, tools or game speed. Building goes on while they have a road, placement, zoning or bulldoze tool open, and waits while they are in the middle of something. When an answer says pending, call wait_for_work with its work_id before you report the work as done. If it keeps waiting, tell the player what it waits for. " +
             "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
@@ -60,7 +60,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.2.0" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.2.1" },
                         ["instructions"] = Instructions
                     });
                 case "ping": return Ok(id, new JObject());
@@ -167,7 +167,19 @@ namespace CityMcp
             finally { Work.Token = default; if (!kept) cancel.Dispose(); }
         }
 
-        private static readonly JsonSerializerSettings s_Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore };
+        private static readonly JsonSerializerSettings s_Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore, Converters = { new Short() } };
+        /// <summary>Writes 240 and not 240.0: the agent pays for every character.</summary>
+        private sealed class Short : JsonConverter
+        {
+            public override bool CanConvert(Type t) => t == typeof(double) || t == typeof(float);
+            public override bool CanRead => false;
+            public override object ReadJson(JsonReader r, Type t, object o, JsonSerializer s) => throw new NotSupportedException();
+            public override void WriteJson(JsonWriter w, object o, JsonSerializer s)
+            {
+                double d = Convert.ToDouble(o);
+                if (d == Math.Floor(d) && Math.Abs(d) < 1e15) w.WriteValue((long)d); else if (o is float f) w.WriteValue(f); else w.WriteValue(d);
+            }
+        }
         private static JObject Text(string s) => new JObject { ["type"] = "text", ["text"] = s };
         private static string Ok(JToken id, JObject r) => new JObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = r }.ToString(Formatting.None);
         private static string Err(JToken id, int code, string m) =>

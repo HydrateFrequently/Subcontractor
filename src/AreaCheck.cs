@@ -34,7 +34,7 @@ namespace CityMcp
         {
             float2? at = null;
             bool seen = false;
-            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service)
+            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape)
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
                     foreach (var e in all)
                     {

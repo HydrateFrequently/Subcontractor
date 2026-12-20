@@ -17,10 +17,15 @@ def t(name, **a):
     try: r = json.loads(text)
     except ValueError: r = text
     return {"ok": False, "errors": [text]} if err else r
-def rows(x): return [dict(zip(x["cols"], r)) for r in x["rows"]] if x else []
+def rows(x):
+    if x and "by_prefab" in x: return [{"prefab": p, **dict.fromkeys(x["cols"]), **dict(zip(x["cols"], r))} for p, l in x["by_prefab"].items() for r in l]
+    return [dict(zip(x["cols"], r)) for r in x["rows"]] if x else []
 def refused(r): return not r.get("ok") and "OutsideSelectedArea" in json.dumps(r)
 def made(r): return r.get("created") or []
-def roads(): return {r["id"]: r for r in rows(t("query_area", selection=True, include=["roads"], limit=500)["roads"])}
+def roads():
+    q = t("query_area", selection=True, include=["roads"], limit=500); at = q.get("nodes") or {}; l = rows(q["roads"])
+    for r in l: r["start"], r["end"] = at[r["start_node"]], at[r["end_node"]]; r["length"] = r["length_if_curved"] or L((r["start"][0] - r["end"][0], r["start"][1] - r["end"][1]))
+    return {r["id"]: r for r in l}
 def ask(text): print("\n>> " + text, flush=True); input("   Press Enter here when done. ")
 
 print("This is the live test, not the Subcontractor app. It connects by itself, so the app can stay closed.", flush=True)

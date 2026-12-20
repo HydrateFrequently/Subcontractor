@@ -1,9 +1,9 @@
-# Subcontractor 0.2.0
+# Subcontractor 0.2.1
 
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
-**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain) are tested outside the game only. It has not run on a real Windows PC yet. Use a city you can afford to lose.
+**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain, moving roads) are tested outside the game only. It has not run on a real Windows PC yet. Use a city you can afford to lose.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
@@ -33,6 +33,14 @@ It looks at the middle line of roads, the lot of buildings and the centre of zon
 ## Road services
 The agent can add and remove crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting and similar, on a segment, one side, one end or a junction. It can place a roundabout on a junction.
 They need the same unlocks and cost the same as for you. For a roundabout, Stay inside looks at its centre.
+
+## Moving roads
+The agent can change existing roads in place, without demolishing and rebuilding them:
+- `move_node` moves a junction or road end. The segments at it follow, and straight ones stay straight.
+- `move_segment` bends a segment through a point, makes it straight, or shifts it together with its nodes.
+
+Moves are free, like with the Move It mod. Stay inside applies, and the agent can undo them. Roads that belong to a building and fixed pieces such as bridge spans cannot be moved.
+This is new and not tested in the game yet.
 
 ## Roads that continue yours
 The game normally joins a new road with the straight one it continues. For the agent's roads the mod switches that off, so that undo never touches your part. The same goes for places where it removed a side road. You can see an extra joint there. It goes away when you change the road yourself.

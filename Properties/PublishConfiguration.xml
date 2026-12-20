@@ -12,7 +12,7 @@ Select an area, type what you want, and the agent builds it: roads, zoning, serv
 
 ## Early version
 - Played on Linux only so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
-- The newest parts are not fully proven in the game yet. Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
+- The newest parts, such as moving roads, are not fully proven in the game yet. Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
 ## Two ways to connect
 You choose. You need only one of them, and you can switch at any time.
@@ -33,6 +33,7 @@ You choose. You need only one of them, and you can switch at any time.
 - With an API key, the game itself connects to Anthropic. The companion app is a program outside the game: it runs only when you start it, and talks to the game on your own computer only.
 - Your prompts, and the city data and map pictures that the agent reads, go to Anthropic.
 - The agent gets only the city tools: no shell and no files.
+- The agent can move road nodes and reshape road segments in place, free like with Move It.
 - **Stay inside** keeps the agent in the area you selected. **Stop** ends its work. It can undo its own latest changes.
 - Your chats are saved on your computer only.
 
@@ -48,11 +49,11 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="0.2.0" />
+  <ModVersion Value="0.2.1" />
   <GameVersion Value="1.7.*" />
   <Dependency Id="74604" DisplayName="Anarchy" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key or Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="New: you can also connect with a Claude API key, with nothing to install. It shows the cost and stops at a spending limit. The companion app stays, for playing with your Claude plan." />
+  <ChangeLog Value="New, not yet tested in the game: the agent can move road nodes and reshape road segments in place, free like with Move It, with undo and Stay inside. Uses fewer tokens: the agent gets the list of what you can build at the start of a chat, and later only what is new, so it no longer searches for it. Answers about roads, buildings and terrain are shorter." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

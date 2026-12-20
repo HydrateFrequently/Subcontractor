@@ -38,6 +38,9 @@ namespace CityMcp
         private readonly Dictionary<string, int> m_Lost = new Dictionary<string, int>();
         private readonly BuildOp m_Op;
         private Transform m_From;
+        /// <summary>Reshape: where the nodes were, which segments ended at them, and the curves before.</summary>
+        private Dictionary<Entity, (float3 at, Entity[] ends)> m_NodesBefore;
+        private Dictionary<Entity, Bezier4x3> m_CurvesBefore;
 
         private static EntityManager EM => City.EM;
         private static CompositionFlags Flags(Entity e) => EM.HasComponent<Upgraded>(e) ? EM.GetComponentData<Upgraded>(e).m_Flags : default;
@@ -51,6 +54,11 @@ namespace CityMcp
         {
             m_Op = op;
             if (op.kind == OpKind.Move) m_From = EM.GetComponentData<Transform>(op.target);
+            if (op.kind == OpKind.Reshape)
+            {
+                m_NodesBefore = op.moves.Keys.ToDictionary(n => n, n => (EM.GetComponentData<Node>(n).m_Position, Ends(n)));
+                m_CurvesBefore = Reshape.Segments(op).ToDictionary(e => e, e => EM.GetComponentData<Curve>(e).m_Bezier);
+            }
             using (var all = temps.ToEntityArray(Allocator.Temp))
                 foreach (var e in all)
                 {
@@ -88,6 +96,46 @@ namespace CityMcp
                 }
         }
 
+        private static Entity[] Ends(Entity node)
+        {
+            var r = new List<Entity>();
+            if (EM.HasBuffer<ConnectedEdge>(node))
+                foreach (var c in EM.GetBuffer<ConnectedEdge>(node, true)) { var d = EM.GetComponentData<Edge>(c.m_Edge); if (d.m_Start == node || d.m_End == node) r.Add(c.m_Edge); }
+            return r.OrderBy(e => e.Index).ToArray();
+        }
+
+        /// <summary>Undo of a reshape: puts nodes and curves back, unless the player changed any of them since.</summary>
+        private void Reshaped(Undo.Entry entry)
+        {
+            var nodesBefore = m_NodesBefore; var curvesBefore = m_CurvesBefore;
+            var nodesNow = nodesBefore.Keys.Where(Alive).ToDictionary(n => n, n => EM.GetComponentData<Node>(n).m_Position);
+            var curvesNow = curvesBefore.Keys.Where(Alive).ToDictionary(e => e, e => EM.GetComponentData<Curve>(e).m_Bezier);
+            if (nodesNow.Count != nodesBefore.Count || curvesNow.Count != curvesBefore.Count) { Undo.Lost(entry, "road changes that could not be noted", 1); return; }
+            bool theirs = false;
+            Undo.Add(entry, "road shape restored", async () =>
+            {
+                theirs = false;
+                var r = await Run(new BuildOp
+                {
+                    kind = OpKind.Reshape,
+                    prepare = op =>
+                    {
+                        foreach (var n in nodesNow.Keys)
+                            if (!Alive(n) || math.distance(EM.GetComponentData<Node>(n).m_Position, nodesNow[n]) > 0.5f || !Ends(n).SequenceEqual(nodesBefore[n].ends)) { op.skip = theirs = true; return; }
+                        foreach (var e in curvesNow.Keys)
+                        {
+                            if (!Alive(e)) { op.skip = theirs = true; return; }
+                            var c = EM.GetComponentData<Curve>(e).m_Bezier; var w = curvesNow[e];
+                            if (math.distance(c.a, w.a) > 0.5f || math.distance(c.b, w.b) > 0.5f || math.distance(c.c, w.c) > 0.5f || math.distance(c.d, w.d) > 0.5f) { op.skip = theirs = true; return; }
+                        }
+                        op.moves = nodesBefore.ToDictionary(x => x.Key, x => x.Value.at);
+                        op.bends = new Dictionary<Entity, Bezier4x3>(curvesBefore);
+                    }
+                });
+                return theirs ? UndoResult.Theirs : r;
+            });
+        }
+
         private static bool Ends(BuildOp op, Entity edge) { var e = EM.GetComponentData<Edge>(edge); return op.entities.Contains(e.m_Start) || op.entities.Contains(e.m_End); }
 
         private void Zone(Entity temp, Entity block)
@@ -123,6 +171,7 @@ namespace CityMcp
                 else Undo.Add(entry, n.before != n.after ? "road type restored" : "road services restored", () => Road(n));
             }
             if (m_Zones.Count > 0) Undo.Add(entry, "zoning restored", () => MainThreadSystem.City(Zoning));
+            if (m_Op.kind == OpKind.Reshape) Reshaped(entry);
             if (m_Op.kind == OpKind.Move)
             {
                 var (target, from) = (m_Op.target, m_From);
