@@ -1,0 +1,48 @@
+<Publish>
+  <!-- Filled in after the first upload. Needed for every later one. -->
+  <ModId Value="" />
+  <DisplayName Value="Subcontractor" />
+  <ShortDescription Value="Brings agentic interaction to Cities: Skylines II: an AI agent that looks at your city and builds in it, from a chat window in the game. Needs your own Claude Code and Python." />
+  <LongDescription>
+# Subcontractor
+
+Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
+
+Select an area, type what you want, and the agent builds it: roads, zoning, services, districts, transit lines, terrain and more. It follows the game's own costs, unlocks and placement checks.
+
+## Early version
+- Tested on Linux only. Windows may or may not work.
+- The newest parts are not fully proven in the game yet. Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
+
+## What you need
+- **Claude Code**, installed and logged in with your own account. The agent uses your own plan or credit.
+- **Python 3** with Tkinter. On Linux also PyGObject, for the tray icon.
+
+## Setup
+1. Subscribe, start the game once, and load a city. The mod then puts its companion app in the folder `ModsData/CityMcp/app` of the game's user data.
+2. Linux: run `python3 citymcp_bridge.py --install` in that folder once, then open **Subcontractor** from your application menu. Windows: double-click `Subcontractor.pyw` in that folder.
+3. In the game, click **Agent**, then **Connect**. Compare the six digits in the game and in the app, and click **Allow**.
+
+## Good to know
+- This mod works with a program outside the game. The app runs only when you start it, and talks to the game on your own computer only.
+- Your prompts, and the city data that the agent reads, go to Anthropic through your own Claude Code.
+- The agent gets only the city tools: no shell and no files.
+- **Stay inside** keeps the agent in the area you selected. **Stop** ends its work. It can undo its own latest changes.
+- Your chats are saved on your computer only.
+
+The source code, the full manual and the security notes are on GitHub.
+
+Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossal Order or Paradox Interactive.
+  </LongDescription>
+  <Thumbnail Value="Properties/Thumbnail.png" />
+  <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
+  <Tag Value="Code Mod" />
+  <ForumLink Value="" />
+  <ModVersion Value="0.1.0" />
+  <GameVersion Value="1.7.*" />
+  <Dependency Id="74604" DisplayName="Anarchy" />
+  <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
+  <Disclosure>Subcontractor lets an AI agent act in the game: it connects the game to the player's own Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
+  <ChangeLog Value="First version." />
+  <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
+</Publish>
