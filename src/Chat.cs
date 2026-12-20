@@ -1,0 +1,295 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace CityMcp
+{
+    /// <summary>Chat state shared by the in-game window and the companion script.</summary>
+    public static class Chat
+    {
+        private const int MaxMessages = 500, MaxText = 20000, MaxAll = 200000, MaxPrompt = 4000, MaxStatus = 80, MaxOut = 20, MaxQueue = 5, MaxPast = 12000, MaxTool = 240;
+        private sealed class Msg { public string role, text; }
+        private static readonly object s_Lock = new object();
+        private static readonly List<Msg> s_Messages = new List<Msg>();
+        private static readonly Queue<JObject> s_Out = new Queue<JObject>();
+        private static string s_Status = "";
+        private static bool s_Busy;
+        private static JObject s_Selection;
+        private static string s_Label = "", s_Picking = "";
+        private static bool s_Stay;
+        private static string s_Backup = "";
+        private static readonly Stopwatch s_Watch = Stopwatch.StartNew(); // not changed by the system clock
+        private static double s_LastPoll = double.MinValue;
+        private static CancellationToken s_Bridge; // session of the companion
+        private static int s_Version = 1;
+        private static int s_Sent; // prompts accepted: the window keeps its text until this goes up
+        private static bool s_Trimmed; // older messages were removed
+        private sealed class Waiting { public string id, text; }
+        private static readonly List<Waiting> s_Queue = new List<Waiting>(); // prompts typed while the agent works
+        private static bool s_Hold; // the queue waits for the player, after Stop or an error
+        private static bool s_Ending; // the last prompt is being closed, so the next one must wait
+        private static string s_Id = ChatLog.NewId(); // of this conversation, also the name of its log
+        private static bool s_Logged; // it has a prompt, so it is written to the log
+        private static ChatLog.Old s_Old; // the chat that the history button loads
+        /// <summary>Name of the loaded city, for the log.</summary>
+        public static volatile string CityName = "";
+        private static long s_LastN; // newest numbered event of this companion
+
+        /// <summary>For the job log: a prompt was sent, and it ended (how, reply).</summary>
+        public static Action<JObject> Started;
+        public static Action<string, string> Ended;
+
+        private static string Reply() // all that the agent wrote since the last prompt
+        {
+            int i = s_Messages.FindLastIndex(m => m.role == "user");
+            return string.Join("\n", s_Messages.GetRange(i + 1, s_Messages.Count - i - 1).FindAll(m => m.role == "agent").ConvertAll(m => m.text));
+        }
+
+        public static int Version => Volatile.Read(ref s_Version);
+        public static bool Connected { get { lock (s_Lock) return s_Watch.Elapsed.TotalSeconds - s_LastPoll < 35; } }
+
+        public static void Touch() => Changed();
+        private static void Changed() { Interlocked.Increment(ref s_Version); }
+
+        public static void Send(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text.Length == 0) return;
+            if (text.Length > MaxPrompt) text = text.Substring(0, MaxPrompt);
+            JObject sent;
+            lock (s_Lock)
+            {
+                if (s_Busy || s_Ending)
+                {
+                    if (s_Queue.Count >= MaxQueue) return;
+                    s_Queue.Add(new Waiting { id = Guid.NewGuid().ToString("N"), text = text });
+                    s_Sent++;
+                    Changed();
+                    return;
+                }
+                Pairing.ResumeWork();
+                s_Sent++;
+                string past = Past();
+                if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
+                Add("user", text);
+                s_Busy = true;
+                s_Status = "Thinking";
+                var o = new JObject { ["type"] = "prompt", ["text"] = text };
+                if (s_Selection != null) o["selection"] = s_Selection.DeepClone();
+                sent = (JObject)o.DeepClone();
+                // The companion uses the earlier text only when it does not have this conversation any more.
+                o["chat"] = s_Id;
+                if (past != "") o["past"] = past;
+                Push(o);
+            }
+            Started?.Invoke(sent);
+        }
+
+        /// <summary>The end of the conversation as plain text. Much shorter than what Claude Code keeps, which has every tool result.</summary>
+        private static string Past()
+        {
+            string all = "";
+            for (int i = s_Messages.Count - 1; i >= 0 && all.Length < MaxPast; i--)
+                if (s_Messages[i].role == "user" || s_Messages[i].role == "agent") all = (s_Messages[i].role == "user" ? "Player: " : "Agent: ") + s_Messages[i].text.Trim() + "\n" + all;
+            return all.Length > MaxPast ? "..." + all.Substring(all.Length - MaxPast) : all;
+        }
+
+        /// <summary>The next waiting prompt when it can start, else null. Main thread; the caller passes it to Send.</summary>
+        public static string NextQueued()
+        {
+            lock (s_Lock)
+            {
+                if (s_Queue.Count == 0 || s_Hold || s_Busy || s_Ending || !Connected) return null;
+                string text = s_Queue[0].text;
+                s_Queue.RemoveAt(0);
+                s_Sent--; // Send counts it again
+                return text;
+            }
+        }
+
+        /// <summary>Puts a prompt back that could not start. The queue then waits for the player.</summary>
+        public static void Requeue(string text) { lock (s_Lock) { s_Queue.Insert(0, new Waiting { id = Guid.NewGuid().ToString("N"), text = text }); s_Sent++; s_Hold = true; Changed(); } }
+
+        public static void Unqueue(string id) { lock (s_Lock) { s_Queue.RemoveAll(w => w.id == id); if (s_Queue.Count == 0) s_Hold = false; Changed(); } }
+        public static void Continue() { lock (s_Lock) { s_Hold = false; Changed(); } }
+
+        /// <summary>Looks for the last chat on disk.</summary>
+        public static void FindOld()
+        {
+            Task.Run(() =>
+            {
+                try { var old = ChatLog.Last(); lock (s_Lock) { if (old != null && (!s_Logged || old.id != s_Id)) s_Old = old; Changed(); } }
+                catch (Exception e) { Mod.log.Warn("chat log: " + e.Message); }
+            });
+        }
+
+        /// <summary>Shows the last chat again and goes on with it, also in the same log.</summary>
+        public static void LoadOld()
+        {
+            ChatLog.Old old;
+            lock (s_Lock) { old = s_Old; if (old == null || s_Logged || s_Busy) return; }
+            Task.Run(() =>
+            {
+                try
+                {
+                    ChatLog.Flush(2000);
+                    var read = ChatLog.Read(old.id);
+                    lock (s_Lock)
+                    {
+                        if (s_Logged || s_Busy || s_Old != old) return; // a new chat began meanwhile
+                        s_Messages.Clear();
+                        s_Trimmed = false;
+                        foreach (var m in read) s_Messages.Add(new Msg { role = m.Key, text = Cut(m.Value, MaxText) });
+                        Trim();
+                        s_Id = old.id;
+                        s_Logged = true;
+                        s_Old = null;
+                        Changed();
+                    }
+                }
+                catch (Exception e) { Mod.log.Warn("chat log: " + e.Message); lock (s_Lock) if (s_Old == old) s_Old = null; Note("The last chat could not be read."); }
+            });
+        }
+
+        public static void SetSelection(JObject s, string label, bool stay) { lock (s_Lock) { s_Selection = s; s_Label = label; s_Stay = stay; Changed(); } }
+        /// <summary>The save that the Restore backup button loads, or "".</summary>
+        public static void SetBackup(string name) { lock (s_Lock) { if (s_Backup == name) return; s_Backup = name; Changed(); } }
+        public static string Backup { get { lock (s_Lock) return s_Backup; } }
+        public static bool Busy { get { lock (s_Lock) return s_Busy; } }
+        public static void SetPicking(string mode) { lock (s_Lock) { s_Picking = mode; Changed(); } }
+
+        /// <summary>Ends running tool calls here at once, then tells the companion to stop the agent.</summary>
+        public static void Stop()
+        {
+            lock (s_Lock) { if (!s_Busy) return; s_Hold = s_Queue.Count > 0; Push(new JObject { ["type"] = "stop" }); }
+            Pairing.StopWork();
+        }
+
+        /// <summary>A line from the mod itself.</summary>
+        public static void Note(string text, string role = "error") { lock (s_Lock) { Add(role, text); Changed(); } }
+
+        public static void Clear()
+        {
+            lock (s_Lock)
+            {
+                if (s_Busy) return;
+                s_Messages.Clear();
+                s_Trimmed = false;
+                s_Queue.Clear();
+                s_Hold = false;
+                if (s_Logged) s_Old = new ChatLog.Old { id = s_Id, label = DateTime.Now.ToString("d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture) };
+                s_Id = ChatLog.NewId();
+                s_Logged = false;
+                Push(new JObject { ["type"] = "reset" });
+                Changed();
+            }
+        }
+
+        /// <summary>Forgets the companion and any work it had.</summary>
+        public static void Drop()
+        {
+            CancellationToken bridge;
+            string reply = null;
+            lock (s_Lock)
+            {
+                s_Out.Clear();
+                s_LastPoll = double.MinValue;
+                bridge = s_Bridge;
+                s_Bridge = default;
+                s_Hold = s_Queue.Count > 0;
+                if (s_Busy) { reply = Reply(); Add("error", "Disconnected."); s_Busy = false; s_Status = ""; }
+                Monitor.PulseAll(s_Lock);
+                Changed();
+            }
+            Pairing.EndWork(bridge);
+            if (reply != null) Ended?.Invoke("disconnected", reply);
+        }
+
+        private static void Push(JObject o) { if (s_Out.Count >= MaxOut) s_Out.Dequeue(); s_Out.Enqueue(o); Monitor.PulseAll(s_Lock); Changed(); }
+
+        private static void Add(string role, string text)
+        {
+            s_Messages.Add(new Msg { role = role, text = Cut(text, MaxText) });
+            if (s_Logged) ChatLog.Write(s_Id, new JObject { ["role"] = role, ["text"] = text });
+            Trim();
+        }
+
+        private static string Cut(string s, int max) => s.Length > max ? s.Substring(0, max) + "..." : s;
+
+        private static void Trim()
+        {
+            int all = 0, i = s_Messages.Count;
+            while (i > 0 && s_Messages.Count - i < MaxMessages && (all += s_Messages[i - 1].text.Length) <= MaxAll) i--;
+            if (i > 0) { s_Messages.RemoveRange(0, i); s_Trimmed = true; }
+        }
+
+        /// <summary>Long poll used by the companion script. Null when its session ended.</summary>
+        public static string Next(int waitMs, CancellationToken life, Func<bool> gone)
+        {
+            lock (s_Lock)
+            {
+                if (life.IsCancellationRequested) return null;
+                s_LastPoll = s_Watch.Elapsed.TotalSeconds;
+                if (s_Bridge != life) s_LastN = 0;
+                s_Bridge = life;
+                if (s_Out.Count == 0) Monitor.Wait(s_Lock, waitMs);
+                if (life.IsCancellationRequested || gone()) return null; // leave the message for the next poll
+                s_LastPoll = s_Watch.Elapsed.TotalSeconds;
+                return s_Out.Count > 0 ? s_Out.Dequeue().ToString(Formatting.None) : "{}";
+            }
+        }
+
+        public static void Event(JObject e, CancellationToken life)
+        {
+            string text = Json.Str(e["text"]) ?? "";
+            bool ended = false;
+            string how = null, reply = null;
+            lock (s_Lock)
+            {
+                if (life.IsCancellationRequested) return;
+                // The companion sends a piece again when it got no answer. It may have arrived the first time.
+                if (e["n"]?.Type == JTokenType.Integer && life == s_Bridge)
+                {
+                    long n;
+                    try { n = (long)e["n"]; } catch (OverflowException) { return; }
+                    if (n <= s_LastN) return;
+                    s_LastN = n;
+                }
+                bool busy = s_Busy;
+                switch (Json.Str(e["type"]))
+                {
+                    case "delta":
+                        var last = s_Messages.Count > 0 ? s_Messages[s_Messages.Count - 1] : null;
+                        if (last != null && last.role == "agent") { if (s_Logged && text != "") ChatLog.Write(s_Id, new JObject { ["add"] = text }); if (last.text.Length < MaxText) last.text = Cut(last.text + text, MaxText); Trim(); } else Add("agent", text);
+                        s_Status = "";
+                        break;
+                    case "tool": if (s_Busy) Add("tool", Cut(text.Replace("\r", " ").Replace("\n", " "), MaxTool)); break; // one line per tool call
+                    case "fee": Fee.Bill(e); break;
+                    case "status": s_Status = Cut(text, MaxStatus); break;
+                    case "error": if (s_Busy) Add("error", text); s_Busy = false; s_Status = ""; ended = true; break;
+                    case "done": s_Busy = false; s_Status = ""; ended = true; break;
+                }
+                if (ended) s_Ending = true;
+                if (ended && Json.Str(e["type"]) != "done") s_Hold = s_Queue.Count > 0;
+                if (ended && busy) { how = Json.Str(e["type"]) == "done" ? "done" : "error: " + Cut(text, 500); reply = Reply(); }
+                Changed();
+            }
+            try
+            {
+                if (ended) Pairing.EndWork(life);
+                if (how != null) Ended?.Invoke(how, reply);
+            }
+            finally { if (ended) lock (s_Lock) s_Ending = false; }
+        }
+
+        public static string Snapshot(bool connected)
+        {
+            lock (s_Lock)
+                return JsonConvert.SerializeObject(new { connected, clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
+        }
+    }
+}

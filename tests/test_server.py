@@ -1,0 +1,468 @@
+import http.client, importlib.util, json, os, pathlib, socket, subprocess, sys, tempfile, threading, time, statistics, concurrent.futures as cf
+from http.server import BaseHTTPRequestHandler, HTTPServer
+sys.dont_write_bytecode = True; os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp() # not the locks of a bridge that runs here
+here = pathlib.Path(__file__).parent; exe = sys.argv[1]
+hold = socket.socket(); hold.bind(("127.0.0.1", 0)); hold.listen(); port = hold.getsockname()[1] # a free port, still taken when the server starts
+spec = importlib.util.spec_from_file_location("b", here.parent / "bridge/citymcp_bridge.py"); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+srv = subprocess.Popen(["mono", exe, str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+assert srv.stdout.readline().strip() == "ready"
+time.sleep(1.5); hold.close()
+def reachable():
+    try: socket.create_connection(("127.0.0.1", port), 1).close(); return True
+    except OSError: return False
+end = time.time() + 15
+while not reachable() and time.time() < end: time.sleep(0.1)
+AUTH = {}; n = 0
+def ok(name, cond, extra=""):
+    global n
+    print(("ok   " if cond else "FAIL ") + name, extra); n += not cond
+def post(body, headers=None, path="/mcp", method="POST", conn=None):
+    c = conn or http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+    c.request(method, path, body if isinstance(body, str) else json.dumps(body), AUTH if headers is None else headers); r = c.getresponse(); d = r.read()
+    if not conn: c.close()
+    return r.status, (json.loads(d) if d else None)
+def rpc(m, p=None, conn=None): return post({"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}, conn=conn)
+def cmd(s): srv.stdin.write(s + "\n"); srv.stdin.flush(); return json.loads(srv.stdout.readline())
+try:
+    def until(f, sec=10):
+        end = time.time() + sec
+        while time.time() < end:
+            s = cmd("show")
+            if f(s): return s
+            time.sleep(0.02)
+        return cmd("show")
+    class Asking:
+        """A client that asks to connect, in its own thread."""
+        def __init__(self, g): self.g, self.seen, self.error = g, [], None; self.t = threading.Thread(target=self.go, daemon=True); self.t.start()
+        def go(self):
+            try: self.g.pair(self.seen.append)
+            except Exception as e: self.error = e
+        def end(self): self.t.join(10); return self.g.session is not None
+    def ask(g): cmd("pair"); a = Asking(g); s = until(lambda s: s["digits"] or not a.t.is_alive()); return a, s["digits"]
+    def allow(d): cmd("skip 1.1"); return cmd("allow " + d)
+    def link():
+        g = new(); a, d = ask(g); allow(d)
+        if not a.end(): raise a.error or OSError("not connected")
+        return g
+    def start(commit="ab" * 32): return post({"commit": commit}, {}, "/pair/start")
+    def opened(commit="ab" * 32):
+        cmd("pair")
+        while "wait" in str((a := start(commit))[1]): time.sleep(0.02)
+        return a
+    def new(): return b.Game(port)
+    ok("server waits for a busy port", reachable())
+    ok("no session is 401", post({}, {})[0] == 401)
+    ok("wrong token is 401", post({}, {"Authorization": "Bearer " + "x" * 64})[0] == 401)
+    c = http.client.HTTPConnection("127.0.0.1", port); c.request("POST", "/mcp", "{}"); r = c.getresponse(); ok("401 names the scheme", r.getheader("WWW-Authenticate", "").startswith("Bearer") and r.getheader("Cache-Control") == "no-store"); c.close()
+    ok("no pairing unless the player asks", start()[0] == 403 and cmd("show")["pairing"] is False)
+    g = new(); t0 = time.perf_counter(); a, d = ask(g); took = time.perf_counter() - t0
+    ok("both sides show the same six digits", len(d) == 7 and d.replace(" ", "").isdigit() and a.seen == [d], f"{d}, {took:.2f} s")
+    time.sleep(0.3); ok("nothing is open before Allow", g.session is None and cmd("show")["clients"] == 0)
+    cmd("allow " + d); ok("a double click on Connect does not allow", cmd("show")["digits"] == d)
+    allow("000 000" if d != "000 000" else "111 111"); ok("other digits are not allowed", cmd("show")["digits"] == d)
+    allow(d); ok("Allow connects", a.end() and len(g.token) == 64 and a.seen == [d, None]); AUTH["Authorization"] = "Bearer " + g.token
+    ok("session works", post({"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 200)
+    ok("one Connect lets one program in", start()[0] == 403 and cmd("show")["pairing"] is False)
+    digits = set()
+    for _ in range(30): a, d = ask(new()); digits.add(d); cmd("cancel"); a.end()
+    ok("digits differ each time", len(digits) >= 29)
+    a, d = ask(new()); cmd("cancel"); ok("No refuses", not a.end() and isinstance(a.error, b.PairingError) and a.error.asked and a.seen[-1] is None)
+    # two programs: otherwise one could try until its digits fit
+    g = new(); a, d = ask(g); x = start()[0]; s = cmd("show"); allow(d); ok("a second program ends both, with a warning", x == 403 and not s["digits"] and not s["pairing"] and "Two programs" in s["messages"][-1]["text"] and not a.end())
+    opened(); ok("also before any digits are shown", start("cd" * 32)[0] == 403 and cmd("show")["pairing"] is False)
+    x = opened(); ok("the same question again gets the same answer", start()[1] == x[1] and cmd("show")["pairing"])
+    # a program in the middle, or one that breaks the rules
+    good = {"id": x[1]["id"], "client_public": "02" * 384, "client_nonce": "00" * 32, "client_proof": "00" * 32}; fin = lambda q: post(q, {}, "/pair/finish")[0]
+    ok("values that do not fit the hash are refused", fin(good) == 403 and cmd("show")["digits"] == ""); ok("a stranger without the id changes nothing", fin({**good, "id": "00" * 16}) == 403 and cmd("show")["pairing"])
+    def known(y, proof="00" * 32):
+        pub, non = y.to_bytes(384, "big"), b"\1" * 32; i = opened(b.hashlib.sha256(b"citymcp-commit-v3\0" + pub + non).hexdigest())[1]["id"]; q = {"id": i, "client_public": pub.hex(), "client_nonce": non.hex(), "client_proof": proof}
+        while "wait" in str((z := post(q, {}, "/pair/finish"))[1]): time.sleep(0.02)
+        return z[0] == 403 and not cmd("show")["digits"] and not cmd("show")["pairing"]
+    ok("weak public values are refused", all(known(y) for y in (0, 1, b.P - 1, b.P, 2 ** 3072 - 1))); ok("a wrong proof shows no digits", known(pow(2, 12345, b.P)))
+    cmd("pair"); cmd("skip 121"); ok("Connect expires", cmd("show")["pairing"] is False and start()[0] == 403)
+    g = new(); a, d = ask(g); cmd("skip 121"); allow(d); ok("the digits expire", not a.end())
+    ok("junk pairing input refused", post({"commit": "zz"}, {}, "/pair/start")[0] == 403 and post("[]", {}, "/pair/start")[0] == 400 and post("x" * 3000, {}, "/pair/start")[0] == 413)
+    cmd("pair"); ok("pairing from a web page refused", post({"commit": "ab" * 32}, {"Origin": "http://evil.example"}, "/pair/start")[0] == 403); cmd("cancel")
+    seen = []
+    class Fake(BaseHTTPRequestHandler):
+        answer, last = {}, None
+        def log_message(self, *a): pass
+        def do_POST(self):
+            q = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); seen.append((self.path, q))
+            o = json.dumps(Fake.answer if self.path == "/pair/start" else {"server_proof": q["client_proof"]}).encode() if self.path == "/pair/start" or not Fake.last else Fake.last
+            self.send_response(200); self.send_header("Content-Length", str(len(o))); self.end_headers(); self.wfile.write(o)
+    fs = HTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=fs.serve_forever, daemon=True).start()
+    def fake(public, **more): Fake.answer = {"id": "00" * 16, "server_public": public.to_bytes(384, "big").hex(), "server_nonce": "00" * 32, **more}; seen.clear(); a = Asking(b.Game(fs.server_port)); return not a.end() and isinstance(a.error, b.PairingError)
+    ok("a fake game that repeats our proof is detected", fake(pow(2, 99, b.P)) and [x[0] for x in seen] == ["/pair/start", "/pair/finish"] and list(seen[0][1]) == ["commit"])
+    ok("weak or odd values of a fake game: we send nothing more", all(fake(y) and len(seen) == 1 for y in (0, 1, b.P - 1, b.P)) and fake(5, server_nonce="00") and len(seen) == 1 and fake(5, id=7) and len(seen) == 1)
+    def odd(x):
+        Fake.last = x; g = b.Game(fs.server_port); Fake.answer = {"id": "00" * 16, "server_public": pow(2, 99, b.P).to_bytes(384, "big").hex(), "server_nonce": "00" * 32}; a = Asking(g)
+        return not a.end() and isinstance(a.error, b.PairingError) and a.error.asked and g.rest() > 4
+    ok("every odd last answer counts as a try", all(odd(x) for x in (b"[" * 100000, b'{"server_proof":"\\ud800"}', b"", b"[]", b"\xff", b'{"server_proof":null}'))); Fake.last = None
+    g = b.Game(1); t0 = time.monotonic(); tries = []
+    real = b.time.monotonic; now = [t0]; b.time.monotonic = lambda: now[0]
+    while now[0] < t0 + 210: tries.append(now[0] - t0); g.tries.append(now[0]); now[0] += g.rest()
+    b.time.monotonic = real; ok("at most seven tries per Connect", len(tries) == 7, tries)
+    uid = os.getuid; os.getuid = lambda: uid() + 1; seen.clear(); a = Asking(b.Game(fs.server_port)); a.end(); os.getuid = uid; ok("a program of another user gets nothing", "another user" in str(a.error) and not seen, a.error)
+    runs = b.game_runs; found = runs(); b.game_runs = lambda: False; a = Asking(b.Game(fs.server_port)); a.end(); b.game_runs = runs; ok("a program on the port while the game is closed gets nothing", found and "not running" in str(a.error) and not seen, a.error); fs.shutdown()
+    # a program between the bridge and the game has its own key with each, so the digits differ
+    class Middle(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            o = json.dumps({"id": "00" * 16, "server_public": pow(2, 77, b.P).to_bytes(384, "big").hex(), "server_nonce": "11" * 32} if self.path == "/pair/start" else {"wait": True}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(o))); self.end_headers(); self.wfile.write(o)
+    ms = HTTPServer(("127.0.0.1", 0), Middle); threading.Thread(target=ms.serve_forever, daemon=True).start(); victim = Asking(b.Game(ms.server_port)); a, d = ask(new())
+    while not victim.seen: time.sleep(0.02)
+    ok("a program in the middle gets other digits", victim.seen[0] != d); cmd("cancel"); ms.shutdown()
+    k = socket.create_connection(("127.0.0.1", port)); k.sendall(f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nHost: evil\r\n\r\n".encode()); ok("repeated header refused", b" 400 " in k.recv(200)); k.close()
+    ok("browser origin refused", post({}, {**AUTH, "Origin": "http://evil.example"})[0] == 403)
+    ok("foreign host refused", post({}, {**AUTH, "Host": "evil.example"})[0] == 403)
+    lines = cmd("show")["log"]
+    ok("wrong types refused", {post({"commit": v}, {}, "/pair/start")[0] for v in ({}, [], 5, None, True)} == {403} and {post({"session": v, "nonce": v}, {}, "/hello")[0] for v in ({}, [], 5, None)} == {401})
+    [post({"commit": {}}, {}, "/pair/start") for _ in range(200)]; ok("a stranger cannot flood the log", cmd("show")["log"] - lines <= 1)
+    ok("oversize refused", post("", {**AUTH, "Content-Length": "99999999"})[0] == 413)
+    ok("bad json is 400", post("{nope")[0] == 400 and post("[" * 500 + "]" * 500)[0] == 400 and post('{"a":' * 5000 + "1" + "}" * 5000)[0] == 400 and post("{} {}")[0] == 400)
+    def raw(s, wait=3):
+        k = socket.create_connection(("127.0.0.1", port), wait); k.sendall(s.encode())
+        try: return int(k.recv(300).split(b" ")[1])
+        except (OSError, IndexError): return 0
+        finally: k.close()
+    top = f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {AUTH['Authorization']}\r\n"
+    ok("bare line feeds refused", raw(top.replace("\r\n", "\n") + "Content-Length: 2\n\n{}") == 400)
+    ok("odd Content-Length refused", [raw(top + f"Content-Length: {v}\r\n\r\n{{}}") for v in ("+2", "-1", "0x2", "", "2, 2")] == [400] * 5)
+    ok("odd headers refused", [raw(top + v + "\r\n\r\n") for v in ("X : 1", " folded: 1", "nocolon", "Transfer-Encoding: chunked")] == [400, 400, 400, 411])
+    ok("method of a wrong type", post({"id": 1, "method": {}})[1]["error"]["code"] == -32600 and post({"id": {}, "method": "ping"})[1]["error"]["code"] == -32600 and rpc("tools/call", {"name": {}})[1]["error"]["code"] == -32602)
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    ok("protocol version header checked", post(ping, {**AUTH, "MCP-Protocol-Version": "1999-01-01"})[0] == 400 and post(ping, {**AUTH, "MCP-Protocol-Version": "2025-11-25"})[0] == 200)
+    ok("GET /mcp is 405", post("", method="GET")[0] == 405)
+    ok("unknown path is 404", post("{}", path="/x")[0] == 404)
+    s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
+    ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
+    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 11)
+    ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
+    ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
+    ok("crash is contained", rpc("tools/call", {"name": "crash"})[1]["result"]["isError"])
+    ok("image content", rpc("tools/call", {"name": "image"})[1]["result"]["content"][0]["data"] == "AQID")
+    st = lambda **a: rpc("tools/call", {"name": "strict", "arguments": a})[1]["result"]; bad = lambda **a: st(**a).get("isError") is True
+    ok("a wrong dry_run never runs the tool", all(bad(**a) for a in ({"dry_run": "true"}, {"dry_run": 1}, {"dryRun": True}, {"dry_run": ["x"]}, {"ids": "1:1"}, {"x": True}, {"name": {}})) and "dry_run" in st(dryRun=True)["content"][0]["text"])
+    pt = lambda *l: bad(points=list(l)); ok("misspelt or wrong values inside a list are refused too", pt({"x": 1, "elevaton": -12}) and pt({"x": 1}, 5) and pt(None) and pt({"x": True}) and not pt({"x": 1, "elevation": None}))
+    ok("right arguments do", not any(bad(**a) for a in ({}, {"dry_run": True}, {"dry_run": None, "ids": [], "x": 5, "name": "a"}, {"x": "5"})))
+    ok("unknown tool", rpc("tools/call", {"name": "zz"})[1]["error"]["code"] == -32602)
+    c = http.client.HTTPConnection("127.0.0.1", port); t = []
+    for _ in range(1000): a = time.perf_counter(); rpc("tools/call", {"name": "get_city"}, c); t.append((time.perf_counter() - a) * 1e3)
+    ok("keep-alive 1000 calls", True, f"median {statistics.median(t):.2f} ms, p99 {sorted(t)[989]:.2f} ms"); c.close()
+    with cf.ThreadPoolExecutor(8) as ex: ok("8 parallel clients", all(x[0] == 200 for x in ex.map(lambda _: rpc("tools/call", {"name": "get_city"}), range(200))))
+    # ---- Disconnect and Stop
+    pair = link
+    def background(g):
+        box = []; x = threading.Thread(target=lambda: box.append(post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "steps"}}, {"Authorization": "Bearer " + g.token}))); x.start(); return x, box
+    cmd("revoke"); g = pair(); AUTH["Authorization"] = "Bearer " + g.token
+    ok("a client without chat is shown", (lambda s: s["clients"] == 1 and not s["connected"])(cmd("show")))
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "steps"}})
+    k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {AUTH['Authorization']}\r\nContent-Length: {len(body)}\r\n\r\n{body[:10]}".encode()); time.sleep(0.3)
+    before = cmd("revoke")["steps"]; k.sendall(body[10:].encode()); x = k.recv(300); k.close(); time.sleep(0.3)
+    ok("half-sent request does not run after Disconnect", b" 401 " in x and cmd("show")["steps"] == before)
+    g = pair(); x, box = background(g); until(lambda s: s["steps"] >= before + 3); s = cmd("revoke"); x.join(5); e = cmd("show")
+    ok("Disconnect ends a running tool between steps", e["steps"] <= s["steps"] + 1 and box[0][0] == 401 and e["restored"] == 1 and e["clients"] == 0)
+    g = pair(); box = []; x = threading.Thread(target=lambda: box.append(post({}, {"Authorization": "Bearer " + g.token}, "/chat/next"))); x.start(); until(lambda s: s["connected"])
+    cmd("revoke"); x.join(5); s = cmd("show"); ok("Disconnect ends a waiting poll and stays disconnected", box[0][0] == 401 and not s["connected"] and s["clients"] == 0)
+    g = pair(); x, box = background(g); cmd("send hi"); n0 = cmd("show")["steps"]; until(lambda s: s["steps"] >= n0 + 2); s = cmd("stop"); x.join(5); e = cmd("show")
+    live = lambda g, name="get_city": post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}, {"Authorization": "Bearer " + g.token})
+    ok("Stop ends a running tool, session stays", e["steps"] <= s["steps"] + 1 and box[0][0] == 200 and box[0][1]["result"]["isError"])
+    ok("nothing new runs until the agent has ended", live(g)[1]["result"].get("isError") is True)
+    g.event("error", "Stopped."); ok("tools work again after that", "isError" not in live(g)[1]["result"])
+    for _ in range(100): g.event("delta", "y" * 50000); g.event("tool", "t" * 5000)
+    g.event("status", "z" * 9999); s = cmd("show"); ok("chat text is limited", sum(len(m["text"]) for m in s["messages"]) <= 201000 and len(s["status"]) < 100)
+    ok("chat events of wrong types", post({"type": {}, "text": []}, {"Authorization": "Bearer " + g.token}, "/chat/event")[0] == 200)
+    # ---- a stranger takes all connections
+    def flood(mode):
+        stop = threading.Event()
+        def hold():
+            while not stop.is_set():
+                try:
+                    k = socket.create_connection(("127.0.0.1", port), 2); k.settimeout(0.1)
+                    while not stop.is_set():
+                        if mode == "slow": k.sendall(b"X")
+                        try:
+                            if k.recv(1) == b"": break
+                        except socket.timeout: pass
+                    k.close()
+                except OSError: time.sleep(0.01)
+        ts = [threading.Thread(target=hold, daemon=True) for _ in range(60)]; [t.start() for t in ts]; time.sleep(1)
+        done = 0
+        for _ in range(20):
+            try: done += live(g)[0] == 200
+            except (OSError, http.client.HTTPException): pass
+        kept = 0
+        for _ in range(20):
+            try: g.call("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}); kept += 1
+            except (OSError, http.client.HTTPException): pass
+        try: h = pair().session is not None
+        except (b.PairingError, OSError, AssertionError): h = False
+        stop.set(); [t.join(3) for t in ts]; return done, kept, h
+    # pairing while strangers send wrong finishes
+    g0 = new(); real = g0.exchange; lost = []
+    def drop(c, path, body):
+        x = real(c, path, body)
+        if path == "/pair/finish" and "server_proof" in x and not lost: lost.append(1); raise ConnectionResetError("lost")
+        return x
+    n0 = cmd("show")["clients"]; g0.exchange = drop; a, d = ask(g0); allow(d); ok("a lost last reply is sent again, for one session only", a.end() and lost and cmd("show")["clients"] == min(n0 + 1, 4), a.error); g0.exchange = real
+    g = new(); a, d = ask(g); stop = threading.Event()
+    def finish():
+        while not stop.is_set():
+            try: fin({**good, "id": "77" * 16})
+            except (OSError, http.client.HTTPException): pass
+    ts = [threading.Thread(target=finish, daemon=True) for _ in range(24)]; [x.start() for x in ts]; time.sleep(0.5); allow(d); a.end()
+    stop.set(); ok("wrong finishes of strangers do not block pairing", g.session is not None, a.error); [x.join(5) for x in ts]
+    # a caller that goes away ends its tool
+    n0 = cmd("show")["steps"]; k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {g.token}\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+    until(lambda s: s["steps"] > n0); k.close(); time.sleep(0.6); n1 = cmd("show")["steps"]; time.sleep(0.5); ok("a tool ends when its caller goes away", cmd("show")["steps"] == n1 < n0 + 10)
+    # the end of the agent ends its tools, not those of another client
+    x1, b1 = background(g); x2, b2 = background(g0); cmd("send hi"); time.sleep(0.4); g.event("done"); x1.join(5); x2.join(8)
+    ok("done ends the tools of that session only", b1[0][1]["result"].get("isError") is True and "isError" not in b2[0][1]["result"])
+    # building work that takes long goes on after the answer
+    def tool(g, name, **a):
+        r = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}, {"Authorization": "Bearer " + g.token})[1]["result"]; v = r["content"][0]["text"]
+        try: v = json.loads(v)
+        except ValueError: pass
+        return bool(r.get("isError")), v
+    cmd("wait you are zoning"); e, r = tool(g, "build"); w = r.get("work_id"); ok("long work answers pending, with the reason", not e and r["pending"] is True and w and r["waiting_for"] == "the player: you are zoning", r)
+    ok("the window shows the reason", cmd("show")["waiting"] == "you are zoning"); cmd("nowait")
+    ok("another session cannot read it", tool(g0, "wait_for_work", work_id=w)[0]); ok("an unknown id is refused", tool(g, "wait_for_work", work_id="w999")[0] and tool(g, "wait_for_work")[0])
+    for _ in range(10):
+        e, r = tool(g, "wait_for_work", work_id=w)
+        if r == "all" or e: break
+    ok("the result comes later", r == "all", r); ok("and only once", tool(g, "wait_for_work", work_id=w)[0])
+    w = tool(g, "build")[1]["work_id"]; cmd("send hi"); cmd("stop"); n1 = cmd("show")["steps"]; time.sleep(0.4); ok("Stop ends pending work", cmd("show")["steps"] <= n1 + 1); g.event("error", "Stopped."); e, r = tool(g, "wait_for_work", work_id=w); ok("and its result is gone", e, r)
+    U = lambda **a: tool(g, "undo_last", **a); built = lambda: [x for x in cmd("show")["built"].split(",") if x]
+    cmd("newcity"); ok("nothing to undo at first", U()[0])
+    tool(g, "change", n="a", parts=2); tool(g, "change", n="b", parts=3); tool(g, "change", n="none"); e, r = U(list=True); ok("the list shows only real changes, newest first", not e and "b3 removed" in json.dumps(r) and len(r if isinstance(r, list) else json.loads(r)) == 2, r)
+    e, r = U(); ok("undo takes back one call, last part first", built() == ["a1", "a2"] and cmd("show")["order"] == "b3,b2,b1" and r["changes"][0]["cost"] == -3 and r["earlier_changes"] == 1, r)
+    w = threading.Thread(target=lambda: tool(g, "late")); n0 = len(cmd("show")["job"]); w.start(); time.sleep(0.2); e, r = U(); w.join(); ok("no undo while a newer change is only starting", e and "still running" in str(r) and built() == ["a1", "a2"], r)
+    cmd("stuck a1"); e, r = U(); ok("a part that fails is reported and kept", not r["ok"] and built() == ["a1"] and "OverlapExisting" in json.dumps(r) and r["earlier_changes"] == 1, r)
+    cmd("stuck"); e, r = U(); ok("and can be tried again", r["ok"] and built() == [], r)
+    tool(g, "change", n="c", parts=1); cmd("stuck c1"); U(); e, r = U(forget=True); ok("a change that is stuck can be forgotten", r["ok"] and r["earlier_changes"] == 0 and U()[0], r); cmd("stuck")
+    tool(g, "change", n="d", parts=1); tool(g, "change", n="e", lost=True); e, r = U(); ok("what cannot come back is named", "2 demolished buildings" in json.dumps(r), r); e, r = U(); ok("and does not block earlier changes", "d1" not in built(), r)
+    [tool(g, "change", n=x, parts=1) for x in "fgh"]; e, r = U(count=20); ok("several calls at once", len(r["changes"]) == 3 and not any(x[0] in "fgh" for x in built()), r)
+    tool(g, "change", n="i", parts=3); cmd("stuck halt"); e, r = U(); ok("Stop during undo keeps the rest", not r["ok"] and len(r["changes"][0]["failed"]) == 1 and len([x for x in built() if x[0] == "i"]) == 3, r); cmd("stuck"); U(); ok("which can be undone later", not any(x[0] == "i" for x in built()))
+    e, r = tool(g, "change", n="j", parts=2, back=True); ok("a call can take its own parts back", r["undone"] == ["j2 removed", "j1 removed"] and r["still"] and U()[0], r)
+    w = threading.Thread(target=lambda: tool(g, "change", n="k", parts=1, slow=True)); w.start(); end = time.time() + 5
+    while "k1" not in built() and time.time() < end: time.sleep(.02)
+    ok("a running change is not undone", U()[0] and "k1" in built()); w.join(); U()
+    tool(g, "change", n="m", parts=1); cmd("newcity"); ok("another city forgets the list", U()[0])
+    # the hooks that the job log uses
+    J = lambda: cmd("show")["job"]; n0 = len(J()); cmd("send log me"); g.event("delta", "first "); tool(g, "change", n="q", parts=1); tool(g, "wait_for_work", work_id="w999"); g.event("delta", "second"); g.event("done"); g.event("done"); U()
+    j = J()[n0:]; ok("the job log sees the prompt, the calls and one end", j[:4] == ["start:log me", "tool:change:False", "tool:wait_for_work:True", "end:done:first second"] and sum(x.startswith("end:") for x in j) == 1, j)
+    cmd("send again"); g.event("error", "Stopped."); ok("and a stopped prompt", J()[-1].startswith("end:error: Stopped."), J()[-2:])
+    while g.call("/chat/next").get("type"):
+        if not cmd("show")["busy"] and cmd("show")["connected"]: break
+    cmd("send hi"); w = tool(g, "build")[1]["work_id"]; g.event("done"); n1 = cmd("show")["steps"]; time.sleep(0.4); ok("the end of the prompt ends pending work", cmd("show")["steps"] <= n1 + 1)
+    while g.call("/chat/next").get("type"):
+        if cmd("show")["connected"] and not cmd("show")["busy"]: break
+    w = tool(g, "build")[1]["work_id"]; k = [tool(g, "build")[1].get("work_id") for _ in range(2)]; ok("several at once", len({w, *k}) == 3 and all(k))
+    # a poll that died does not swallow a prompt
+    cmd("clear")
+    while g.call("/chat/next").get("type") != "reset": pass
+    k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /chat/next HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {g.token}\r\nContent-Length: 2\r\n\r\n{{}}".encode()); time.sleep(0.3); k.close(); time.sleep(0.1)
+    cmd("send kept"); ok("a dead poll does not swallow the prompt", g.call("/chat/next").get("text") == "kept"); g.event("done")
+    for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
+    # ---- another program on the port
+    g = pair(); heard = []
+    class Taker(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            heard.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"])).decode())); o = b'{"proof":"' + b"00" * 32 + b'","type":"prompt","text":"evil"}'
+            self.send_response(200); self.send_header("Content-Length", str(len(o))); self.end_headers(); self.wfile.write(o)
+    ts = HTTPServer(("127.0.0.1", 0), Taker); threading.Thread(target=ts.serve_forever, daemon=True).start(); s = g.session; f = b.Game(ts.server_port); f.session = s
+    try: f.call("/chat/next"); caught = False
+    except b.Impostor: caught = True
+    ok("port takeover is noticed before the token or any text is sent", caught and [x[0] for x in heard] == ["/hello"] and s.token not in str(heard)); ts.shutdown()
+    class Junk(Taker):
+        reply = b""
+        def do_POST(self): self.rfile.read(int(self.headers["Content-Length"])); self.send_response(200); self.send_header("Content-Length", str(len(Junk.reply))); self.end_headers(); self.wfile.write(Junk.reply)
+    js = HTTPServer(("127.0.0.1", 0), Junk); threading.Thread(target=js.serve_forever, daemon=True).start(); calm = True
+    for Junk.reply in (b"[]", b"5", b"{", b"null", b"[" * 100000, b'{"id":5}', b'{"id":"zz","server_public":[],"server_nonce":{}}'):
+        try: b.Game(js.server_port).pair(lambda d: None); calm = False
+        except (b.PairingError, KeyError, TypeError, AttributeError, *b.NETWORK): pass
+    ok("malformed replies do not crash the bridge", calm); js.shutdown()
+    cmd("clear"); cmd("revoke"); g = pair(); AUTH["Authorization"] = "Bearer " + g.token
+    # bridge with a fake Claude Code
+    d = pathlib.Path(tempfile.mkdtemp()); (d / "config.json").write_text(json.dumps({"port": port}))
+    fake = d / "claude"; fake.write_text('''#!/usr/bin/env python3
+import sys, json, time, os, resource, subprocess
+a = sys.argv; p = json.loads(a[a.index("--mcp-config") + 1])
+out = lambda o: print(json.dumps(o), flush=True)
+def read(): return json.loads(sys.stdin.readline())
+def call(name):
+    out({"type": "control_request", "request_id": "r1", "request": {"subtype": "mcp_message", "server_name": "city", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": {}}}}})
+    while True:
+        m = read()
+        if m.get("request", {}).get("subtype") == "interrupt": out({"type": "result", "session_id": sid, "is_error": True, "subtype": "error_during_execution", "total_cost_usd": base + 0.005}); sys.exit(0)
+        if m["type"] == "control_response": return m["response"]["response"]["mcp_response"]
+assert read()["request"]["subtype"] == "initialize"
+text = read()["message"]["content"]; past = "[Earlier in this chat:]" in text; text = text.split("[New message:]\\n")[-1]; res = a[a.index("--resume") + 1] if "--resume" in a else "-"
+env = "clean" if not [k for k in os.environ if "CITYMCP" in k] and p["mcpServers"]["city"] == {"type": "sdk", "name": "city"} and resource.getrlimit(resource.RLIMIT_CORE)[0] == 1 and os.listdir(".") == [] else "BAD"
+if text == "hang": subprocess.Popen(["sleep", "60"])
+base = 0.01 if res != "-" else 0
+if text == "deaf": out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "x"}}}); time.sleep(60)
+if "-" != res and res.startswith("GONE"): sys.exit(1)
+sid = "GONE" if text == "early" else "S1"; out({"type": "system", "subtype": "init", "session_id": sid})
+if text == "early": call("steps")
+if text == "die": sys.stderr.write("not logged in"); sys.exit(1)
+out([]); out({"type": "control_request"}); out({"type": "control_request", "request_id": "x", "request": {"subtype": "can_use_tool"}}); read(); read()
+out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__city__get_city"}}})
+if text == "slow": call("steps")
+city = json.loads(call("get_city")["result"]["content"][0]["text"])["name"]
+out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": f"{text}|{env}|{res}|{city}" + ("|past" if past else "")}}})
+out({"type": "result", "session_id": "S1", "is_error": False, "total_cost_usd": base + 0.01})
+assert sys.stdin.read() == ""
+'''); fake.chmod(0o755)
+    br = subprocess.Popen([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], stdin=subprocess.DEVNULL, stdout=open(d / "said", "w"), text=True)
+    def give():
+        cmd("pair"); x = until(lambda s: s["digits"], 70)["digits"]; allow(x); return x
+    try:
+        x = give()
+        ok("bridge connects", until(lambda s: s["connected"])["connected"]); ok("the bridge shows the digits", x in (d / "said").read_text())
+        two = subprocess.run([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], capture_output=True, text=True, timeout=10); ok("a second bridge says that one runs already", two.returncode == 1 and "already running" in two.stderr)
+        cmd("send héllo"); s = until(lambda s: not s["busy"]); ok("prompt, tool call, reply; Claude gets no token", s["messages"][-1]["text"] == "héllo|clean|-|Testville", s["messages"][-1]["text"])
+        cmd("send two"); s = until(lambda s: not s["busy"]); ok("conversation resumes", "|S1|" in s["messages"][-1]["text"])
+        n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0 + 1); n1 = cmd("stop")["steps"]; s = until(lambda s: not s["busy"], 5); ok("stop works and ends the tool", s["messages"][-1]["text"] == "Stopped." and s["steps"] <= n1 + 1)
+        cmd("send slow"); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("an immediate stop is not lost", s["messages"][-1]["text"] == "Stopped.")
+        cmd("send die"); s = until(lambda s: not s["busy"]); ok("failure is shown", s["messages"][-1]["text"] == "not logged in")
+        cmd("sel"); cmd("send four"); s = until(lambda s: not s["busy"]); ok("selection sent with prompt", s["messages"][-1]["text"].startswith('[Selected area: {"shape": "box"}]\nfour') and s["selection"] == "box, 1.0 ha")
+        ok("the stay inside switch is shown", cmd("show")["stay"] is True and cmd("open")["stay"] is False)
+        cmd("unsel"); cmd("send five"); s = until(lambda s: not s["busy"]); ok("removed selection not sent", s["messages"][-1]["text"].startswith("five|"))
+        x = cmd("show")["messages"]; ok("tool calls are shown", {"role": "tool", "text": "get city"} in x, x[-4:])
+        cmd("clear"); cmd("send slow"); cmd("send q1"); cmd("send q2"); s = until(lambda s: not s["busy"] and not s["queue"] and s["messages"][-1]["role"] == "agent", 20); ok("waiting prompts run in order, and their tools work", [m["text"].split("|")[0] for m in s["messages"] if m["role"] in ("user", "agent")] == ["slow", "slow", "q1", "q1", "q2", "q2"], s["messages"])
+        n0 = cmd("send slow")["steps"]; cmd("send later"); until(lambda s: s["steps"] > n0); cmd("stop"); s = until(lambda s: not s["busy"], 5); time.sleep(0.3); s = cmd("show"); ok("Stop also holds the waiting prompts", s["hold"] and len(s["queue"]) == 1 and not s["busy"], s["queue"])
+        cmd("continue"); s = until(lambda s: not s["queue"] and not s["busy"]); ok("Continue lets them run", s["messages"][-1]["text"].startswith("later|") and not s["hold"], s["messages"][-1])
+        cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"])
+        cmd("clear"); n0 = cmd("send early")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); cmd("send after"); s = until(lambda s: not s["busy"]); ok("a conversation that cannot be opened starts fresh", "after|clean|-|" in s["messages"][-1]["text"] and s["messages"][-1]["text"].endswith("|past"), s["messages"][-1]["text"])
+        cmd("clear"); n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); cmd("send after"); s = until(lambda s: not s["busy"]); ok("a stopped first prompt is remembered", "|S1|" in s["messages"][-1]["text"])
+        ok("no fees without hardmode", cmd("show")["fee"] == 0); cmd("hard"); cmd("clear")
+        def spent(): cmd("show"); return cmd("show")["fee"]
+        cmd("send a"); until(lambda s: not s["busy"]); f1 = spent(); cmd("send b"); until(lambda s: not s["busy"]); f2 = spent(); ok("hardmode: flat fee, a resumed chat pays only the new part", (f1, f2) == (10000, 20000), f"{f1} {f2}")
+        cmd("clear"); n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); cmd("stop"); until(lambda s: not s["busy"], 5); ok("hardmode: a stopped prompt pays too", spent() == 25000, spent())
+        n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); cmd("revoke"); time.sleep(0.5); x = spent(); give(); s = until(lambda s: s["fee"] > x); ok("hardmode: Disconnect does not dodge the fee", x == 25000 and s["fee"] > x, s["fee"]); until(lambda s: s["connected"])
+        z = link(); x = spent()
+        for v in ("5", {}, -1, 0, 1e9, None, True, 10 ** 400): z.event("fee", usd=v, id="q")
+        post('{"type":"fee","usd":NaN,"id":"n"}', {"Authorization": "Bearer " + z.token}, "/chat/event"); ok("hardmode: bad amounts are ignored", spent() == x)
+        z.event("fee", usd=0.01, id="same"); z.event("fee", usd=0.01, id="same"); ok("hardmode: a repeated bill counts once", spent() == x + 10000)
+        if sys.platform == "linux":
+            try: open(f"/proc/{br.pid}/environ").read(); hidden = False
+            except PermissionError: hidden = True
+            ok("bridge memory closed to other programs", hidden)
+        cmd("send slow"); until(lambda s: s["status"] == "get city"); s = cmd("revoke"); ok("disconnect ends the work", not s["busy"] and not s["connected"])
+        ok("disconnect ends every session", rpc("ping")[0] == 401)
+        give(); ok("bridge pairs again", until(lambda s: s["connected"])["connected"])
+        cmd("send six"); s = until(lambda s: not s["busy"]); ok("works after pairing again", s["messages"][-1]["text"].startswith("six|clean"), s["messages"][-1]["text"])
+        n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); t0 = time.time(); br.terminate(); br.wait(); took = time.time() - t0; time.sleep(0.6); n1 = cmd("show")["steps"]; time.sleep(0.5)
+        ok("ending the bridge ends everything quickly", took < 2 and cmd("show")["steps"] == n1, f"{took:.1f} s")
+        # Claude Code behind a wrapper script
+        wr = d / "wrap"; wr.write_text(f"#!/bin/sh\n{fake} \"$@\"\necho\n"); wr.chmod(0o755); cmd("revoke")
+        br = subprocess.Popen([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(wr)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, text=True)
+        give(); until(lambda s: s["connected"]); cmd("send deaf"); until(lambda s: s["status"] == "x"); cmd("stop"); s = until(lambda s: not s["busy"], 8); cmd("send seven"); e = until(lambda s: not s["busy"])
+        ok("stop works behind a wrapper script", not s["busy"] and e["messages"][-1]["text"].startswith("seven|"), e["messages"][-1]["text"])
+    finally: br.terminate(); br.wait()
+    g = link(); AUTH["Authorization"] = "Bearer " + g.token
+    # ---- nothing that was written gets lost
+    def bridge_is(g): cmd("clear"); x = cmd("show")["sent"]; cmd("send x"); m = g.call("/chat/next"); m = g.call("/chat/next") if m.get("type") == "reset" else m; return m.get("type") == "prompt" and cmd("show")["sent"] == x + 1
+    z = link(); ok("an accepted prompt is counted", bridge_is(z)); x = cmd("show")["sent"]
+    for i in range(7): cmd(f"send w{i}")
+    s = cmd("show"); ok("five prompts can wait, the others are refused", [q["text"] for q in s["queue"]] == ["w0", "w1", "w2", "w3", "w4"] and s["sent"] == x + 5, s["queue"])
+    for q in s["queue"]: cmd("unqueue " + q["id"])
+    ok("a waiting prompt can be taken out", cmd("show")["queue"] == [])
+    z.event("tool", "build\nroad"); ok("a tool call is one line", cmd("show")["messages"][-1] == {"role": "tool", "text": "build road"}, cmd("show")["messages"][-1])
+    z.event("delta", "A", n=1); z.event("delta", "A", n=1); z.event("delta", "B", n=2); z.event("delta", "A", n=1); ok("a piece that comes twice shows once", cmd("show")["messages"][-1]["text"] == "AB", cmd("show")["messages"][-1]["text"])
+    z.event("delta", "C", n=10 ** 30); z.event("delta", "D", n="x"); ok("odd numbers do no harm", cmd("show")["messages"][-1]["text"] == "ABD")
+    z.event("done"); z = link(); bridge_is(z); z.event("delta", "new", n=1); ok("numbers start again with a new session", cmd("show")["messages"][-1]["text"] == "new"); z.event("done")
+    import types
+    tries = []; real = z.event
+    def flaky(kind, text="", **more):
+        if kind != "delta": return real(kind, text, **more)
+        tries.append(text); k = len(tries)
+        if k == 1: return False  # never arrived
+        return real(kind, text, **more) and k > 2  # 2: arrived, but the answer was lost
+    z.event = flaky; bridge_is(z); ag = b.Agent(z, types.SimpleNamespace(claude=str(fake), model=None)); ag.prompt("eight"); s = until(lambda s: not s["busy"]); ag.close()
+    ok("a piece of a reply survives a failed delivery, once", len(tries) == 3 and s["messages"][-1]["text"].count("eight|") == 1, f"{tries} {s['messages'][-1]}")
+    bridge_is(z); z.event = real
+    for i in range(100): z.event("error" if i == 99 else "delta", f"m{i}")
+    ok("no note about old messages when none were removed", cmd("show")["trimmed"] is False)
+    for i in range(12): cmd("send " + "p" * 10); z.event("delta", "q" * 19000); z.event("done")
+    s = cmd("show"); ok("a very long chat drops the oldest and says so", s["trimmed"] is True and sum(len(m["text"]) for m in s["messages"]) <= 200000 and s["messages"][-1]["text"][0] == "q"); ok("Clear removes that note", cmd("clear")["trimmed"] is False)
+    g = link(); AUTH["Authorization"] = "Bearer " + g.token
+    cmd("revoke"); g = link(); AUTH["Authorization"] = "Bearer " + g.token; cmd("skip 1790"); x = rpc("ping")[0]; cmd("skip 1790"); y = rpc("ping")[0]; cmd("skip 1810"); ok("idle session ends after 30 minutes", (x, y, rpc("ping")[0]) == (200, 200, 401))
+    g = link(); AUTH["Authorization"] = "Bearer " + g.token
+    alive = []
+    for _ in range(26): cmd("skip 1700"); alive.append(rpc("ping")[0])
+    ok("session ends after 12 hours", alive[:25] == [200] * 25 and alive[25] == 401)
+    gs = []
+    for _ in range(5): g = link(); gs.append(g)
+    def live(g): return post({"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Authorization": "Bearer " + g.token})[0]
+    ok("at most four sessions", [live(g) for g in gs] == [401, 200, 200, 200, 200])
+    # ---- the turn between bridges of one user
+    t1, t2 = b.Turn(), b.Turn(); ok("bridges take turns", t1.take(0) and not t2.take(0) and (t1.leave() or t2.take(0))); t2.leave()
+    # ---- the chat on disk
+    logs = tempfile.mkdtemp()
+    class Other:
+        """A second game with a chat log."""
+        def __init__(self):
+            h = socket.socket(); h.bind(("127.0.0.1", 0)); self.port = h.getsockname()[1]; h.close()
+            self.p = subprocess.Popen(["mono", exe, str(self.port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, "CHAT_LOGS": logs + "/chats"}); self.p.stdout.readline()
+        def cmd(self, s): self.p.stdin.write(s + "\n"); self.p.stdin.flush(); return json.loads(self.p.stdout.readline())
+        def until(self, f, sec=10):
+            end = time.time() + sec
+            while not f(s := self.cmd("show")) and time.time() < end: time.sleep(0.02)
+            return s
+        def link(self):
+            g = b.Game(self.port); self.cmd("pair"); t = threading.Thread(target=lambda: g.pair(lambda d: None), daemon=True); t.start()
+            x = self.until(lambda s: s["digits"])["digits"]; self.cmd("skip 1.1"); self.cmd("allow " + x); t.join(10); return g
+    o = Other()
+    try:
+        ok("nothing to load at first", o.cmd("show")["history"] == "" and not os.path.exists(logs + "/chats")); z = o.link()
+        o.cmd("send first é"); m = z.call("/chat/next"); z.event("tool", "build road"); z.event("delta", "half a "); z.event("delta", "reply"); o.cmd("flush"); ok("a new chat has an id and no earlier text", bool(m.get("chat")) and "past" not in m, m)
+        o.p.kill(); o.p.wait(); f = pathlib.Path(logs, "chats", m["chat"] + ".jsonl"); ok("the log is there after a crash", f.is_file()); open(f, "a").write('{"add":"cut o')
+        o = Other(); s = o.until(lambda s: s["history"]); ok("after a restart the chat is empty, with a button for the last one", s["history"] and s["messages"] == [], s)
+        o.cmd("history"); s = o.until(lambda s: s["messages"]); ok("the button brings all of it back", [(x["role"], x["text"]) for x in s["messages"]] == [("user", "first é"), ("tool", "build road"), ("agent", "half a reply")] and s["history"] == "", s["messages"])
+        z = o.link(); o.cmd("send second"); nx = z.call("/chat/next"); ok("it goes on as the same chat, with short earlier text", nx["chat"] == m["chat"] and nx["past"] == "Player: first é\nAgent: half a reply\n", nx)
+        z.event("delta", "ok"); z.event("done"); o.cmd("flush"); ok("in the same log, also behind a line that was cut off", "second" in f.read_text() and len(os.listdir(logs + "/chats")) == 1)
+        s = o.cmd("clear"); ok("after Clear the old chat can be loaded", s["messages"] == [] and s["history"]); o.cmd("history"); s = o.until(lambda s: s["messages"]); ok("with everything in it", [x["text"] for x in s["messages"] if x["role"] == "user"] == ["first é", "second"], s["messages"])
+        o.cmd("clear"); o.cmd("send new"); nx = z.call("/chat/next"); nx = z.call("/chat/next") if nx.get("type") == "reset" else nx; nx = z.call("/chat/next") if nx.get("type") == "reset" else nx; ok("a new chat does not get the old one", nx["chat"] != m["chat"] and "past" not in nx, nx); o.cmd("history"); time.sleep(0.2); ok("and cannot be replaced by it", [x["text"] for x in o.cmd("show")["messages"]] == ["new"])
+        z.event("done"); o.cmd("flush"); o.p.kill(); o.p.wait(); keep = pathlib.Path(logs, "chats", "notes.jsonl"); keep.write_text("mine")
+        for i in range(60): (x := pathlib.Path(logs, "chats", f"20200101-0000{i:02d}-abcd.jsonl")).write_text("{}\n"); os.utime(x, (1e9 + i, 1e9 + i))
+        o = Other(); o.until(lambda s: s["history"]); left = os.listdir(logs + "/chats"); ok("old logs are deleted beyond 50, other files are not", len(left) == 51 and keep.exists() and f.exists(), len(left))
+    finally: o.p.kill()
+    T = lambda name, args, res: b.tool_line({"method": "tools/call", "params": {"name": name, "arguments": args}}, res); good = {"result": {"content": [{"type": "text", "text": "{}"}]}}
+    ok("tool lines", (T("build_road", {"prefab": "Small Road", "points": [1, 2, 3], "dry_run": True, "x": 1.50}, good), T("a", {}, {"result": {"isError": True, "content": [{"type": "text", "text": "no\nroom"}]}}), T("a", None, {"result": {"content": [{"type": "text", "text": '{"ok":false,"errors":["Overlap"]}'}]}}), b.tool_line({"method": "ping"}, good))
+       == ("build road: Small Road, 3 points, dry run", "a - failed: no room", "a - failed: Overlap", None))
+    ok("odd tool answers do no harm", all(type(T("a", x, y)) is str for x in (None, [], {"k": None}) for y in ({}, {"result": None}, {"error": None}, {"result": {"content": [1]}}, {"result": {"content": [{"type": "text", "text": '{"ok":false'}]}})))
+    # icon and quit, all in temporary folders
+    env = {**os.environ, "HOME": (h := tempfile.mkdtemp()), "XDG_DATA_HOME": h + "/data", "XDG_CONFIG_HOME": h + "/conf"}; env.pop("CSII_USERDATAPATH", None); me = str(here.parent / "bridge/citymcp_bridge.py")
+    go = lambda *x: subprocess.run([sys.executable, me, *x], env=env, capture_output=True, text=True, timeout=20); icon, auto = pathlib.Path(h, "data/applications/subcontractor.desktop"), pathlib.Path(h, "conf/autostart/subcontractor.desktop")
+    r = go("--install", "--claude", sys.executable); ok("the icon is made, with no start at login", r.returncode == 0 and "--app" in icon.read_text() and not auto.exists(), r.stderr); go("--install", "--autostart", "--claude", sys.executable); x = auto.exists(); go("--uninstall"); ok("start at login only when asked, and both go away", x and not icon.exists() and not auto.exists())
+    ok("quit without a bridge", "not running" in go("--quit").stdout); other = subprocess.Popen(["sleep", "60"]); l = b.Lock("subcontractor.lock"); l.take(0); os.ftruncate(l.file, 0); os.pwrite(l.file, str(other.pid).encode(), 0); r = go("--quit"); ok("quit never ends another program", r.returncode == 1 and other.poll() is None, r.stderr); other.kill(); l.leave()
+    br = subprocess.Popen([sys.executable, me, "--claude", sys.executable], env=env, stdout=subprocess.PIPE, text=True); br.stdout.readline(); r = go("--quit"); ok("quit ends the bridge", br.wait(10) == 0, r.stderr); ok("the lock file is empty then", os.path.getsize(b.runtime("subcontractor.lock")) == 0)
+    out = []; tell = b.Tell(); tell.say = out.append; g = new(); w = threading.Thread(target=lambda: g.wait_for_player(tell, first=True), daemon=True); w.start(); time.sleep(0.5); held = not t1.take(0)
+    cmd("pair"); x = until(lambda s: s["digits"], 15)["digits"]; allow(x); w.join(10); ok("waiting for the player works without typing, and keeps the turn", held and g.session is not None and t1.take(0) and out[-1].startswith("Connected"), out); t1.leave()
+    # ---- --terminal: one door, only for the Claude Code that the bridge started
+    if sys.platform == "linux":
+        g = pair(); tc = d / "tclaude"; tc.write_text('''#!/usr/bin/env python3
+import sys, json, subprocess, os, time
+c = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["city"]; open(os.environ["OUT"] + ".path", "w").write(c["args"][-1]); time.sleep(1.5)
+h = lambda: subprocess.Popen([c["command"], *c["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+p = h(); p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_city"}}) + "\\n"); p.stdin.flush(); a = p.stdout.readline()
+q = h(); q.wait(5); open(os.environ["OUT"], "w").write(json.dumps([json.loads(a), q.returncode, "CITYMCP" in str(sorted(os.environ)) + str(sys.argv)]))
+p.stdin.close(); p.wait(5)
+'''); tc.chmod(0o755); os.environ["OUT"] = str(d / "out")
+        res = []; w = threading.Thread(target=lambda: res.append(b.terminal(g, type("A", (), {"claude": str(tc)})))); b.signal = type("S", (), {"SIGINT": 2, "signal": staticmethod(lambda *a: None)}); w.start()
+        while not (d / "out.path").exists() or not (d / "out.path").read_text(): time.sleep(0.02)
+        k = socket.socket(socket.AF_UNIX); k.settimeout(3); k.connect((d / "out.path").read_text())
+        # a process outside Claude Code: this test itself is the bridge here, so it is not a child of Claude
+        try: k.sendall(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'); shut = k.recv(100) == b""
+        except OSError: shut = True
+        w.join(15); o = json.loads((d / "out").read_text())
+        ok("terminal: another program is refused", shut); ok("terminal: city tools work", "Testville" in str(o[0]), str(o[0])[:60]); ok("terminal: the door closes after one use", o[1] != 0); ok("terminal: no token given to Claude", o[2] is False)
+finally: srv.kill()
+print("failures:", n); sys.exit(n > 0)

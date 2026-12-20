@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>CityMcp</AssemblyName>
+    <RootNamespace>CityMcp</RootNamespace>
+    <Version>0.1.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);MSB3277;CS1701;CS1702;MSB3243</NoWarn>
+    <ManagedPath Condition="'$(ManagedPath)'==''">$(HOME)/.local/share/Steam/steamapps/common/Cities Skylines II/Cities2_Data/Managed</ManagedPath>
+    <AssemblySearchPaths>$(ManagedPath);$(AssemblySearchPaths)</AssemblySearchPaths>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+    <Reference Include="Game;Colossal.Core;Colossal.Logging;Colossal.IO.AssetDatabase;Colossal.UI.Binding;Colossal.UI;Colossal.Localization;Colossal.Mathematics;Colossal.Collections;Colossal.PSI.Common;Newtonsoft.Json;netstandard;System.Numerics;Unity.Burst;Unity.Collections;Unity.Entities;Unity.Mathematics;Unity.InputSystem;UnityEngine.CoreModule;UnityEngine.ImageConversionModule;UnityEngine.ScreenCaptureModule;Colossal.AssetPipeline;Unity.RenderPipelines.Core.Runtime;Cinemachine">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,80 @@
+using Colossal.UI.Binding;
+using Game.City;
+using Game.UI;
+
+namespace CityMcp
+{
+    /// <summary>Pushes chat state to the UI only when it changed, at most 10 times per second.</summary>
+    public partial class ChatUISystem : UISystemBase
+    {
+        private ValueBinding<string> m_State;
+        private int m_Seen;
+        private bool m_Connected;
+        private float m_Next;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false)));
+            AddBinding(new TriggerBinding<string>("cityMcp", "send", Send));
+            AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
+            AddBinding(new TriggerBinding("cityMcp", "clear", Chat.Clear));
+            AddBinding(new TriggerBinding<string>("cityMcp", "select", m => World.GetOrCreateSystemManaged<SelectToolSystem>().Begin(m)));
+            AddBinding(new TriggerBinding("cityMcp", "history", Chat.LoadOld));
+            AddBinding(new TriggerBinding<string>("cityMcp", "unqueue", Chat.Unqueue));
+            AddBinding(new TriggerBinding("cityMcp", "continue", Chat.Continue));
+            AddBinding(new TriggerBinding("cityMcp", "connect", Pairing.Begin));
+            AddBinding(new TriggerBinding("cityMcp", "cancel", Pairing.Cancel));
+            AddBinding(new TriggerBinding<string>("cityMcp", "allow", Pairing.Allow));
+            AddBinding(new TriggerBinding("cityMcp", "disconnect", Pairing.RevokeAll));
+            AddBinding(new TriggerBinding("cityMcp", "deselect", () => Selection.Set(null)));
+            AddBinding(new TriggerBinding("cityMcp", "stay", Selection.ToggleStay));
+            AddBinding(new TriggerBinding<string>("cityMcp", "restore", Saves.RestoreBackup));
+        }
+
+        private static void Send(string text) => TrySend(text);
+
+        private static bool TrySend(string text)
+        {
+            PayFee();
+            Chat.CityName = MainThreadSystem.InCity ? City.Sys<Game.City.CityConfigurationSystem>().cityName ?? "" : "";
+            if (Mod.config.hardmode && MainThreadSystem.InCity && City.EM.GetComponentData<PlayerMoney>(City.CityEntity).money <= 0)
+            {
+                Chat.Note("Hardmode: the city has no money, so Subcontractor does not work.");
+                return false;
+            }
+            Chat.Send(text);
+            return true;
+        }
+
+        /// <summary>Takes the fee from the city. Waits when no city is loaded.</summary>
+        private static void PayFee()
+        {
+            if (!Fee.Any || !MainThreadSystem.InCity) return;
+            long fee = Fee.Take();
+            var m = City.EM.GetComponentData<PlayerMoney>(City.CityEntity);
+            if (m.m_Unlimited) return;
+            // Computed here in 64 bits: the game's own Subtract can overflow in a city with a large debt.
+            City.EM.SetComponentData(City.CityEntity, new PlayerMoney((int)System.Math.Max(-PlayerMoney.kMaxMoney, m.money - fee)));
+            Chat.Note("Subcontractor fee: " + fee.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), "fee");
+        }
+
+        protected override void OnUpdate()
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (now < m_Next) return;
+            m_Next = now + 0.1f;
+            Pairing.Tick();
+            PayFee();
+            string next = Chat.NextQueued();
+            if (next != null && !TrySend(next)) Chat.Requeue(next);
+            int v = Chat.Version;
+            bool c = Chat.Connected;
+            if (v == m_Seen && c == m_Connected) return;
+            if (m_Connected && !c) { Chat.Drop(); v = Chat.Version; } // the bridge went away
+            m_Seen = v;
+            m_Connected = c;
+            m_State.Update(Chat.Snapshot(c));
+        }
+    }
+}

@@ -1,0 +1,131 @@
+/*!
+ * Cities: Skylines II UI Module
+ *
+ * Id: CityMcp
+ * Author: CityMcp
+ * Version: 0.1.0
+ * Dependencies: 
+ */
+const React = window.React;
+const { bindValue, useValue, trigger } = window["cs2/api"];
+const h = React.createElement;
+const G = "cityMcp";
+const state$ = bindValue(G, "state", '{"messages":[]}');
+
+const { Scrollable } = window["cs2/ui"] || {}; // the game's own, with its scroll bar
+
+// Not in the window's state: closing the window or opening a menu must not lose the text.
+let draft = "", pending = null, sentBefore = null;
+const MAX = 4000; // characters in a prompt
+
+function Window({ onClose }) {
+  const raw = useValue(state$);
+  const s = React.useMemo(() => JSON.parse(raw), [raw]);
+  const [text, setText] = React.useState(draft);
+  const write = (t) => { draft = t = t.slice(0, MAX); setText(t); };
+  const [sure, setSure] = React.useState(""); // the backup that the player was asked about
+  React.useEffect(() => { setSure(""); }, [s.backup, s.busy]);
+  const log = React.useRef(null);
+  const rows = Math.min(6, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 54)), 0));
+  // New text scrolls the log only when the player is at its end.
+  const follow = React.useRef(true);
+  // The game's browser does not stop at the end by itself: scrolling further pushes the text out of view. So every change is kept inside.
+  const settle = () => {
+    const e = log.current;
+    if (!e) return;
+    const max = Math.max(0, e.scrollHeight - e.offsetHeight);
+    if (follow.current ? e.scrollTop !== max : e.scrollTop > max) e.scrollTop = max;
+  };
+  const look = () => { const e = log.current; if (e) { follow.current = e.scrollHeight - e.offsetHeight - e.scrollTop < 24; settle(); } };
+  const scrolled = () => { look(); requestAnimationFrame(look); }; // at once, so that new text cannot pull the player back, and again after the layout
+  React.useEffect(() => {
+    settle();
+    let f, n = 0;
+    const again = () => { settle(); if (++n < 4) f = requestAnimationFrame(again); }; // the new text gets its height some frames later
+    f = requestAnimationFrame(again);
+    return () => cancelAnimationFrame(f);
+  }, [raw, rows]);
+  // The text goes away only when the game has taken it as a prompt.
+  React.useEffect(() => {
+    if (pending !== null && sentBefore !== null && s.sent > sentBefore) {
+      if (draft.trim() === pending.trim()) write("");
+      pending = null;
+    }
+    sentBefore = s.sent;
+  }, [s.sent]);
+
+  // Arrow up and down go through the earlier prompts. In a text of several lines that you typed, they move the cursor as usual.
+  const old = React.useRef(null); // { at, draft, shown }
+  const recall = (e) => {
+    const list = (s.messages || []).filter((m) => m.role === "user").map((m) => m.text);
+    const o = old.current && old.current.shown === text ? old.current : null;
+    if (!o && (e.key === "ArrowDown" || text.includes("\n") || !list.length)) return;
+    e.preventDefault();
+    const at = o ? o.at + (e.key === "ArrowUp" ? -1 : 1) : list.length - 1;
+    if (at < 0) return;
+    const shown = at < list.length ? list[at] : o.draft;
+    old.current = at < list.length ? { at, draft: o ? o.draft : text, shown } : null;
+    write(shown);
+  };
+  const send = () => {
+    if (!text.trim() || !s.connected) return;
+    old.current = null;
+    pending = text;
+    follow.current = true;
+    trigger(G, "send", text);
+  };
+  const key = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") recall(e);
+  };
+  const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
+  const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
+  const status = !s.connected ? "" : s.busy && s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
+
+  return h("div", { className: "citymcp-window" },
+    h("div", { className: "citymcp-head" },
+      h("div", null, "Subcontractor"),
+      h("div", { className: "citymcp-row" },
+        s.clients ? act("Disconnect", () => trigger(G, "disconnect")) : null,
+        s.busy ? act("Stop", () => trigger(G, "stop")) : act("Clear", () => trigger(G, "clear")),
+        act("Close", onClose))),
+    h(Scrollable || "div", Scrollable ? { className: "citymcp-log", ref: log, trackVisibility: "always", onScroll: scrolled } : { className: "citymcp-log citymcp-plain", ref: log, onScroll: scrolled },
+      s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
+      (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.text))),
+    h("div", { className: "citymcp-row citymcp-tools" },
+      pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District")),
+    s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Area: " + s.selection),
+      h("div", { className: "citymcp-row" },
+        act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),
+        act("Remove", () => trigger(G, "deselect")))) : null,
+    (s.queue || []).map((q) => h("div", { key: q.id, className: "citymcp-row citymcp-next" }, h("div", { className: "citymcp-cut" }, "Next: " + q.text),
+      act("Edit", () => { trigger(G, "unqueue", q.id); write(text.trim() ? text + "\n" + q.text : q.text); }))),
+    s.hold && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "The waiting prompts are paused."), act("Continue", () => trigger(G, "continue"))) : null,
+    s.history ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Last chat: " + s.history), act("Load", () => trigger(G, "history"))) : null,
+    s.digits ? h("div", { className: "citymcp-pair" },
+        h("div", null, "Does the Subcontractor app show these same digits?"),
+        h("div", { className: "citymcp-code" }, s.digits),
+        h("div", { className: "citymcp-row" },
+          act("Allow", () => trigger(G, "allow", s.digits)),
+          act("No", () => trigger(G, "cancel"))))
+      : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app, then click Connect."), act(s.clients ? "Connect chat" : "Connect", () => trigger(G, "connect"))) : null,
+    s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Other programs with access: " + (s.clients - 1))) : null,
+    s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
+      h("div", { className: "citymcp-row" },
+        sure ? act("Yes, load", () => { setSure(""); trigger(G, "restore", sure); }) : act("Restore backup", () => setSure(s.backup)),
+        sure ? act("No", () => setSure("")) : null)) : null,
+    status ? h("div", { className: "citymcp-status" }, status) : null,
+    h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem" }, value: text, maxLength: MAX, placeholder: s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key }));
+}
+
+function Chat() {
+  const [open, setOpen] = React.useState(false);
+  return open
+    ? h(Window, { onClose: () => setOpen(false) })
+    : h("div", { className: "citymcp-button", onClick: () => setOpen(true) }, "Agent");
+}
+
+export const hasCSS = true;
+export default (registry) => registry.append("Game", Chat);

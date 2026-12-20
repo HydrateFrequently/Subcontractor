@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Compile and assemble dist/CityMcp. Pass --install to copy it to the game's local Mods folder.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+[ -f "$here/../.tools/env.sh" ] && . "$here/../.tools/env.sh"
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=800% nice -n 10 \
+  dotnet build "$here/CityMcp.csproj" -c Release -v q -nologo -clp:NoSummary
+out="$here/dist/CityMcp"
+mkdir -p "$out"
+cp "$here/bin/Release/CityMcp.dll" "$here/ui/CityMcp.mjs" "$here/ui/CityMcp.css" "$here/ui/CityMcpMono.ttf" "$here/ui/CityMcpMono-LICENSE.txt" "$out/"
+if [ "${1:-}" = --install ]; then
+  user="${CSII_USERDATAPATH:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II}"
+  mkdir -p "$user/Mods/CityMcp"
+  cp "$out"/* "$user/Mods/CityMcp/"
+  echo "installed to $user/Mods/CityMcp"
+fi

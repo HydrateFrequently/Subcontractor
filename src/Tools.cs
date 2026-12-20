@@ -1,0 +1,873 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Colossal.Mathematics;
+using Game;
+using Game.Buildings;
+using Game.City;
+using Game.Common;
+using Game.Net;
+using Game.Notifications;
+using Game.Policies;
+using Game.Prefabs;
+using Game.Rendering;
+using Game.SceneFlow;
+using Game.Simulation;
+using Game.Tools;
+using Game.UI;
+using Game.UI.InGame;
+using Game.Zones;
+using Newtonsoft.Json.Linq;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using Edge = Game.Net.Edge;
+using Node = Game.Net.Node;
+using Transform = Game.Objects.Transform;
+
+namespace CityMcp
+{
+    public static class Tools
+    {
+        private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
+
+        /// <summary>These wait for the player's tool, so they can take long.</summary>
+        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+
+        private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run) => new Tool
+        {
+            name = name, writes = writes, description = description, queued = s_Queued.Contains(name),
+            run = Wrap(name, s_NeedsIndex.Contains(name) ? async a => { await City.WarmIndex(); return await run(a); } : run),
+            schema = JObject.Parse("{\"type\":\"object\",\"properties\":{" + props.Replace('\'', '"') + "},\"required\":[" + string.Join(",", required.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(r => "\"" + r + "\"")) + "]}")
+        };
+
+        /// <summary>Tools whose changes undo_last can take back.</summary>
+        private static readonly HashSet<string> s_Undo = new HashSet<string>(s_Queued) { "set_tax", "set_service_budget", "set_policy", "rename", "set_water_source" };
+        private static Func<JObject, Task<object>> Wrap(string name, Func<JObject, Task<object>> run) => s_Undo.Contains(name) && name != "undo_last" ? a => Undo.Track(name, () => run(a)) : run;
+
+        private static Task<object> Read(Func<object> f) => MainThreadSystem.City(f);
+        private static async Task<object> Write(Func<Undo.Entry, object> f) { var undo = Undo.Current; await Saves.BeforeWrite(); return await MainThreadSystem.City(() => f(undo)); }
+
+        private const string Area = "'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres, max 4000'}";
+        private const string Dry = "'dry_run':{'type':'boolean','description':'validate and price only'}";
+        private const string Point = "{'type':'object','properties':{'x':{'type':'number'},'z':{'type':'number'},'elevation':{'type':'number','description':'metres above ground, negative for tunnels'},'entity':{'type':'string','description':'exact node or segment id to connect to, instead of x/z'},'t':{'type':'number','description':'position 0..1 on the segment'},'cx':{'type':'number'},'cz':{'type':'number'}}}";
+
+        public static IEnumerable<Tool> All() => new[]
+        {
+            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed.", "", "", a => Read(Overview)),
+            T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
+            T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
+            T("search_prefabs", false, "Find prefab names to build with. Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
+            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
+            T("get_selection", false, "The area the player selected on the map: box, circle, freeform outline or district.", "", "", a => Read(() => Selection.Need().Json())),
+            T("get_entity", false, "Details of one entity: prefab, position, connections, upgrades, problems.", "'id':{'type':'string'}", "id", a => Read(() => Detail(a))),
+            T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
+            T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
+            T("get_terrain", false, "Grid of ground heights and water depths.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
+            T("get_policies", false, "Policies and their state, of the city or of one district.", "'district_id':{'type':'string'}", "", a => Read(() => Policies(a))),
+            T("get_districts", false, "All districts with their position, size and active policies.", "", "", a => Read(Areas.List)),
+            T("get_lines", false, "All transit lines, or with id the stops, settings and vehicles of one line.", "'id':{'type':'string'}", "", a => Read(() => Lines.List(a))),
+            T("get_water_sources", false, "Water sources on the map, also those that feed its rivers and sea.", "", "", a => Read(Land.Sources)),
+            T("get_camera", false, "Where the player is looking now. The camera belongs to the player and cannot be moved.", "", "", a => Read(Camera)),
+            T("map_image", false, "Map picture of any area: terrain, water, roads, buildings, zoning and the player's selection. Use query_area first: it is exact and cheaper. Use this when layout or shape matters, such as planning a street grid.", Area.Replace("4000", "2500") + ",'selection':{'type':'boolean','description':'show the player\\u0027s selected area instead of x, z and radius'},'size':{'type':'integer','description':'pixels, 256 to 1280, default 768'}", "", MapImage.Draw),
+            T("screenshot", false, "What the player sees on screen at this moment. It cannot be aimed; use map_image for other places.", "'width':{'type':'integer','description':'320 to 1600, default 960'}", "", Screenshot),
+            T("set_speed", true, "Simulation speed: 0 pauses, 1 to 3 as in the game. Only when the player asks for it.", "'speed':{'type':'number'}", "speed", a => Read(() => SetSpeed(a))),
+            T("run_simulation", true, "Run the simulation for some in-game minutes, then restore the old speed. Only when the player asks for it or agrees.", "'minutes':{'type':'integer','description':'1 to 1440 in-game minutes'},'speed':{'type':'number'}", "minutes", RunSimulation),
+            T("build_road", true, "Build roads, tracks, paths, pipes or power lines through a list of points. Ends snap to existing networks. cx/cz on a point curves the segment that arrives there.", "'prefab':{'type':'string'},'points':{'type':'array','minItems':2,'items':" + Point + "},'snap':{'type':'number','description':'snap distance, default 10, 0 disables'}," + Dry, "prefab points", BuildRoad),
+            T("replace_road", true, "Change existing segments to another road type.", "'prefab':{'type':'string'},'ids':{'type':'array','items':{'type':'string'}}," + Dry, "prefab ids", ReplaceRoad),
+            T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Find names with search_prefabs category road_service. get_entity shows what a segment or junction has now.",
+                "'service':{'type':'string','description':'prefab name'},'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, or node ids for traffic lights and stop signs. A node id with a crosswalk or turn ban means every road at that junction'},'remove':{'type':'boolean','description':'take it away, also crosswalks and traffic lights that the game placed by itself'},'at_node':{'type':'string','description':'crosswalks and turn bans: only at this end of the segments. Default both ends'},'side':{'type':'string','enum':['left','right','both','middle'],'description':'side of the road, seen from start_node to end_node'}," + Dry, "service ids", a => RoadServices.Run(a, Ids(a), Build)),
+            T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'}," + Dry, "prefab", PlaceBuilding),
+            T("add_upgrade", true, "Add an extension or upgrade to a service building.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
+            T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
+            T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
+            T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
+            T("set_district", true, "Make a district, change its outline or name, or remove it. Without id it makes a new one.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
+            T("set_work_area", true, "Draw the work area of a farm, forestry, mine, oil field, landfill or similar building. get_entity shows its present outline and how far it may reach.", "'id':{'type':'string','description':'building or area id'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'}," + Dry, "id", Areas.SetWorkArea),
+            T("set_line", true, "Make a transit line through existing stops, change its stops or settings, or remove it. Without id it makes a new one. The line runs as a loop through the list and back to the first stop, so for a two-way line list the stops of the way back too. It needs a depot of the same kind to get vehicles.", "'id':{'type':'string'},'prefab':{'type':'string','description':'from search_prefabs category line; only for a new line'},'stops':{'type':'array','items':{'type':'string'},'description':'stop or platform ids in order; query_area with include stops finds them'},'name':{'type':'string'},'color':{'type':'string','description':'#RRGGBB'},'vehicles':{'type':'integer'},'ticket_price':{'type':'number'},'schedule':{'type':'string','enum':['day','night','both']},'active':{'type':'boolean'},'remove':{'type':'boolean'}," + Dry, "", Lines.Set),
+            T("rename", true, "Name a road, building, district, transit stop or transit line. An empty name brings the game's own name back.", "'id':{'type':'string'},'name':{'type':'string','description':'at most 80 characters'}", "id name", a => Write(u => Labels.Rename(a, u))),
+            T("terraform", true, "Shape the ground in a circle: raise or lower its middle by an amount, level it to a height, smooth it, or make an even slope from x,z to x2,z2. At most 100 m up or down. Cannot be undone, so use dry_run first. Refused near roads and buildings unless near_buildings is set.", "'mode':{'type':'string','enum':['raise','lower','level','smooth','slope']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'8 to 250 m; for a slope half of its width'},'amount':{'type':'number','description':'raise and lower: metres, up to 100'},'height':{'type':'number','description':'level and slope: ground height at x,z as get_terrain gives it; default the present height'},'x2':{'type':'number'},'z2':{'type':'number'},'height2':{'type':'number','description':'slope: height at its end'},'rounds':{'type':'integer','description':'smooth: 1 to 30, default 5'},'near_buildings':{'type':'boolean'}," + Dry, "mode x z radius", Land.Terraform),
+            T("set_water_source", true, "Make, change or remove a water source. It fills the low ground around it up to its height, when game time runs. Refused when the water would reach roads or buildings or would run away, unless allow_flooding is set.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'height':{'type':'number','description':'water level above the ground at the source, 0.5 to 30 m'},'radius':{'type':'number','description':'5 to 100 m, default 20 or as it is'},'remove':{'type':'boolean'},'allow_flooding':{'type':'boolean'}," + Dry, "", Land.SetSource),
+            T("set_tax", true, "Set the tax rate of an area type in percent.", "'area':{'type':'string','enum':['Residential','Commercial','Industrial','Office']},'rate':{'type':'integer'}", "area rate", a => Write(u => SetTax(a, u))),
+            T("set_service_budget", true, "Set a city service budget in percent (50 to 150).", "'service':{'type':'string'},'percent':{'type':'integer'}", "service percent", a => Write(u => SetBudget(a, u))),
+            T("set_policy", true, "Turn a policy of the city or of one district on or off, or set its slider value.", "'district_id':{'type':'string'},'policy':{'type':'string'},'active':{'type':'boolean'},'value':{'type':'number'}", "policy active", a => Write(u => SetPolicy(a, u))),
+            T("undo_last", true, "Take back your own latest changes, newest first: removes what was built and restores road types, road services, positions, zoning, districts, work areas, transit lines, water sources, names, taxes, budgets and policies. Demolished things, terrain and money spent cannot come back; refunds follow the game's rules.", "'count':{'type':'integer','description':'how many tool calls to take back, default 1, max 20'},'list':{'type':'boolean','description':'only show what can be undone'},'forget':{'type':'boolean','description':'drop the latest change from the list without undoing it, when it cannot be undone'}", "", a => Fmt.B(a, "list") ? Task.FromResult(Undo.Show()) : Undo.Last(Fmt.I(a, "count", 1, 1, 20), Fmt.B(a, "forget"))),
+            T("save_game", true, "Save the city under a new name.", "'name':{'type':'string'}", "name", async a => new { saved = await Saves.SaveForAgent(Fmt.Req(a, "name")) }),
+            T("get_mod_stats", false, "Main-thread time this mod has used.", "", "", a => Task.FromResult(MainThreadSystem.Stats)),
+        };
+
+        // ---- reading ----
+
+        private static object Overview()
+        {
+            var em = City.EM;
+            var pop = em.GetComponentData<Population>(City.CityEntity);
+            var sim = City.Sys<SimulationSystem>();
+            var budget = City.Sys<CityServiceBudgetSystem>();
+            var res = City.Sys<ResidentialDemandSystem>();
+            var com = City.Sys<CommercialDemandSystem>();
+            var ind = City.Sys<IndustrialDemandSystem>();
+            var stats = City.Sys<CityStatisticsSystem>();
+            int Stat(StatisticType t) => stats.GetStatisticValue(t);
+            return new
+            {
+                untrusted_name = Fmt.Untrusted(City.Sys<CityConfigurationSystem>().cityName),
+                time = City.Sys<TimeSystem>().GetCurrentDateTime().ToString("yyyy-MM-dd HH:mm"),
+                speed = sim.selectedSpeed,
+                money = City.Sys<CitySystem>().moneyAmount,
+                monthly = new { income = budget.GetTotalIncome(), expenses = budget.GetTotalExpenses(), balance = budget.GetBalance() },
+                population = pop.m_Population, happiness = pop.m_AverageHappiness, health = pop.m_AverageHealth,
+                unemployed = Stat(StatisticType.Unemployed), homeless = Stat(StatisticType.HomelessCount), tourists = Stat(StatisticType.TouristCount),
+                demand = new
+                {
+                    residential = new { low = res.buildingDemand.x, medium = res.buildingDemand.y, high = res.buildingDemand.z },
+                    commercial = com.buildingDemand, industrial = ind.industrialBuildingDemand, storage = ind.storageBuildingDemand, office = ind.officeBuildingDemand
+                }
+            };
+        }
+
+        private static EntityQuery Q(params ComponentType[] c) => City.EM.CreateEntityQuery(c);
+
+        private static List<(Entity e, string name)> Services()
+        {
+            var r = new List<(Entity, string)>();
+            using (var q = Q(ComponentType.ReadOnly<ServiceData>()))
+            using (var all = q.ToEntityArray(Allocator.Temp))
+                foreach (var e in all) r.Add((e, City.PrefabName(e)));
+            return r;
+        }
+
+        private static object Budget()
+        {
+            var b = City.Sys<CityServiceBudgetSystem>();
+            var tax = City.Sys<TaxSystem>();
+            var income = new Dictionary<string, int>();
+            for (var s = (IncomeSource)0; s < IncomeSource.Count; s++) { int v = b.GetIncome(s); if (v != 0) income[s.ToString()] = v; }
+            var expense = new Dictionary<string, int>();
+            for (var s = (ExpenseSource)0; s < ExpenseSource.Count; s++) { int v = b.GetExpense(s); if (v != 0) expense[s.ToString()] = v; }
+            var services = new Table("service", "budget_percent", "upkeep");
+            foreach (var (e, name) in Services())
+            {
+                if (!City.EM.GetComponentData<ServiceData>(e).m_BudgetAdjustable) continue;
+                b.GetEstimatedServiceBudget(e, out int upkeep);
+                services.Add(100, name, b.GetServiceBudget(e), upkeep);
+            }
+            var rates = new Dictionary<string, int>();
+            foreach (var t in new[] { TaxAreaType.Residential, TaxAreaType.Commercial, TaxAreaType.Industrial, TaxAreaType.Office }) rates[t.ToString()] = tax.GetTaxRate(t);
+            return new { balance = b.GetBalance(), income, expense, tax_rates = rates, services };
+        }
+
+        private static object Statistic(JObject a)
+        {
+            var type = Fmt.Enum<StatisticType>(Fmt.Req(a, "type"));
+            if (type == StatisticType.Invalid || type == StatisticType.Count) throw new ToolError("Choose a real statistic type.");
+            var sys = City.Sys<CityStatisticsSystem>();
+            sys.CompleteWriters();
+            var data = sys.GetStatisticDataArrayLong(type, (int)Fmt.In(a, "parameter", 0, 10000, 0));
+            try
+            {
+                int n = math.min(data.Length, Fmt.I(a, "samples", 24, 1, 200));
+                var values = new long[n];
+                for (int i = 0; i < n; i++) values[i] = data[data.Length - n + i];
+                return new { type = type.ToString(), samples_per_day = CityStatisticsSystem.kUpdatesPerDay, values };
+            }
+            finally { if (data.IsCreated) data.Dispose(); }
+        }
+
+        private static object Search(JObject a)
+        {
+            string cat = Fmt.S(a, "category");
+            var words = Fmt.S(a, "query", "").ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            bool locked = Fmt.B(a, "include_locked");
+            int limit = Fmt.I(a, "limit", 30, 1, 200);
+            var t = new Table("prefab", "untrusted_title", "category", "cost", "lot", "locked");
+            foreach (var p in City.Prefabs())
+            {
+                if (cat != null && p.category != cat && !(cat == "road_service" && p.service)) continue;
+                if (!words.All(w => p.key.Contains(w))) continue;
+                bool l = City.Locked(p.entity);
+                if (l && !locked) continue;
+                t.Add(limit, p.name, Fmt.Untrusted(p.title), p.category, p.cost, p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : null, l);
+            }
+            return t;
+        }
+
+        private static Bounds2 Box(JObject a, out float2 c, out float r)
+        {
+            c = Fmt.Pos(a);
+            r = math.clamp(Fmt.F(a, "radius"), 1f, 4000f);
+            return new Bounds2(c - r, c + r);
+        }
+
+        private static object QueryArea(JObject a)
+        {
+            var em = City.EM;
+            var sel = Fmt.B(a, "selection") ? Selection.Need().points : null;
+            float2 c = default; float r = 0;
+            Bounds2 box;
+            if (sel != null) { Shape.Bounds(sel, out var lo, out var hi); box = new Bounds2(lo, hi); }
+            else box = Box(a, out c, out r);
+            bool Inside(float2 p) => sel != null ? Shape.Contains(sel, p) : math.distance(p, c) <= r;
+            bool Touches(Bezier4x2 b)
+            {
+                if (sel == null) return MathUtils.Distance(b, c, out _) <= r;
+                for (int i = 0; i <= 8; i++) if (Shape.Contains(sel, MathUtils.Position(b, i / 8f))) return true;
+                return false;
+            }
+            int limit = Fmt.I(a, "limit", 60, 1, 500);
+            var include = (a["include"] as JArray)?.Select(x => (string)x).ToArray();
+            bool Want(string s) => include == null || include.Length == 0 || include.Contains(s);
+            Table roads = null, buildings = null, stops = null;
+            Dictionary<string, int[]> zones = null;
+            if (Want("roads"))
+            {
+                roads = new Table("id", "prefab", "untrusted_name", "start_node", "start", "end_node", "end", "length", "elevation");
+                var names = City.Sys<NameSystem>();
+                var found = City.Nets(box);
+                foreach (var e in found)
+                {
+                    if (!em.HasComponent<Edge>(e) || em.HasComponent<Owner>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
+                    var curve = em.GetComponentData<Curve>(e);
+                    if (!Touches(curve.m_Bezier.xz)) continue;
+                    if (roads.rows.Count >= limit) { roads.total++; continue; }
+                    var d = em.GetComponentData<Edge>(e);
+                    string name = null;
+                    if (em.HasComponent<Aggregated>(e)) { var g = em.GetComponentData<Aggregated>(e).m_Aggregate; if (em.Exists(g)) name = Fmt.Untrusted(names.GetRenderedLabelName(g)); }
+                    object el = null;
+                    if (em.HasComponent<Game.Net.Elevation>(e)) { var v = em.GetComponentData<Game.Net.Elevation>(e).m_Elevation; el = new[] { Fmt.R(v.x), Fmt.R(v.y) }; }
+                    roads.Add(limit, Fmt.Id(e), City.PrefabOf(e), name, Fmt.Id(d.m_Start), Fmt.XZ(curve.m_Bezier.a), Fmt.Id(d.m_End), Fmt.XZ(curve.m_Bezier.d), Fmt.R(curve.m_Length), el);
+                }
+                found.Dispose();
+            }
+            if (Want("buildings"))
+            {
+                buildings = new Table("id", "prefab", "pos", "rotation", "road");
+                var found = City.Objects(box);
+                foreach (var e in found)
+                {
+                    if (!em.HasComponent<Building>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
+                    var t = em.GetComponentData<Transform>(e);
+                    if (!Inside(t.m_Position.xz)) continue;
+                    if (buildings.rows.Count >= limit) { buildings.total++; continue; }
+                    var road = em.GetComponentData<Building>(e).m_RoadEdge;
+                    buildings.Add(limit, Fmt.Id(e), City.PrefabOf(e), Fmt.XZ(t.m_Position), Yaw(t.m_Rotation), road == Entity.Null ? null : Fmt.Id(road));
+                }
+                found.Dispose();
+            }
+            if (include != null && include.Contains("stops"))
+            {
+                var found = City.Objects(box);
+                stops = Lines.Stops(found.AsArray().ToArray(), Inside, limit);
+                found.Dispose();
+            }
+            if (Want("zones"))
+            {
+                zones = new Dictionary<string, int[]>();
+                var prefabs = City.Sys<ZoneSystem>().GetPrefabs();
+                var counts = new Dictionary<ushort, int[]>();
+                var found = City.Blocks(box);
+                foreach (var e in found)
+                {
+                    if (em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
+                    var b = em.GetComponentData<Block>(e);
+                    var cells = em.GetBuffer<Cell>(e, true);
+                    for (int i = 0; i < cells.Length; i++)
+                    {
+                        var cell = cells[i];
+                        if ((cell.m_State & CellFlags.Visible) == 0) continue;
+                        if (!Inside(ZoneUtils.GetCellPosition(b, new int2(i % b.m_Size.x, i / b.m_Size.x)).xz)) continue;
+                        if (!counts.TryGetValue(cell.m_Zone.m_Index, out var n)) counts[cell.m_Zone.m_Index] = n = new int[2];
+                        n[0]++;
+                        if ((cell.m_State & CellFlags.Occupied) != 0) n[1]++;
+                    }
+                }
+                found.Dispose();
+                foreach (var kv in counts)
+                    zones[kv.Key == 0 ? "none" : City.PrefabName(prefabs[new ZoneType { m_Index = kv.Key }])] = kv.Value;
+            }
+            return new { roads, buildings, stops, zone_cells_total_and_occupied = zones };
+        }
+
+        private static double Yaw(quaternion q)
+        {
+            var f = math.forward(q);
+            return Math.Round((math.degrees(math.atan2(f.x, f.z)) + 360f) % 360f, 1);
+        }
+
+        private static object Detail(JObject a)
+        {
+            var em = City.EM;
+            var e = City.Live(Fmt.Req(a, "id"));
+            var o = new JObject { ["id"] = Fmt.Id(e), ["prefab"] = City.PrefabOf(e) };
+            if (City.Sys<NameSystem>().TryGetCustomName(e, out var custom)) o["untrusted_custom_name"] = Fmt.Untrusted(custom);
+            if (em.HasComponent<Owner>(e)) o["owner"] = Fmt.Id(em.GetComponentData<Owner>(e).m_Owner);
+            if (em.HasComponent<Transform>(e))
+            {
+                var t = em.GetComponentData<Transform>(e);
+                o["position"] = new JArray(Fmt.R(t.m_Position.x), Fmt.R(t.m_Position.y), Fmt.R(t.m_Position.z));
+                o["rotation"] = Yaw(t.m_Rotation);
+            }
+            if (em.HasComponent<Node>(e))
+            {
+                var p = em.GetComponentData<Node>(e).m_Position;
+                o["position"] = new JArray(Fmt.R(p.x), Fmt.R(p.y), Fmt.R(p.z));
+                if (em.HasBuffer<ConnectedEdge>(e)) { var l = new JArray(); foreach (var c in em.GetBuffer<ConnectedEdge>(e, true)) l.Add(Fmt.Id(c.m_Edge)); o["segments"] = l; }
+            }
+            if (em.HasComponent<Edge>(e))
+            {
+                var d = em.GetComponentData<Edge>(e);
+                var c = em.GetComponentData<Curve>(e);
+                o["start_node"] = Fmt.Id(d.m_Start);
+                o["end_node"] = Fmt.Id(d.m_End);
+                o["length"] = Fmt.R(c.m_Length);
+                o["curve_xz"] = new JArray(new[] { c.m_Bezier.a, c.m_Bezier.b, c.m_Bezier.c, c.m_Bezier.d }.Select(p => new JArray(Fmt.R(p.x), Fmt.R(p.z))));
+                if (em.HasComponent<Road>(e)) o["flow_percent"] = Flow(em.GetComponentData<Road>(e));
+            }
+            var services = RoadServices.Describe(e);
+            if (services != null) o["road_services"] = services;
+            if (em.HasComponent<Node>(e) && em.HasBuffer<Game.Objects.SubObject>(e)) { var l = new JArray(); foreach (var s in em.GetBuffer<Game.Objects.SubObject>(e, true)) if (em.HasComponent<NetObjectData>(em.GetComponentData<PrefabRef>(s.m_SubObject).m_Prefab)) l.Add(new JObject { ["id"] = Fmt.Id(s.m_SubObject), ["prefab"] = City.PrefabOf(s.m_SubObject) }); if (l.Count > 0) o["objects"] = l; }
+            if (em.HasComponent<Building>(e)) { var road = em.GetComponentData<Building>(e).m_RoadEdge; if (road != Entity.Null) o["road"] = Fmt.Id(road); }
+            if (em.HasComponent<Building>(e))
+            {
+                var work = Areas.Describe(e);
+                if (work.Count > 0) o["work_areas"] = work;
+                var stops = Lines.StopsOf(e);
+                if (stops != null) o["transit_stops"] = JObject.FromObject(stops);
+            }
+            if (em.HasBuffer<Efficiency>(e)) o["efficiency_percent"] = Math.Round(BuildingUtils.GetEfficiency(em.GetBuffer<Efficiency>(e, true)) * 100f);
+            if (em.HasBuffer<InstalledUpgrade>(e)) { var l = new JArray(); foreach (var u in em.GetBuffer<InstalledUpgrade>(e, true)) l.Add(new JObject { ["id"] = Fmt.Id(u.m_Upgrade), ["prefab"] = City.PrefabOf(u.m_Upgrade) }); o["upgrades"] = l; }
+            if (em.HasBuffer<IconElement>(e)) { var l = new JArray(); foreach (var i in em.GetBuffer<IconElement>(e, true)) l.Add(City.PrefabOf(i.m_Icon)); if (l.Count > 0) o["icons"] = l; }
+            return o;
+        }
+
+        private static object Problems(JObject a)
+        {
+            var em = City.EM;
+            string filter = Fmt.S(a, "type");
+            int samples = Fmt.I(a, "samples", 3, 0, 100);
+            var groups = new Dictionary<Entity, (int count, string severity, List<object> at)>();
+            using (var q = em.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Icon>(), ComponentType.ReadOnly<PrefabRef>() },
+                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() }
+            }))
+            using (var entities = q.ToEntityArray(Allocator.Temp))
+            using (var icons = q.ToComponentDataArray<Icon>(Allocator.Temp))
+            using (var prefabs = q.ToComponentDataArray<PrefabRef>(Allocator.Temp))
+                for (int i = 0; i < icons.Length; i++)
+                {
+                    if (icons[i].m_Priority < IconPriority.Problem) continue;
+                    var p = prefabs[i].m_Prefab;
+                    if (!groups.TryGetValue(p, out var g)) g = (0, icons[i].m_Priority.ToString(), new List<object>());
+                    if (g.at.Count < samples)
+                        g.at.Add(new object[] { em.HasComponent<Owner>(entities[i]) ? Fmt.Id(em.GetComponentData<Owner>(entities[i]).m_Owner) : null, Fmt.R(icons[i].m_Location.x), Fmt.R(icons[i].m_Location.z) });
+                    g.count++;
+                    groups[p] = g;
+                }
+            return groups.Select(g => new { type = City.PrefabName(g.Key), g.Value.severity, g.Value.count, owner_x_z = g.Value.at })
+                .Where(g => filter == null || g.type.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderByDescending(g => g.count).ToList();
+        }
+
+        private static double Flow(Road r) => Math.Round(math.csum(NetUtils.GetTrafficFlowSpeed(r)) * 25f);
+
+        private static object Traffic(JObject a)
+        {
+            var em = City.EM;
+            int limit = Fmt.I(a, "limit", 20, 1, 100);
+            float min = Fmt.F(a, "min_length", 30f);
+            using (var q = em.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Road>(), ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>() },
+                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Owner>() }
+            }))
+            using (var e = q.ToEntityArray(Allocator.Temp))
+            using (var roads = q.ToComponentDataArray<Road>(Allocator.Temp))
+            using (var curves = q.ToComponentDataArray<Curve>(Allocator.Temp))
+            {
+                var list = new List<(double flow, int i)>();
+                for (int i = 0; i < e.Length; i++) if (curves[i].m_Length >= min) list.Add((Flow(roads[i]), i));
+                list.Sort((x, y) => x.flow.CompareTo(y.flow));
+                var t = new Table("id", "prefab", "flow_percent", "middle", "length");
+                foreach (var (flow, i) in list.Take(limit))
+                    t.Add(limit, Fmt.Id(e[i]), City.PrefabOf(e[i]), flow, Fmt.XZ(MathUtils.Position(curves[i].m_Bezier, 0.5f)), Fmt.R(curves[i].m_Length));
+                t.total = list.Count;
+                return t;
+            }
+        }
+
+        private static object Terrain(JObject a)
+        {
+            Box(a, out var c, out float r);
+            int n = Fmt.I(a, "steps", 9, 2, 33);
+            var h = City.Sys<TerrainSystem>().GetHeightData();
+            var w = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
+            deps.Complete();
+            var heights = new double[n][];
+            var water = new double[n][];
+            bool wet = false;
+            for (int j = 0; j < n; j++)
+            {
+                heights[j] = new double[n]; water[j] = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    var p = new float3(c.x - r + 2 * r * i / (n - 1), 0, c.y - r + 2 * r * j / (n - 1));
+                    heights[j][i] = Fmt.R(TerrainUtils.SampleHeight(ref h, p));
+                    water[j][i] = Fmt.R(math.max(0, WaterUtils.SampleDepth(ref w, p)));
+                    wet |= water[j][i] > 0;
+                }
+            }
+            return new { note = "rows go south to north, columns west to east", spacing = Fmt.R(2 * r / (n - 1)), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
+        }
+
+        private static List<(Entity e, string name)> PolicyPrefabs(bool district = false)
+        {
+            var r = new List<(Entity, string)>();
+            using (var q = Q(ComponentType.ReadOnly<PolicyData>()))
+            using (var all = q.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                    // The same filter as the game's own lists.
+                    if (City.Sys<PrefabSystem>().TryGetPrefab<PolicyPrefab>(e, out var prefab) && prefab.m_Visibility == PolicyVisibility.HideFromPolicyList || district && City.EM.HasComponent<OverlayDistrictPolicyData>(e)) continue;
+                    else if (district ? City.EM.HasComponent<DistrictOptionData>(e) || City.EM.HasBuffer<DistrictModifierData>(e) : City.EM.HasComponent<CityOptionData>(e) || City.EM.HasBuffer<CityModifierData>(e)) r.Add((e, City.PrefabName(e)));
+            return r;
+        }
+
+        private static object Policies(JObject a)
+        {
+            var em = City.EM;
+            string id = Fmt.S(a, "district_id");
+            var target = id == null ? City.CityEntity : Areas.District(id);
+            var on = new Dictionary<Entity, Policy>();
+            if (em.HasBuffer<Policy>(target)) foreach (var p in em.GetBuffer<Policy>(target, true)) on[p.m_Policy] = p;
+            var t = new Table("policy", "active", "value", "range", "locked");
+            foreach (var (e, name) in PolicyPrefabs(id != null))
+            {
+                bool has = on.TryGetValue(e, out var p), slider = em.HasComponent<PolicySliderData>(e);
+                var s = slider ? em.GetComponentData<PolicySliderData>(e) : default;
+                t.Add(200, name, has && (p.m_Flags & PolicyFlags.Active) != 0, slider ? (object)(has ? p.m_Adjustment : s.m_Default) : null, slider ? new[] { s.m_Range.min, s.m_Range.max } : null, City.Locked(e));
+            }
+            return t;
+        }
+
+        private static CameraController Cam() => City.Sys<CameraUpdateSystem>().gamePlayController ?? throw new ToolError("The gameplay camera is not active.");
+
+        private static object Camera()
+        {
+            var c = Cam();
+            return new { x = Fmt.R(c.pivot.x), z = Fmt.R(c.pivot.z), zoom = Fmt.R(c.zoom), pitch = Fmt.R(c.angle.y), yaw = Fmt.R(c.angle.x) };
+        }
+
+        internal static async Task<object> Screenshot(JObject a)
+        {
+            int width = Fmt.I(a, "width", 960, 320, 1600);
+            var tcs = new TaskCompletionSource<(byte[] data, int w, int h)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await MainThreadSystem.City<object>(() => { GameManager.instance.StartCoroutine(Capture(width, tcs)); return null; });
+            if (await Task.WhenAny(tcs.Task, Task.Delay(10000)) != tcs.Task) throw new ToolError("The screenshot timed out. Is the game minimised?");
+            var (data, w, h) = await tcs.Task;
+            // The JPEG is encoded here, off the main thread.
+            return new ImageResult { jpeg = ImageConversion.EncodeArrayToJPG(data, GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 80) };
+        }
+
+        private static IEnumerator Capture(int width, TaskCompletionSource<(byte[], int, int)> tcs)
+        {
+            yield return new WaitForEndOfFrame();
+            RenderTexture full = null, small = null;
+            try
+            {
+                int w = math.min(width, Screen.width), h = math.max(1, w * Screen.height / Screen.width);
+                full = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
+                small = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+                // The back buffer is upside down on Direct3D; JPEG encoding expects bottom-up rows.
+                if (SystemInfo.graphicsUVStartsAtTop) Graphics.Blit(full, small, new Vector2(1, -1), new Vector2(0, 1));
+                else Graphics.Blit(full, small);
+                var target = small;
+                AsyncGPUReadback.Request(small, 0, TextureFormat.RGBA32, r =>
+                {
+                    if (r.hasError) tcs.TrySetException(new ToolError("The GPU readback failed."));
+                    else tcs.TrySetResult((r.GetData<byte>().ToArray(), w, h));
+                    RenderTexture.ReleaseTemporary(target);
+                });
+                small = null;
+            }
+            catch (Exception e) { tcs.TrySetException(e); }
+            finally
+            {
+                if (full != null) RenderTexture.ReleaseTemporary(full);
+                if (small != null) RenderTexture.ReleaseTemporary(small);
+            }
+        }
+
+        // ---- simulation ----
+
+        private static object SetSpeed(JObject a)
+        {
+            var s = City.Sys<SimulationSystem>();
+            s.selectedSpeed = math.clamp(Fmt.F(a, "speed"), 0f, 3f);
+            return new { speed = s.selectedSpeed };
+        }
+
+        private static async Task<object> RunSimulation(JObject a)
+        {
+            uint frames = (uint)(Fmt.I(a, "minutes", 60, 1, 1440) * (TimeSystem.kTicksPerDay / 1440f));
+            float speed = math.clamp(Fmt.F(a, "speed", 3f), 0.5f, 3f);
+            var (start, old) = await MainThreadSystem.City(() =>
+            {
+                var s = City.Sys<SimulationSystem>();
+                var r = (s.frameIndex, s.selectedSpeed);
+                s.selectedSpeed = speed;
+                return r;
+            });
+            var until = DateTime.UtcNow.AddSeconds(100);
+            uint now = start;
+            try
+            {
+                while (now - start < frames && DateTime.UtcNow < until)
+                {
+                    await Task.Delay(200);
+                    now = await MainThreadSystem.City(() => City.Sys<SimulationSystem>().frameIndex);
+                }
+            }
+            finally
+            {
+                // Also after Stop or Disconnect. Not when the player chose another speed meanwhile.
+                await MainThreadSystem.City<object>(() => { var s = City.Sys<SimulationSystem>(); if (s.selectedSpeed == speed) s.selectedSpeed = old; return null; }, true);
+            }
+            var after = await MainThreadSystem.City(Overview);
+            return new { minutes_run = Math.Round((now - start) * 1440.0 / TimeSystem.kTicksPerDay), finished = now - start >= frames, city = after };
+        }
+
+        // ---- building ----
+
+        internal static async Task<BuildResult> Build(BuildOp op)
+        {
+            using (var cancel = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(Work.Token))
+            {
+                op.cancel = cancel.Token;
+                op.undo = Undo.Current;
+                await MainThreadSystem.City<object>(() =>
+                {
+                    (AgentToolSystem.Instance ?? throw new ToolError("The build tool is not ready.")).Submit(op);
+                    return null;
+                });
+                return await op.done.Task; // ends by itself on Stop, Disconnect and when the city closes
+            }
+        }
+
+        private static async Task<object> One(JObject a, Func<BuildOp> make)
+        {
+            bool dry = Fmt.B(a, "dry_run");
+            if (!dry) await Saves.BeforeWrite();
+            var op = await MainThreadSystem.City(make);
+            op.dryRun = dry;
+            return await Build(op);
+        }
+
+        private static async Task<object> BuildRoad(JObject a)
+        {
+            bool dry = Fmt.B(a, "dry_run");
+            var pts = (a["points"] as JArray)?.OfType<JObject>().ToArray();
+            if (pts == null || pts.Length < 2 || pts.Length > 50) throw new ToolError("\"points\" needs 2 to 50 points.");
+            float snap = math.clamp(Fmt.F(a, "snap", 10f), 0f, 50f);
+            var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
+            if (!dry) await Saves.BeforeWrite();
+
+            ControlPoint P(JObject p)
+            {
+                string id = Fmt.S(p, "entity");
+                var xz = id != null ? default : Fmt.Pos(p);
+                return City.NetPoint(prefab, xz, Fmt.In(p, "elevation", -1000f, 1000f, 0f), snap, id, Fmt.F(p, "t", 0.5f));
+            }
+            async Task<BuildResult> Segment(int i, bool only)
+            {
+                JObject from = pts[i - 1], to = pts[i];
+                return await Build(new BuildOp
+                {
+                    kind = OpKind.Net, prefab = prefab, dryRun = only,
+                    prepare = op =>
+                    {
+                        ControlPoint s = P(from), e = P(to);
+                        if (math.distance(s.m_Position.xz, e.m_Position.xz) < 4f) throw new ToolError("Two consecutive points are closer than 4 m after snapping.");
+                        if (to["cx"] != null)
+                        {
+                            var m = City.NetPoint(prefab, Fmt.Pos(to, "cx", "cz"), 0f, 0f, null, 0f);
+                            m.m_Position.y = (s.m_Position.y + e.m_Position.y) * 0.5f;
+                            m.m_Elevation = (s.m_Elevation + e.m_Elevation) * 0.5f;
+                            op.points = new[] { s, m, e };
+                        }
+                        else op.points = new[] { s, e };
+                    }
+                });
+            }
+            async Task<List<BuildResult>> Pass(bool only)
+            {
+                var l = new List<BuildResult>();
+                for (int i = 1; i < pts.Length; i++)
+                {
+                    BuildResult r;
+                    try { r = await Segment(i, only); }
+                    catch (ToolError e) when (!e.halt) { r = new BuildResult { errors = new List<string> { e.Message } }; }
+                    catch (ToolError e) when (l.Any(x => x.ok) && !only) { r = new BuildResult { errors = new List<string> { e.Message } }; } // stopped: report what is already built
+                    if (!r.ok) r.errors = (r.errors ?? new List<string>()).Select(e => $"segment {i}: {e}").ToList();
+                    l.Add(r);
+                    if (!r.ok && !only) break;
+                }
+                return l;
+            }
+            // A road of several segments is checked in full first, so that a bad point at its end costs nothing.
+            var results = dry || pts.Length > 2 ? await Pass(true) : null;
+            bool built = !dry && (results == null || results.All(r => r.ok));
+            if (built) results = await Pass(false);
+            bool ok = results.All(r => r.ok);
+            int done = results.Count(r => r.ok), cost = results.Where(r => r.ok).Sum(r => r.cost);
+            List<string> created = Join(results.Select(r => r.created)), stuck = null;
+            bool back = built && !ok && done > 0 && !Work.Token.IsCancellationRequested;
+            if (back)
+            {
+                var r = await Undo.Revert(Undo.Current);
+                cost += r.cost;
+                if (r.failed.Count > 0) stuck = r.failed; else { done = 0; created = null; }
+            }
+            return new
+            {
+                ok, dry_run = dry ? true : (bool?)null,
+                segments_done = dry ? (int?)null : built ? done : 0, segments = pts.Length - 1,
+                removed_again = back && stuck == null ? true : (bool?)null, not_removed = stuck,
+                overlap_allowed = results.Any(r => r.overlap_allowed == true) ? true : (bool?)null,
+                cost = built || dry ? cost : 0,
+                created, errors = Join(results.Select(r => r.errors)), warnings = Join(results.Select(r => r.warnings))
+            };
+        }
+
+        private static List<string> Join(IEnumerable<List<string>> l) { var r = l.Where(x => x != null).SelectMany(x => x).Distinct().ToList(); return r.Count > 0 ? r : null; }
+
+        private static List<string> Ids(JObject a)
+        {
+            var l = (a["ids"] as JArray)?.Select(x => (string)x).Distinct().ToList();
+            if (l == null || l.Count == 0 || l.Count > 200) throw new ToolError("\"ids\" needs 1 to 200 entity ids.");
+            return l;
+        }
+
+        /// <summary>The two ends of a segment, in the form the game's Replace mode wants.</summary>
+        internal static void ReplacePoints(BuildOp op, string id)
+        {
+            var e = City.Live(id);
+            if (!City.EM.HasComponent<Edge>(e)) throw new ToolError($"{id} is not a road segment.");
+            var d = City.EM.GetComponentData<Edge>(e);
+            var s = City.NetPoint(op.prefab, default, 0, 0, Fmt.Id(d.m_Start), 0);
+            var t = City.NetPoint(op.prefab, default, 0, 0, Fmt.Id(d.m_End), 0);
+            var b = City.EM.GetComponentData<Curve>(e).m_Bezier;
+            s.m_Position = b.a; t.m_Position = b.d;
+            op.points = new[] { s, s, t };
+        }
+
+        private static async Task<object> ReplaceRoad(JObject a)
+        {
+            bool dry = Fmt.B(a, "dry_run");
+            var ids = Ids(a);
+            var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
+            if (!dry) await Saves.BeforeWrite();
+            var results = new List<(string id, BuildResult r)>();
+            foreach (var id in ids)
+            {
+                if (Work.Token.IsCancellationRequested) break;
+                BuildResult r;
+                try
+                {
+                    r = await Build(new BuildOp
+                    {
+                        kind = OpKind.Replace, prefab = prefab, dryRun = dry,
+                        prepare = op => ReplacePoints(op, id)
+                    });
+                }
+                catch (ToolError e)
+                {
+                    results.Add((id, new BuildResult { errors = new List<string> { e.Message } }));
+                    if (e.halt) break; // the other segments are not tried
+                    continue;
+                }
+                results.Add((id, r));
+            }
+            return new
+            {
+                ok = results.Count == ids.Count && results.All(x => x.r.ok), dry_run = dry ? true : (bool?)null, done = results.Count(x => x.r.ok), not_tried = ids.Count - results.Count, cost = results.Where(x => x.r.ok).Sum(x => x.r.cost),
+                failed = results.Where(x => !x.r.ok).Select(x => new { x.id, x.r.errors }).ToList()
+            };
+        }
+
+        private static float NetWidth(Entity prefab) => City.EM.HasComponent<NetGeometryData>(prefab) ? City.EM.GetComponentData<NetGeometryData>(prefab).m_DefaultWidth : 4f;
+
+        private static ControlPoint Spot(float2 xz, float yaw)
+        {
+            var p = new float3(xz.x, City.Ground(xz), xz.y);
+            return new ControlPoint { m_Position = p, m_HitPosition = p, m_Rotation = quaternion.RotateY(math.radians(yaw)), m_ElementIndex = new int2(-1, -1) };
+        }
+
+        private static Task<object> PlaceBuilding(JObject a) => One(a, () =>
+        {
+            var em = City.EM;
+            var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop");
+            ControlPoint c;
+            if (p.category == "stop" && Fmt.S(a, "road_id") == null) throw new ToolError("A stop goes beside a road. Give road_id, t and side.");
+            string road = Fmt.S(a, "road_id"), junction = Fmt.S(a, "node_id");
+            bool onNode = (em.GetComponentData<PlaceableObjectData>(p.entity).m_Flags & Game.Objects.PlacementFlags.RoadNode) != 0;
+            if (onNode && junction == null) throw new ToolError($"\"{p.name}\" goes on a junction. Give node_id.");
+            if (junction != null)
+            {
+                if (!onNode) throw new ToolError("node_id works only for objects that go on a junction, such as roundabouts.");
+                var n = City.Live(junction);
+                if (!em.HasComponent<Node>(n)) throw new ToolError($"{junction} is not a junction.");
+                var d = em.GetComponentData<Node>(n);
+                c = new ControlPoint { m_Position = d.m_Position, m_HitPosition = d.m_Position, m_Rotation = d.m_Rotation, m_OriginalEntity = n, m_ElementIndex = new int2(-1, -1) };
+            }
+            else if (road != null)
+            {
+                if (p.lot.x == 0 && p.category != "stop") throw new ToolError("road_id works only for buildings and stops. Use x and z.");
+                var e = City.Live(road);
+                if (!em.HasComponent<Edge>(e)) throw new ToolError($"{road} is not a road segment.");
+                if (p.category == "stop") return new BuildOp { kind = OpKind.Object, prefab = p.entity, points = new[] { Lines.StopPoint(e, p.entity, math.saturate(Fmt.F(a, "t", 0.5f)), Fmt.S(a, "side", "right") == "left") } };
+                var curve = em.GetComponentData<Curve>(e).m_Bezier;
+                float t = math.saturate(Fmt.F(a, "t", 0.5f));
+                float2 at = MathUtils.Position(curve, t).xz, dir = math.normalizesafe(MathUtils.Tangent(curve, t).xz);
+                float2 side = Fmt.S(a, "side", "right") == "left" ? MathUtils.Left(dir) : MathUtils.Right(dir);
+                float width = NetWidth(em.GetComponentData<PrefabRef>(e).m_Prefab);
+                c = Spot(at + side * (width * 0.5f + p.lot.y * 4f), math.degrees(math.atan2(-side.x, -side.y)));
+            }
+            else c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", 0f));
+            return new BuildOp { kind = OpKind.Object, prefab = p.entity, points = new[] { c } };
+        });
+
+        private static Task<object> AddUpgrade(JObject a) => One(a, () =>
+        {
+            var em = City.EM;
+            var b = City.Live(Fmt.Req(a, "building_id"));
+            if (!em.HasBuffer<InstalledUpgrade>(b) || !em.HasComponent<Transform>(b) || !em.HasComponent<PrefabRef>(b)) throw new ToolError("This building takes no upgrades.");
+            var p = City.Find(Fmt.Req(a, "prefab"), "upgrade");
+            var main = em.GetComponentData<PrefabRef>(b).m_Prefab;
+            bool fits = false;
+            if (em.HasBuffer<ServiceUpgradeBuilding>(p.entity)) foreach (var s in em.GetBuffer<ServiceUpgradeBuilding>(p.entity, true)) fits |= s.m_Building == main;
+            if (!fits) throw new ToolError($"\"{p.name}\" does not fit {City.PrefabName(main)}.");
+            if (em.GetComponentData<ServiceUpgradeData>(p.entity).m_ForbidMultiple)
+                foreach (var u in em.GetBuffer<InstalledUpgrade>(b, true))
+                    if (em.GetComponentData<PrefabRef>(u.m_Upgrade).m_Prefab == p.entity) throw new ToolError("This upgrade is already installed.");
+            var t = em.GetComponentData<Transform>(b);
+            ControlPoint c;
+            if (em.HasComponent<BuildingExtensionData>(p.entity))
+            {
+                var pos = Game.Objects.ObjectUtils.LocalToWorld(t, em.GetComponentData<BuildingExtensionData>(p.entity).m_Position);
+                c = new ControlPoint { m_Position = pos, m_HitPosition = pos, m_Rotation = t.m_Rotation };
+            }
+            else c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", (float)Yaw(t.m_Rotation)));
+            return new BuildOp { kind = OpKind.Upgrade, prefab = p.entity, target = b, points = new[] { c } };
+        });
+
+        private static Task<object> MoveBuilding(JObject a) => One(a, () =>
+        {
+            var em = City.EM;
+            var b = City.Live(Fmt.Req(a, "id"));
+            if (!em.HasComponent<Building>(b) || !em.HasComponent<Transform>(b) || !em.HasComponent<PrefabRef>(b)) throw new ToolError("This is not a building.");
+            var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+            if ( em.HasComponent<SpawnableBuildingData>(prefab)) throw new ToolError("Only service buildings can be moved.");
+            var c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", (float)Yaw(em.GetComponentData<Transform>(b).m_Rotation)));
+            return new BuildOp { kind = OpKind.Move, prefab = prefab, target = b, points = new[] { c } };
+        });
+
+        private static Task<object> SetZoning(JObject a) => One(a, () =>
+        {
+            string name = Fmt.Req(a, "prefab");
+            bool clear = name.Equals("none", StringComparison.OrdinalIgnoreCase);
+            Entity zone;
+            if (clear) zone = (City.Prefabs().FirstOrDefault(p => p.category == "zone" && !City.Locked(p.entity)) ?? throw new ToolError("No zone type is unlocked.")).entity;
+            else zone = City.Find(name, "zone").entity;
+            var flags = clear ? ZoningFlags.Dezone | ZoningFlags.Overwrite : ZoningFlags.Zone | (Fmt.B(a, "overwrite") ? ZoningFlags.Overwrite : 0);
+            float3 P(JToken t)
+            {
+                var xz = Fmt.Pos(t);
+                return new float3(xz.x, City.Ground(xz), xz.y);
+            }
+            float3 G(float2 p) => new float3(p.x, City.Ground(p), p.y);
+            var quads = new List<Quad3>();
+            if (Fmt.B(a, "selection"))
+            {
+                var tris = Shape.Triangles(Selection.Need().points) ?? throw new ToolError("The selected outline crosses itself. Ask the player to draw it again.");
+                foreach (var q in tris.SelectMany(Shape.Quads)) quads.Add(new Quad3(G(q[0]), G(q[1]), G(q[2]), G(q[3])));
+                flags |= ZoningFlags.Marquee;
+            }
+            else if (a["corners"] is JArray c && c.Count == 4) { quads.Add(new Quad3(P(c[0]), P(c[1]), P(c[2]), P(c[3]))); flags |= ZoningFlags.Marquee; }
+            else if (a["fill"] != null) { var p = P(a["fill"]); quads.Add(new Quad3(p, p, p, p)); flags |= ZoningFlags.FloodFill; }
+            else throw new ToolError("Give \"selection\", \"corners\" with 4 points, or \"fill\".");
+            return new BuildOp { kind = OpKind.Zone, prefab = zone, quads = quads, zoning = flags };
+        });
+
+        private static Task<object> Bulldoze(JObject a)
+        {
+            var ids = Ids(a);
+            return One(a, () =>
+            {
+                var em = City.EM;
+                var l = ids.Select(City.Live).ToList();
+                foreach (var e in l)
+                    if (!em.HasComponent<PrefabRef>(e) || !em.HasComponent<Edge>(e) && !em.HasComponent<Node>(e) && !em.HasComponent<Transform>(e)) throw new ToolError(Fmt.Id(e) + " is not a road, building or object.");
+                return new BuildOp { kind = OpKind.Bulldoze, entities = l };
+            });
+        }
+
+        // ---- city management ----
+
+        private static object SetTax(JObject a, Undo.Entry undo)
+        {
+            var area = Fmt.Enum<TaxAreaType>(Fmt.Req(a, "area"));
+            if (area == TaxAreaType.None) throw new ToolError("Choose an area type.");
+            var tax = City.Sys<TaxSystem>();
+            var limits = tax.GetTaxParameterData().m_TotalTaxLimits;
+            int rate = (int)Fmt.In(a, "rate", -100, 100);
+            if (rate < limits.x || rate > limits.y) throw new ToolError($"The rate must be {limits.x} to {limits.y}.");
+            tax.Readers.Complete();
+            int old = tax.GetTaxRate(area);
+            tax.SetTaxRate(area, rate);
+            int now = tax.GetTaxRate(area);
+            if (old != rate) Undo.Add(undo, $"{area} tax set back to {old} %", () => MainThreadSystem.City(() => { tax.Readers.Complete(); if (tax.GetTaxRate(area) != now) return UndoResult.Theirs; tax.SetTaxRate(area, old); return new UndoResult(); }));
+            return new { area = area.ToString(), rate = tax.GetTaxRate(area) };
+        }
+
+        private static object SetBudget(JObject a, Undo.Entry undo)
+        {
+            string name = Fmt.Req(a, "service");
+            int percent = (int)Fmt.In(a, "percent", 50, 150);
+            var all = Services().Where(s => City.EM.GetComponentData<ServiceData>(s.e).m_BudgetAdjustable).ToList();
+            var hit = all.FirstOrDefault(s => s.name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (hit.name == null) throw new ToolError($"No adjustable service \"{name}\". Use one of: {string.Join(", ", all.Select(s => s.name))}");
+            var b = City.Sys<CityServiceBudgetSystem>();
+            int old = b.GetServiceBudget(hit.e);
+            b.SetServiceBudget(hit.e, percent);
+            int now = b.GetServiceBudget(hit.e);
+            if (old != percent) Undo.Add(undo, $"{hit.name} budget set back to {old} %", () => MainThreadSystem.City(() => { if (b.GetServiceBudget(hit.e) != now) return UndoResult.Theirs; b.SetServiceBudget(hit.e, old); return new UndoResult(); }));
+            return new { service = hit.name, percent = b.GetServiceBudget(hit.e) };
+        }
+
+        private static object SetPolicy(JObject a, Undo.Entry undo)
+        {
+            string name = Fmt.Req(a, "policy");
+            string id = Fmt.S(a, "district_id");
+            var target = id == null ? City.CityEntity : Areas.District(id);
+            var all = PolicyPrefabs(id != null);
+            var hit = all.FirstOrDefault(p => p.name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (hit.name == null) throw new ToolError($"No {(id == null ? "city" : "district")} policy \"{name}\". Use get_policies.");
+            if (City.Locked(hit.e)) throw new ToolError($"\"{hit.name}\" is not unlocked yet.");
+            float value = 0f;
+            if (City.EM.HasComponent<PolicySliderData>(hit.e))
+            {
+                var s = City.EM.GetComponentData<PolicySliderData>(hit.e);
+                value = Fmt.F(a, "value", s.m_Default);
+                if (value < s.m_Range.min || value > s.m_Range.max) throw new ToolError($"The value must be {s.m_Range.min} to {s.m_Range.max}.");
+            }
+            Labels.Set(target, hit.e, Fmt.B(a, "active"), value, $"policy {hit.name} set back", undo);
+            return new { policy = hit.name, requested = true, note = "applied on the next simulation step" };
+        }
+    }
+}

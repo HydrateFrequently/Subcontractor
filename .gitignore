@@ -1,0 +1,26 @@
+# Build output and caches: they contain paths of the computer that built them
+bin/
+obj/
+dist/
+__pycache__/
+*.pyc
+*.log
+*.binlog
+*.pdb
+*.user
+.vs/
+.idea/
+.vscode/
+# Data of a game or a player
+tests/live-*
+config.json
+chats/
+jobs/
+*.jsonl
+*.cok
+# Secrets
+.env*
+*.pem
+*.key
+# Notes that stay on this computer
+TODO.md

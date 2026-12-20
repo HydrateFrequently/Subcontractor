@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace CityMcp
+{
+    /// <summary>What one undo step did. done false: the change is still there, and why says the reason.</summary>
+    public sealed class UndoResult
+    {
+        public bool done = true;
+        public string why;
+        public bool left;
+        public int cost;
+        /// <summary>The player changed it after the agent did, so it is not the agent's any more.</summary>
+        public static UndoResult Theirs => new UndoResult { left = true, why = "it was changed again since" };
+        public static UndoResult Gone => new UndoResult { why = "already gone" };
+    }
+
+    /// <summary>
+    /// Remembers how to take back what the agent changed, one entry per tool call, newest last.
+    /// Forgotten when another city is loaded. No game types, so it can be tested outside the game.
+    /// </summary>
+    public static class Undo
+    {
+        internal sealed class Step { public string what; public Func<Task<UndoResult>> run; }
+
+        public sealed class Entry
+        {
+            internal string tool;
+            internal int city;
+            internal bool listed;
+            internal volatile bool open = true;
+            internal readonly List<Step> steps = new List<Step>();
+            internal readonly SortedDictionary<string, int> lost = new SortedDictionary<string, int>();
+        }
+
+        public sealed class Report { public List<string> undone, failed, left; public int cost; }
+
+        private const int kMax = 100;
+        private static readonly object s_Lock = new object();
+        private static readonly List<Entry> s_All = new List<Entry>();
+        private static readonly AsyncLocal<Entry> s_Current = new AsyncLocal<Entry>();
+        private static int s_City, s_Open;
+        private static bool s_Busy;
+
+        /// <summary>The entry of the tool call that runs now, or null. It follows awaits, but not into queued main-thread work.</summary>
+        public static Entry Current => s_Current.Value;
+
+        public static async Task<object> Track(string tool, Func<Task<object>> run)
+        {
+            Entry e;
+            lock (s_Lock) { e = new Entry { tool = tool, city = s_City }; s_Open++; }
+            s_Current.Value = e;
+            try { return await run(); }
+            finally { e.open = false; lock (s_Lock) s_Open--; }
+        }
+
+        private static bool List(Entry e)
+        {
+            if (e == null || e.city != s_City) return false;
+            if (e.listed) return true;
+            e.listed = true;
+            s_All.Add(e);
+            if (s_All.Count > kMax) s_All.RemoveAt(0);
+            return true;
+        }
+
+        /// <summary>Adds a step. Steps are taken back in the opposite order.</summary>
+        public static void Add(Entry e, string what, Func<Task<UndoResult>> run) { lock (s_Lock) if (List(e)) e.steps.Add(new Step { what = what, run = run }); }
+
+        /// <summary>Notes something that undo cannot bring back.</summary>
+        public static void Lost(Entry e, string what, int count) { lock (s_Lock) if (count > 0 && List(e)) { e.lost.TryGetValue(what, out int n); e.lost[what] = n + count; } }
+
+        /// <summary>True when this call has noted anything.</summary>
+        public static bool Noted(Entry e) { lock (s_Lock) return e == null || e.listed; }
+
+        public static void Clear() { lock (s_Lock) { s_City++; s_All.Clear(); } }
+
+        /// <summary>Takes back one entry. Steps that fail stay in it, so that they can be tried again.</summary>
+        public static async Task<Report> Revert(Entry e)
+        {
+            var undone = new List<string>();
+            var failed = new List<string>();
+            var left = new List<string>();
+            int cost = 0;
+            s_Current.Value = null; // taking back is not a change of its own
+            Step[] steps;
+            lock (s_Lock) steps = e.steps.AsEnumerable().Reverse().ToArray();
+            foreach (var s in steps)
+            {
+                UndoResult r;
+                bool halt = false;
+                try { Work.Check(); r = await s.run(); }
+                catch (ToolError x) { r = new UndoResult { done = false, why = x.Message }; halt = x.halt; }
+                cost += r.cost;
+                if (r.done) { (r.left ? left : undone).Add(r.why == null ? s.what : s.what + " (" + r.why + ")"); lock (s_Lock) e.steps.Remove(s); }
+                else failed.Add(s.what + ": " + r.why);
+                if (halt) break;
+            }
+            lock (s_Lock) if (e.steps.Count == 0) s_All.Remove(e);
+            return new Report { undone = undone, failed = failed, left = left, cost = cost };
+        }
+
+        private static string[] Gone(Entry e) => e.lost.Count == 0 ? null : e.lost.Select(x => x.Value + " " + x.Key).ToArray();
+
+        /// <summary>Takes back the newest changes of the agent.</summary>
+        public static async Task<object> Last(int count, bool forget)
+        {
+            lock (s_Lock) { if (s_Busy) throw new ToolError("Another undo is still running."); s_Busy = true; }
+            try
+            {
+                var report = new List<object>();
+                bool ok = true;
+                for (int i = 0; i < count && ok; i++)
+                {
+                    Entry e;
+                    lock (s_Lock)
+                    {
+                        // Also a change that is not in the list yet: otherwise an older one would be taken back instead.
+                        if (s_Open > 0) { if (i == 0) throw new ToolError("A change is still running. Call wait_for_work first."); break; }
+                        e = s_All.LastOrDefault();
+                        if (e == null) { if (i == 0) throw new ToolError("There is nothing to undo. Only changes made by the agent since the city was loaded can be undone."); break; }
+                        if (forget) s_All.Remove(e);
+                    }
+                    if (forget) { report.Add(new { e.tool, forgotten = true }); continue; }
+                    string[] gone;
+                    lock (s_Lock) gone = Gone(e);
+                    var r = await Revert(e);
+                    ok = r.failed.Count == 0;
+                    report.Add(new { e.tool, r.undone, failed = ok ? null : r.failed, left_as_is = r.left.Count == 0 ? null : r.left, r.cost, not_restored = gone });
+                }
+                int left;
+                lock (s_Lock) left = s_All.Count;
+                return new { ok, changes = report, earlier_changes = left };
+            }
+            finally { lock (s_Lock) s_Busy = false; }
+        }
+
+        /// <summary>The changes that can be taken back, newest first.</summary>
+        public static object Show()
+        {
+            lock (s_Lock) return s_All.AsEnumerable().Reverse().Take(20).Select(e => new { e.tool, can_undo = e.steps.Select(s => s.what).Take(20).ToArray(), cannot_restore = Gone(e), running = e.open ? true : (bool?)null }).ToArray();
+        }
+    }
+}

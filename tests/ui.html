@@ -1,0 +1,55 @@
+<!doctype html><meta charset=utf-8><title>wait</title><link rel=stylesheet href=game/index.css><link rel=stylesheet href=mod/CityMcp.css>
+<style>html{font-size:1px}body{margin:0;width:900px;height:700px;background:#567}#o{position:absolute;left:0;top:0;width:440px;white-space:pre-wrap;font:12px monospace;color:#fff;user-select:text}</style>
+<body><div id=ui></div><pre id=o></pre><img src=hold width=1 height=1><script src=game/index.js></script><script type=module>
+// The real chat window with the game's own React and scroll component, in a normal browser. Started by test_ui.py.
+const out = [], errors = []; onerror = (m) => { errors.push(m); }; const ok = (n, g, x) => out.push((g ? "ok   " : "FAIL ") + n + (g ? "" : " " + JSON.stringify(x)));
+const eng = window["cohtml/cohtml"], calls = [], on = {}, real = eng.on.bind(eng);
+eng.on = (n, f, c) => { (on[n] = on[n] || []).push(f.bind(c)); return real(n, f, c); }; eng.trigger = (...a) => { calls.push(a); };
+const frame = () => new Promise(r => requestAnimationFrame(r)), wait = async () => { for (let i = 0; i < 6; i++) await frame(); await new Promise(r => setTimeout(r, 20)); }, $ = q => document.querySelector(q);
+const st = { connected: true, clients: 1, busy: false, status: "", selection: "", backup: "", sent: 0, messages: [] };
+const push = async (c) => { Object.assign(st, c); for (const f of on["cityMcp.state.update"] || []) f(JSON.stringify(st)); await wait(); };
+const type = (t) => { const i = $(".citymcp-input"); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), "value").set.call(i, t); i.dispatchEvent(new Event("input", { bubbles: true })); };
+const key = (k, o = {}) => $(".citymcp-input").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o })), enter = () => key("Enter"), act = (t) => [...document.querySelectorAll(".citymcp-act")].find(e => e.textContent === t).click();
+const sends = () => calls.filter(c => c[0] === "cityMcp.send").map(c => c[1]);
+try {
+  let Chat; (await import("./mod/CityMcp.mjs")).default({ append: (_, c) => { Chat = c; } });
+  const e = React.createElement; const root = ReactDOMClient.createRoot($("#ui")); root.render(e(Chat)); await wait();
+  $(".citymcp-button").click(); await wait(); ok("it listens to the game", !!on["cityMcp.state.update"], Object.keys(on)); await push({});
+  type("half a thought"); await wait(); act("Close"); await wait(); $(".citymcp-button").click(); await wait(); ok("closing the window keeps the text", $(".citymcp-input").value === "half a thought", $(".citymcp-input").value);
+  root.render(null); await wait(); root.render(e(Chat)); await wait(); $(".citymcp-button").click(); await wait(); ok("so does a game menu", $(".citymcp-input").value === "half a thought", $(".citymcp-input").value); await push({});
+  enter(); await wait(); ok("Enter sends it", sends().join() === "half a thought", calls); ok("the text stays until the game took it", $(".citymcp-input").value === "half a thought");
+  await push({ messages: [{ role: "error", text: "no money" }] }); ok("a refused prompt stays", $(".citymcp-input").value === "half a thought");
+  enter(); await push({ sent: 1, busy: true, messages: [{ role: "user", text: "half a thought" }] }); ok("an accepted prompt goes", $(".citymcp-input").value === "", $(".citymcp-input").value);
+  type("next idea"); await wait(); enter(); await wait(); ok("a prompt typed while the agent works goes to the queue", sends()[2] === "next idea" && $(".citymcp-input").value === "next idea", sends());
+  await push({ sent: 2, status: "build road", queue: [{ id: "q7", text: "next idea" }] }); ok("the waiting prompt is shown", document.body.textContent.includes("Next: next idea") && $(".citymcp-input").value === "");
+  type("typed"); await wait(); act("Edit"); await push({ queue: [] }); ok("Edit brings it back and loses nothing", $(".citymcp-input").value === "typed\nnext idea" && calls.some(c => c[0] === "cityMcp.unqueue" && c[1] === "q7"), $(".citymcp-input").value);
+  const tall = $(".citymcp-input").offsetHeight; type("x"); await wait(); ok("the field grows with its lines", tall > $(".citymcp-input").offsetHeight, tall);
+  const before = sends().length; key("Enter", { shiftKey: true }); await wait(); ok("Shift+Enter does not send", sends().length === before);
+  await push({ queue: [], hold: true, busy: false }); act("Continue"); ok("a paused queue can go on", calls.some(c => c[0] === "cityMcp.continue")); await push({ hold: false, history: "19 Dec 22:10" }); act("Load"); ok("the last chat can be loaded", calls.some(c => c[0] === "cityMcp.history")); await push({ history: "" });
+  await push({ messages: [{ role: "user", text: "one" }, { role: "tool", text: "build road" }, { role: "user", text: "two" }] }); ok("a tool call is a short line", $(".citymcp-tool").textContent === "> build road"); type("draft"); await wait(); const at_ = [];
+  for (const k of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"]) { key(k); await wait(); at_.push($(".citymcp-input").value); } ok("arrow up and down go through earlier prompts and back to your text", at_.join() === "two,one,one,two,draft,draft", at_);
+  type("a\nb"); await wait(); key("ArrowUp"); await wait(); ok("in your own text of several lines the arrows move the cursor", $(".citymcp-input").value === "a\nb"); type("y".repeat(5000)); await wait(); ok("the field takes 4000 characters", $(".citymcp-input").value.length === 4000); type(""); await wait();
+  const long = [...Array(40)].map((_, i) => ({ role: i % 2 ? "agent" : "user", text: "Message " + i + ". A road of two lanes connects the old town with the harbour and crosses the river once." }));
+  // Like the game's browser may do: scrollTop takes any number, also one beyond the end, where no text is left to see.
+  const box = $(".citymcp-log > div"), nat = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"); let set = box.scrollTop;
+  Object.defineProperty(box, "scrollTop", { get: () => set, set(v) { set = v; nat.set.call(box, v); } }); const past = () => set - Math.max(0, box.scrollHeight - box.offsetHeight);
+  await push({ messages: long }); ok("new text does not scroll past the end", past() <= 0, past()); const end = () => box.scrollHeight - box.scrollTop - box.clientHeight; const thumb = $(".citymcp-log [class*=thumb]");
+  ok("the log scrolls and starts at its end", box.scrollHeight > box.clientHeight && end() < 3, [box.scrollHeight, box.clientHeight, end()]);
+  ok("the scroll bar is visible", thumb && thumb.offsetHeight >= 19 && getComputedStyle(thumb.parentNode).opacity === "1", thumb && thumb.outerHTML);
+  const low = thumb.getBoundingClientRect().top; box.dispatchEvent(new WheelEvent("wheel", { deltaY: -600, bubbles: true, cancelable: true })); await wait(); const at = box.scrollTop;
+  ok("the wheel scrolls up and the bar follows", end() > 100 && thumb.getBoundingClientRect().top < low, [end(), low]);
+  await push({ messages: [...long, { role: "agent", text: "New text." }] }); ok("new text does not move you while you read", box.scrollTop === at, [box.scrollTop, at]);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: 99999, bubbles: true, cancelable: true })); await wait(); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true, cancelable: true })); const near = box.scrollTop;
+  await push({ messages: [...long, { role: "agent", text: "New text. And more of it." }] }); ok("also when it comes in the same moment", Math.abs(box.scrollTop - near) < 2, [box.scrollTop, near]);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: 99999, bubbles: true, cancelable: true })); await wait(); ok("the wheel does not scroll past the end", past() <= 0, past()); await push({ messages: [...long, { role: "agent", text: "New text.\n\n\n\nMore." }] }); ok("back at the end it follows again", end() < 3, end());
+  const t = thumb.getBoundingClientRect(), m = (k, y, w) => w.dispatchEvent(new MouseEvent(k, { clientX: t.left + 1, clientY: y, bubbles: true, button: 0 })); m("mousedown", t.top + 2, thumb); await wait(); for (const w of [document.body]) { m("mousemove", t.top - 100, w); await wait(); m("mouseup", t.top - 100, w); } await wait();
+  ok("the bar can be dragged", end() > 100, end());
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: 99999, bubbles: true, cancelable: true })); await wait(); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true })); await wait(); await push({ messages: long.slice(0, 3) }); ok("a shorter chat stays in view", past() <= 0, past()); await push({ messages: long });
+  ok("the font is monospace and loaded", document.fonts.check('12px "CityMcp Mono"') && [...document.fonts].some(f => f.family.includes("CityMcp Mono") && f.status === "loaded") && getComputedStyle($(".citymcp-msg")).fontFamily.includes("CityMcp Mono"), [...document.fonts].map(f => f.family + f.status));
+  await push({ busy: false }); type("again"); await wait(); enter(); await push({ sent: 3, messages: [...long, { role: "tool", text: "build road: Small Road, 4 points" }, { role: "agent", text: "Done. The road is 240 m long and cost 12,000." }, { role: "user", text: "again" }], busy: true, queue: [{ id: "q8", text: "Then zone both sides of it for low density housing and add a small park" }] }); ok("sending goes to the end", end() < 3, end());
+  await push({ trimmed: true }); ok("removed messages are mentioned", $(".citymcp-old").textContent.includes("removed"));
+  ok("the text is smaller", getComputedStyle($(".citymcp-msg")).fontSize === "12px", getComputedStyle($(".citymcp-msg")).fontSize);
+  const w = $(".citymcp-window").getBoundingClientRect(), i = $(".citymcp-input").getBoundingClientRect(); ok("everything fits in the window", i.bottom <= w.bottom && i.right <= w.right && box.getBoundingClientRect().bottom <= i.top, [w.bottom, i.bottom]);
+} catch (x) { out.push("FAIL crashed: " + x.stack); }
+ok("no errors", !errors.length, errors); $("#o").textContent = out.join("\n"); await frame(); await frame(); await fetch("done", { method: "POST", body: out.join("\n") });
+</script>

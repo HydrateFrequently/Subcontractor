@@ -1,2 +1,103 @@
-# Subcontractor
-Subcontractor is a MCP mod for Cities Skylines 2 that brings agentic interaction to the game.
+# Subcontractor 0.1.0
+
+Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
+
+A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
+**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain) are tested outside the game only. Windows is not tested. Use a city you can afford to lose.
+
+Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
+
+## Use
+1. There is no ready-made download yet, so build it on Linux with the .NET SDK: `./build.sh --install` makes `dist/CityMcp` and copies it to the game's `Mods` folder. Then start the game.
+2. Linux: run `python3 bridge/citymcp_bridge.py --install` once. It puts a **Subcontractor** icon in your application menu; add `--autostart` to start it at every login. Open the icon.
+   Windows (not tested yet): double-click `bridge/Subcontractor.pyw`. It needs Python.
+3. In the game, click **Agent**, then **Connect**. The game and the Subcontractor app show the same six digits. Compare them and click **Allow**. You do this once per game start. On Windows, confirm the digits in the app too.
+   The app uses your own Claude Code. Claude gets only the city tools: no shell, no files.
+   The app is a small window with its status, the digits, the current prompt and **Stop**. Closing it leaves the app running in the tray.
+   To end the app, right-click the tray icon and choose **Exit**, or run the bridge with `--quit`. On a desktop without tray icons, the window has an **Exit** button and closing only minimizes it.
+   The window needs Tkinter (on some Linux systems a separate package), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
+4. To use the city tools in normal Claude Code (Linux), run `python3 bridge/citymcp_bridge.py --terminal` instead. Read [SECURITY.md](SECURITY.md) first.
+
+Login details are in [SECURITY.md](SECURITY.md).
+
+## Selecting an area
+The chat window has Box, Circle, Freeform and District. Drag on the map (click for a district); right-click cancels.
+The area stays outlined and is sent with every prompt until you choose Remove.
+**Stay inside** is on for every new area: the mod then refuses to build, move, zone or demolish outside it, for every connected program. Click it to allow work outside, for example to connect a road.
+It looks at the middle line of roads, the lot of buildings and the centre of zone cells, with 1 m of tolerance. Trees that the game clears beside a new road or building may be up to 8 m outside. For transit lines it looks at the stops, for districts and work areas at the whole outline, and for terrain and water sources at the circle. Taxes, budgets, policies, names, line settings and saves have no place on the map, so it does not cover them.
+
+## Road services
+The agent can add and remove crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting and similar, on a segment, one side, one end or a junction. It can place a roundabout on a junction.
+They need the same unlocks and cost the same as for you. For a roundabout, Stay inside looks at its centre.
+
+## Roads that continue yours
+The game normally joins a new road with the straight one it continues. For the agent's roads the mod switches that off, so that undo never touches your part. The same goes for places where it removed a side road. You can see an extra joint there. It goes away when you change the road yourself.
+
+## Districts, work areas, transit
+- Districts: make, reshape, name, remove, and set their policies.
+- Work areas: the agent places farms, mines, landfills and similar, and draws their area. The game's own distance limit applies.
+- Transit: it places stops beside roads and makes lines through stops and platforms, with colour, schedule, ticket price and number of vehicles. A line can only use stops; points on the way are not supported. Vehicle models are chosen by the game.
+
+## Terrain and water
+The game has no checks for these, so the mod has its own:
+- Terrain: circles of up to 250 m radius, at most 100 m up or down per request, also for slopes, only on your own tiles. It is refused near roads and buildings unless you ask for it. It cannot be undone, except with the backup.
+- Water sources: up to 100 m radius and 30 m of height. The mod estimates the lake first, and refuses it when it would reach roads or buildings or run away. The estimate can be wrong.
+
+## Undo
+The agent can take back its own latest changes, newest first, up to 100 since the city was loaded. Ask it to.
+What you changed after the agent stays as you made it. When the agent's road was joined with another one, or its type was changed since, undo refuses and says so.
+A removed district or line comes back with a new id, its name, policies and services. A line starts again with new vehicles and no waiting passengers.
+Demolished things, terrain and money do not come back, and refunds follow the game's rules.
+**Restore backup** in the chat window loads the latest backup. Its time is on the button row. After 30 idle minutes a new backup takes its place, and that one contains the agent's earlier work; the older ones are in the game's Load menu. Everything since the backup is lost, so it asks twice. Only you can press it.
+
+## Chat window
+- **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.
+- While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
+- Each finished tool call is one grey line.
+
+## Chat log
+Every chat is written to `ModsData/CityMcp/chats` while it happens, so it survives a crash. After a game start or **Clear**, **Load** brings back the last chat.
+The agent then continues it. When the Subcontractor app was restarted too, the agent gets only the end of the chat as text (up to 12,000 characters), without the old tool results, which costs fewer tokens. Without **Load**, the agent starts fresh.
+The newest 50 chats are kept. **Clear** does not delete the log; delete the files yourself. Set `"chatLogs": false` in `ModsData/CityMcp/config.json` and restart the game to switch it off.
+
+## Job log
+Off by default. Set `"jobLogs": true` in `ModsData/CityMcp/config.json` and restart the game.
+Each prompt then gets a folder in `ModsData/CityMcp/jobs`, with the prompt, the area, the tool calls made while it ran (long arguments and results are cut), the answer, the city's money, and pictures of your screen and of the map before and after.
+Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent anywhere. One log holds up to 20 MB of text, and the oldest folders are deleted when the log is larger than 500 MB.
+
+## Overlaps and Anarchy
+The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.
+Anarchy lifts more checks for your own tools, such as city limits and steep slopes. Subcontractor keeps those on for the agent.
+
+## Hardmode
+The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData/CityMcp/config.json` and restart the game.
+- Flat rate: `hardmodeRate` is the city money per US cent, 10000 by default. The cost is the one Claude Code reports, also when you have a subscription.
+- The fee is taken after each prompt, also after a stopped one, and shown in the chat. With no money left, new prompts are refused.
+- If Claude Code has to be killed, its last prompt may be free. Cities with unlimited money pay nothing.
+- It covers the in-game chat, not `--terminal`.
+
+## Safety
+- The server listens on 127.0.0.1 only, needs a paired session and refuses browser requests.
+- A backup save named `Subcontractor backup <date>` is made before the first change after a city is loaded, and again after 30 idle minutes.
+  Backups are never deleted automatically.
+- Building uses the game's own validation and costs. A rejected step changes nothing. An unknown or wrongly written argument, such as a misspelt `dry_run`, is refused. A road of several segments is checked in full first, and when one still fails, the others are removed again.
+- **Stop** and **Disconnect** end running work before its next step.
+- The agent can make 20 saves per game start, at least 30 seconds apart.
+- The agent never moves your camera, mouse or keyboard focus. It reads the game's live data directly, and can ask for a map image drawn from that data when layout matters.
+- Building needs the game's single tool slot. With a road, placement, zoning or bulldoze tool open, the agent borrows it for a few frames at a time while you are between two jobs, and then your tool goes on with the same settings.
+  It waits while you have a point placed, are dragging, moving something or have any other tool open. The chat says what it waits for. Work waits until you press **Stop** or the prompt ends.
+- Your own preview can flicker for a moment while it builds. A click in exactly those frames can be lost; it picks moments when clicks are unlikely.
+
+## Performance
+- Idle: one integer check per frame, plus a chat check 10 times per second.
+- Requests run inside a 2 ms budget per frame (`frameBudgetMs`). One large query can exceed it; `get_mod_stats` shows the worst frame.
+- JSON, JPEG and network work run off the main thread.
+
+## Not supported yet
+Points on the way of a transit line, choice of vehicle models, painting of natural resources, and the map editor.
+
+## Build and test
+`./build.sh` compiles with no Unity editor. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
+
+## License
+GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`.

@@ -1,0 +1,25 @@
+@font-face { font-family: "CityMcp Mono"; src: url("CityMcpMono.ttf"); }
+.citymcp-button { position: absolute; right: 12rem; bottom: 90rem; pointer-events: auto; padding: 8rem 14rem; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.9); color: #fff; font-size: 14rem; }
+.citymcp-button:hover { background-color: rgba(56, 74, 110, 0.95); }
+.citymcp-window { font-family: "CityMcp Mono", var(--fontFamily); position: absolute; right: 12rem; bottom: 90rem; width: 460rem; height: 480rem; pointer-events: auto; display: flex; flex-direction: column; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.94); color: #fff; font-size: 12rem; }
+.citymcp-head { display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8rem 12rem; background-color: rgba(0, 0, 0, 0.25); }
+.citymcp-act { padding: 2rem 8rem; margin-left: 6rem; opacity: 0.75; }
+.citymcp-act:hover { opacity: 1; }
+.citymcp-row { display: flex; flex-direction: row; }
+.citymcp-log { flex: 1 1 0; min-height: 0; --contentPadding: 12rem; --scrollbarPadding: 18rem; }
+.citymcp-plain { overflow-y: scroll; padding: 10rem 12rem; }
+.citymcp-old { opacity: 0.6; }
+.citymcp-msg { margin-bottom: 10rem; white-space: pre-wrap; word-wrap: break-word; line-height: 1.35; }
+.citymcp-user { color: #8fd0ff; }
+.citymcp-error { color: #ff9d8a; }
+.citymcp-status { opacity: 0.6; padding: 0 12rem 6rem 12rem; }
+.citymcp-input { font-family: "CityMcp Mono", var(--fontFamily); line-height: 16rem; resize: none; overflow-y: auto; box-sizing: border-box; flex: 0 0 auto; width: 436rem; margin: 0 12rem 12rem 12rem; padding: 8rem; border-radius: 4rem; border: 1rem solid rgba(255, 255, 255, 0.2); background-color: rgba(0, 0, 0, 0.35); color: #fff; font-size: 12rem; }
+.citymcp-tools { padding: 4rem 6rem; }
+.citymcp-on { opacity: 1; color: #59ccff; }
+.citymcp-sel { justify-content: space-between; align-items: center; padding: 0 12rem 6rem 12rem; color: #59ccff; }
+.citymcp-pair { display: flex; flex-direction: column; align-items: center; padding: 8rem 12rem; }
+.citymcp-code { font-size: 26rem; padding: 8rem; color: #59ccff; }
+.citymcp-fee { color: #ffd479; }
+.citymcp-tool { opacity: 0.55; margin-top: -6rem; }
+.citymcp-next { justify-content: space-between; align-items: center; padding: 0 12rem 4rem 12rem; opacity: 0.85; }
+.citymcp-cut { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
