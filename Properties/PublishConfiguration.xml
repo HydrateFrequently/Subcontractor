@@ -30,7 +30,11 @@ Select an area, type what you want, and the agent builds it: roads, zoning, serv
 - **Stay inside** keeps the agent in the area you selected. **Stop** ends its work. It can undo its own latest changes.
 - Your chats are saved on your computer only.
 
-The source code, the full manual and the security notes are on GitHub.
+## Open source
+All of Subcontractor's source code is public, so anyone can check what the mod and its app do:
+https://github.com/HydrateFrequently/Subcontractor
+
+The full manual and the security notes are there too. The files in this mod are built from that code.
 
 Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossal Order or Paradox Interactive.
   </LongDescription>
