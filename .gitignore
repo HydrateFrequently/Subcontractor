@@ -18,7 +18,10 @@ chats/
 jobs/
 *.jsonl
 *.cok
+# Cache that the Paradox publishing tool writes here
+C:/
 # Secrets
+api-key.txt
 .env*
 *.pem
 *.key
