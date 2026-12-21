@@ -89,6 +89,17 @@ namespace CityMcp
         /// <summary>For the protesters' signs (planned: baked into the sign textures).</summary>
         public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT" };
 
+        /// <summary>How many protesters to send now: the missing ones, a few at a time so that they arrive one by one.</summary>
+        public static int Recruit(int want, int have, int perTick) => System.Math.Max(0, System.Math.Min(perTick, want - have));
+
+        /// <summary>1 for counter-clockwise, -1 for clockwise, 0 for no area: so that a new area turns the same way as the game's own.</summary>
+        public static int Winding(float[][] ring)
+        {
+            double a = 0;
+            for (int i = 0; i < ring.Length; i++) { var p = ring[i]; var q = ring[(i + 1) % ring.Length]; a += (double)p[0] * q[1] - (double)q[0] * p[1]; }
+            return a > 1e-6 ? 1 : a < -1e-6 ? -1 : 0;
+        }
+
         public const string NotYours = "Only you can build or remove the " + OfficeName + ".";
     }
 }

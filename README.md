@@ -29,6 +29,7 @@ A prompt is a contract, and only a **Procurement Office** signs new ones. Build 
 - It must have electricity and must not be switched off. Without a working office new prompts wait in the queue and start when it works again; a prompt that is already running finishes.
 - Claude Code in a terminal (`--terminal`) can look at the city without an office, and try dry runs, but not change it.
 - Only you can build, move or remove it: the agent's tools refuse.
+- Protesters: real cims of your city gather on the forecourt in front of a working office, one for every three prompts since the game started, at most twelve, and look angry. They come from their homes nearby, stay a few hours and go home, and new ones come while the prompts keep counting. They are ordinary cims, so a save without the mod is fine. Signs in their hands are planned.
 - Outside a city, and when the mod could not make the building or find the Administration tab (for example after a game update), no office is needed. The game's log then says why.
 - A save with the office loads without the mod too: the game keeps it as an unknown building that can be bulldozed, and it comes back when the mod is installed again.
 

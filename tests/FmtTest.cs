@@ -30,6 +30,8 @@ static class F { static int bad; static void Ok(string n, bool c) { Console.Writ
   Contract.Required = false;
   Ok("office locked after a technical failure: not required", Contract.Open && Contract.Why == null && Contract.Refuse("x", true, null, false) == null);
   Contract.Required = false;
+  Ok("protesters: only the missing ones, two at a time", Contract.Recruit(4, 0, 2) == 2 && Contract.Recruit(4, 3, 2) == 1 && Contract.Recruit(4, 4, 2) == 0 && Contract.Recruit(1, 5, 2) == 0 && Contract.Recruit(0, 0, 2) == 0);
+  Ok("forecourt: the winding of a ring", Contract.Winding(new[] { new[] { 0f, 0f }, new[] { 1f, 0f }, new[] { 1f, 1f }, new[] { 0f, 1f } }) == 1 && Contract.Winding(new[] { new[] { 0f, 1f }, new[] { 1f, 1f }, new[] { 1f, 0f }, new[] { 0f, 0f } }) == -1 && Contract.Winding(new[] { new[] { 0f, 0f }, new[] { 1f, 1f }, new[] { 2f, 2f } }) == 0);
   Ok("protesters: one per three contracts, at most twelve", string.Join(",", new[]{0,1,3,4,6,7,35,36,1000}.Select(Contract.Signs)) == "0,1,1,2,2,3,12,12,12");
   Ok("protest slogans: the owner's two slogans are there", Contract.Slogans[0] == "AI TOOK OUR JOBS" && Contract.Slogans[1] == "NO MORE DATA CENTERS!" && Contract.Slogans.All(x => x.Length <= 30 && x == x.ToUpperInvariant()));
   Console.WriteLine("failures: "+bad); return bad; } }

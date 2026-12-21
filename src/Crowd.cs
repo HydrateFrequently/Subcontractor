@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game.Buildings;
+using Game.Citizens;
+using Game.Common;
+using Game.Creatures;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// Protesters at a working Procurement Office: real cims of the city, one per three prompts of this game session, at most twelve (Contract.Signs).
+    /// They are sent the way the game sends a cim to a park: a leisure trip to the office, whose forecourt is a hangaround area (Office.Forecourt).
+    /// There they stand, and they are made angry, so that the game plays its own agitated moods. They go home when the game's leisure code says so.
+    /// Only the game's own components are used, so a save without the mod has ordinary cims.
+    /// </summary>
+    public static class Crowd
+    {
+        /// <summary>The forecourt in the office's own space: z from, z to, x either side. Null when it could not be made.</summary>
+        public static (float z0, float z1, float x)? Spots;
+
+        private const float Every = 5f, Far = 2000f;
+        private const int PerTick = 2, ScanAtMost = 30000;
+        /// <summary>A trip ends at the latest after this many game hours; the crowd is topped up while prompts count.</summary>
+        private const float Hours = 3f;
+
+        private static float s_Next;
+        private static string s_Last;
+        private static EntityQuery s_Sent, s_Free, s_Walkers;
+        private static World s_World;
+        private static uint s_Seed = 1;
+
+        /// <summary>Main thread, from the window's tick. Cheap when nothing is missing: two small queries every five seconds.</summary>
+        public static void Tick(Entity office, float3 at)
+        {
+            if (Spots == null || office == Entity.Null || !MainThreadSystem.InCity) return;
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (now < s_Next) return;
+            s_Next = now + Every;
+            try
+            {
+                var em = City.EM;
+                Queries(em);
+                int want = Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed));
+                int sent = 0;
+                using (var es = s_Sent.ToEntityArray(Allocator.Temp))
+                    foreach (var e in es) if (em.GetComponentData<Leisure>(e).m_TargetAgent == office) sent++;
+                int add = Contract.Recruit(want, sent, PerTick);
+                int added = add > 0 ? Send(em, office, at, add) : 0;
+                int there = Anger(em, office, at);
+                string line = $"Protest: want {want}, sent {sent + added} (new {added}), standing at the office {there}";
+                if (line != s_Last) { s_Last = line; Mod.log.Info(line); }
+            }
+            catch (Exception e) { s_Next = now + 60f; Mod.log.Warn("Protest: " + e.Message); }
+        }
+
+        private static void Queries(EntityManager em)
+        {
+            if (s_World == City.W) return;
+            s_World = City.W;
+            s_Sent = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<Leisure>() }, None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() } });
+            s_Free = em.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<HouseholdMember>(), ComponentType.ReadOnly<CurrentBuilding>(), ComponentType.ReadOnly<TripNeeded>() },
+                None = new[] { ComponentType.ReadOnly<Leisure>(), ComponentType.ReadOnly<TravelPurpose>(), ComponentType.ReadOnly<Target>(), ComponentType.ReadOnly<HealthProblem>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() }
+            });
+            s_Walkers = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<Human>(), ComponentType.ReadOnly<Game.Creatures.Resident>(), ComponentType.ReadOnly<Target>(), ComponentType.ReadOnly<Game.Objects.Transform>() }, None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() } });
+        }
+
+        /// <summary>The nearest grown-ups who are at home with nothing to do get a leisure trip to the office, as the game's own leisure code gives one.</summary>
+        private static int Send(EntityManager em, Entity office, float3 at, int count)
+        {
+            var best = new List<(float d, Entity e)>();
+            using (var es = s_Free.ToEntityArray(Allocator.Temp))
+            {
+                int n = es.Length, start = n == 0 ? 0 : (int)(s_Seed++ * 7919u % (uint)n), scan = Math.Min(n, ScanAtMost);
+                for (int k = 0; k < scan; k++)
+                {
+                    var e = es[(start + k) % n];
+                    if (em.GetComponentData<Citizen>(e).GetAge() == CitizenAge.Child || em.GetBuffer<TripNeeded>(e, true).Length != 0) continue;
+                    var home = em.GetComponentData<HouseholdMember>(e).m_Household;
+                    var here = em.GetComponentData<CurrentBuilding>(e).m_CurrentBuilding;
+                    if (home == Entity.Null || !em.HasComponent<PropertyRenter>(home) || em.GetComponentData<PropertyRenter>(home).m_Property != here) continue; // only from home
+                    if (!em.HasComponent<Game.Objects.Transform>(here)) continue;
+                    float d = math.distance(em.GetComponentData<Game.Objects.Transform>(here).m_Position.xz, at.xz);
+                    if (d > Far) continue;
+                    best.Add((d, e));
+                }
+            }
+            uint frame = City.Sys<SimulationSystem>().frameIndex, until = frame + (uint)(Hours / 24f * 262144f);
+            int sent = 0;
+            foreach (var (_, e) in best.OrderBy(b => b.d).Take(count))
+            {
+                em.AddComponentData(e, new Leisure { m_TargetAgent = office, m_LastPossibleFrame = until, m_LastPossibleFrameSkippingWork = until });
+                em.GetBuffer<TripNeeded>(e).Add(new TripNeeded { m_TargetAgent = office, m_Purpose = Purpose.Leisure, m_Priority = 128 });
+                em.AddComponentData(e, new Target(office));
+                sent++;
+            }
+            return sent;
+        }
+
+        /// <summary>The cims standing at the office are angry: the game then plays its agitated and impatient moods. Returns how many are there.</summary>
+        private static int Anger(EntityManager em, Entity office, float3 at)
+        {
+            int there = 0;
+            float reach = Office.Reach + 15f;
+            using (var es = s_Walkers.ToEntityArray(Allocator.Temp))
+                foreach (var e in es)
+                {
+                    if (em.GetComponentData<Target>(e).m_Target != office) continue;
+                    if (math.distance(em.GetComponentData<Game.Objects.Transform>(e).m_Position.xz, at.xz) > reach) continue;
+                    there++;
+                    var h = em.GetComponentData<Human>(e);
+                    if ((h.m_Flags & HumanFlags.Angry) == 0) { h.m_Flags |= HumanFlags.Angry; em.SetComponentData(e, h); }
+                }
+            return there;
+        }
+
+        /// <summary>
+        /// Dev build: what the game's hand props are made of, for the planned signs in the protesters' hands.
+        /// Which clips carry a prop (name after '#'), with activity, state, layer and conditions; and the prop meshes with their materials.
+        /// </summary>
+        public static void ProbeProps(PrefabSystem ps)
+        {
+            try
+            {
+                var all = Office.AllPrefabs(ps);
+                var clips = new SortedDictionary<string, int>();
+                foreach (var style in all.OfType<CharacterStyle>())
+                {
+                    if (style.m_Animations == null) continue;
+                    foreach (var a in style.m_Animations)
+                    {
+                        if (a?.name == null || a.name.IndexOf('#') < 0 && a.activity != ActivityType.Mood) continue;
+                        string prop = a.name.IndexOf('#') < 0 ? "-" : a.name.Substring(a.name.IndexOf('#') + 1);
+                        string key = $"{prop} | {a.activity} {a.state} {a.layer} {a.conditions} | {a.name.Split('#')[0]} | target {a.target?.name ?? "-"} | style {style.name}";
+                        clips[key] = clips.TryGetValue(key, out var c) ? c + 1 : 1;
+                    }
+                }
+                Mod.log.Info($"Probe: {clips.Count} prop or mood clips:\n  " + string.Join("\n  ", clips.Keys.Take(400)));
+                var props = new List<string>();
+                foreach (var r in all.OfType<RenderPrefab>())
+                {
+                    if (!r.TryGet<CharacterProperties>(out var cp) || string.IsNullOrEmpty(cp.m_AnimatedPropName)) continue;
+                    string surfaces = string.Join(",", Enumerable.Range(0, r.materialCount).Select(i => r.GetSurfaceAsset(i)?.name ?? "?"));
+                    props.Add($"{r.name}: prop {cp.m_AnimatedPropName}, vertices {r.vertexCount}, meshes {r.meshCount}, materials [{surfaces}], VT {r.manualVTRequired}, components {string.Join(",", r.components.Select(c => c.GetType().Name))}");
+                }
+                foreach (var p in all.OfType<ActivityPropPrefab>()) props.Add($"ActivityProp {p.name}: bones {p.m_BoneCount}, animations {p.m_Animations?.Length ?? 0}");
+                Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(200)));
+            }
+            catch (Exception e) { Mod.log.Warn("Probe: " + e); }
+        }
+    }
+}

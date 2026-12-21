@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Colossal.Localization;
 using Game.Buildings;
+using Game.Agents;
 using Game.Common;
+using Game.Economy;
 using Game.Prefabs;
 using Game.SceneFlow;
 using Game.Tools;
@@ -94,11 +96,13 @@ namespace CityMcp
                 var unlock = copy.AddComponent<Unlockable>();
                 unlock.m_IgnoreDependencies = true;
                 unlock.m_RequireAll = new PrefabBase[] { tab, service };
+                Forecourt(ps, copy); // for the protesters; the office works without it
                 if (!ps.AddPrefab(copy)) throw new Exception("the game did not take the new building");
                 s_Prefab = copy;
                 s_Gate = atHall;
                 Contract.Unlocks = $"the {Text("SubServices.NAME[" + tab.name + "]")} tab (milestone {Milestone(copy)})";
                 Texts();
+                if (Probe) Crowd.ProbeProps(ps);
 
                 string Numbers(PrefabBase p) => (p.TryGet<PlaceableObject>(out var po) ? $"cost {po.m_ConstructionCost}" : "no cost") + (p.TryGet<ServiceConsumption>(out var sc) ? $", upkeep {sc.m_Upkeep}, power {sc.m_ElectricityConsumption}" : "");
                 Mod.log.Info($"Procurement Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
@@ -111,6 +115,66 @@ namespace CityMcp
                 Mod.log.Error(e, "The Procurement Office could not be made, so it is not required: the AI works without it.");
             }
         }
+
+        /// <summary>
+        /// A forecourt where protesters stand, made only of the game's own parts: the lot gets two more cells of depth (8 m at the front),
+        /// and there a hangaround area of the kind parks use (cims stand on it, ActivityType.Standing).
+        /// A leisure provider of the lowest kind makes the game's own leisure code handle a visit: the stay, the way home.
+        /// </summary>
+        private static void Forecourt(PrefabSystem ps, BuildingPrefab copy)
+        {
+            try
+            {
+                var all = AllPrefabs(ps);
+                // The hangaround area that parks use, with only Standing (or the default, which is Standing), and its winding.
+                AreaPrefab hang = null;
+                float3[] sample = null;
+                foreach (var b in all.OfType<BuildingPrefab>())
+                {
+                    if (!b.TryGet<ObjectSubAreas>(out var subs) || subs.m_SubAreas == null) continue;
+                    foreach (var a in subs.m_SubAreas)
+                    {
+                        if (a?.m_AreaPrefab == null || a.m_NodePositions == null || a.m_NodePositions.Length < 3 || !a.m_AreaPrefab.TryGet<HangaroundArea>(out var h)) continue;
+                        bool standing = h.m_Activities == null || h.m_Activities.Length == 0 || h.m_Activities.All(x => x == ActivityType.Standing);
+                        if (!standing || !(a.m_AreaPrefab is SpacePrefab)) continue;
+                        hang = a.m_AreaPrefab;
+                        sample = a.m_NodePositions;
+                        Mod.log.Info($"Procurement Office forecourt: hangaround area {hang.name}, seen in {b.name}");
+                        break;
+                    }
+                    if (hang != null) break;
+                }
+                if (hang == null) { Mod.log.Warn("Procurement Office forecourt: no hangaround area found, so no protesters."); return; }
+
+                int d = copy.m_LotDepth, w = copy.m_LotWidth;
+                copy.m_LotDepth = d + 2; // the lot stays centred: 8 m more at the front (+z) and at the back
+                float z0 = d * 4f + 1f, z1 = d * 4f + 7.5f, x = w * 4f - 1.5f;
+                var ring = new[] { new float3(-x, 0, z0), new float3(x, 0, z0), new float3(x, 0, z1), new float3(-x, 0, z1) };
+                if (Contract.Winding(sample.Select(p => new[] { p.x, p.z }).ToArray()) != Contract.Winding(ring.Select(p => new[] { p.x, p.z }).ToArray())) Array.Reverse(ring);
+                var subAreas = copy.GetComponent<ObjectSubAreas>() ?? copy.AddComponent<ObjectSubAreas>();
+                var list = (subAreas.m_SubAreas ?? new ObjectSubAreaInfo[0]).ToList(); // a new array: the source building keeps its own
+                list.Add(new ObjectSubAreaInfo { m_AreaPrefab = hang, m_NodePositions = ring });
+                subAreas.m_SubAreas = list.ToArray();
+
+                var leisure = copy.AddComponent<Game.Prefabs.LeisureProvider>();
+                leisure.m_Efficiency = 1; // the lowest: nobody comes for fun, the protesters are sent (Crowd)
+                leisure.m_LeisureType = LeisureType.Relaxation;
+                leisure.m_Resources = ResourceInEditor.NoResource;
+                Crowd.Spots = (z0, z1, x);
+                Mod.log.Info($"Procurement Office forecourt: lot {w}x{d} -> {w}x{d + 2}, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+            }
+            catch (Exception e) { Mod.log.Warn("Procurement Office forecourt not made, so no protesters: " + e.Message); }
+        }
+
+        /// <summary>Every prefab the game has. The list is not public, so it is read by name; empty when that fails.</summary>
+        public static List<PrefabBase> AllPrefabs(PrefabSystem ps)
+        {
+            var f = typeof(PrefabSystem).GetField("m_Prefabs", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            return f?.GetValue(ps) is List<PrefabBase> l ? new List<PrefabBase>(l) : new List<PrefabBase>();
+        }
+
+        /// <summary>Dev build: write what the game's hand props are made of to the log, once at start. Turn off before release.</summary>
+        public const bool Probe = true;
 
         /// <summary>Each toolbar tab that holds one of the game's service buildings, with its service and the milestone that opens both.</summary>
         private static List<KeyValuePair<Tuple<UIAssetCategoryPrefab, ServicePrefab>, int>> Tabs(PrefabSystem ps)
@@ -192,6 +256,7 @@ namespace CityMcp
             bool required = s_Prefab != null && s_Gate && MainThreadSystem.InCity && PrefabEntity != Entity.Null;
             string state = "none";
             float3? where = null;
+            Entity building = Entity.Null;
             if (required)
             {
                 var em = City.EM;
@@ -213,6 +278,7 @@ namespace CityMcp
                         if (rank <= best) continue;
                         best = rank;
                         state = s;
+                        building = e;
                         where = em.HasComponent<Game.Objects.Transform>(e) ? em.GetComponentData<Game.Objects.Transform>(e).m_Position : (float3?)null;
                     }
             }
@@ -220,6 +286,7 @@ namespace CityMcp
             if (required && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
             Where = state == "ok" ? where : null;
             if (Where != null && City.EM.HasComponent<BuildingData>(PrefabEntity)) Reach = math.length((float2)City.EM.GetComponentData<BuildingData>(PrefabEntity).m_LotSize) * 4f;
+            if (Where != null) Crowd.Tick(building, Where.Value);
             if (required == Contract.Required && state == Contract.Office) return;
             Contract.Required = required;
             Contract.Office = state;
