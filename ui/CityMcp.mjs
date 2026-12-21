@@ -3,7 +3,7 @@
  *
  * Id: CityMcp
  * Author: CityMcp
- * Version: 0.2.1
+ * Version: 0.3.0
  * Dependencies: 
  */
 const React = window.React;
@@ -12,7 +12,36 @@ const h = React.createElement;
 const G = "cityMcp";
 const state$ = bindValue(G, "state", '{"messages":[]}');
 
-const { Scrollable } = window["cs2/ui"] || {}; // the game's own, with its scroll bar
+const { Scrollable, FloatingButton } = window["cs2/ui"] || {}; // the game's own: the scroll bar, and the round buttons at the top left
+
+// The button and the window sit in different places of the game's screen, so whether the window is open is kept here.
+let shown = false; const watchers = new Set();
+const show = (v) => { shown = v; watchers.forEach((f) => f(v)); };
+function useShown() {
+  const [v, set] = React.useState(shown);
+  React.useEffect(() => { watchers.add(set); set(shown); return () => { watchers.delete(set); }; }, []);
+  return v;
+}
+// Text beside buttons. It wraps and gives way, so that the buttons stay inside the window: the game's browser does not shrink text by itself.
+const say = (t) => h("div", { className: "citymcp-text" }, t);
+
+// Token counts and the Claude plan's windows. 12345 -> "12.3k".
+const short = (n) => n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e5 ? 1 : 0) + "k" : (n / 1e6).toFixed(1) + "M";
+const two = (n) => (n < 10 ? "0" : "") + n;
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// In the player's own time. Within a day the hour is enough, later also the weekday.
+const when = (s) => { const d = new Date(s * 1000); return (s * 1000 - Date.now() > 86400000 ? DAYS[d.getDay()] + " " : "") + two(d.getHours()) + ":" + two(d.getMinutes()); };
+function Usage({ u, plan }) {
+  if (!u) return null;
+  // A window whose reset has passed is old news: hidden, not guessed.
+  const limits = plan ? (u.limits || []).filter((l) => l.resets * 1000 > Date.now()) : [];
+  return h("div", { className: "citymcp-usage" },
+    u.session ? say((u.input || u.output ? "Prompt " + short(u.input) + " in · " + short(u.output) + " out · " : "") + "session " + short(u.session)) : null,
+    limits.map((l) => h("div", { key: l.name, className: "citymcp-row citymcp-limit" },
+      h("div", { className: "citymcp-limit-name" }, l.name),
+      h("div", { className: "citymcp-bar" }, h("div", { className: "citymcp-fill" + (l.used >= 90 ? " citymcp-high" : l.used >= 75 ? " citymcp-mid" : ""), style: { width: Math.min(100, l.used) + "%" } })),
+      say(Math.round(l.used) + "% · resets " + when(l.resets)))));
+}
 
 // Not in the window's state: closing the window or opening a menu must not lose the text.
 let draft = "", pending = null, sentBefore = null;
@@ -89,7 +118,7 @@ function Window({ onClose }) {
 
   return h("div", { className: "citymcp-window" },
     h("div", { className: "citymcp-head" },
-      h("div", null, "Subcontractor"),
+      h("div", { className: "citymcp-text" }, "Subcontractor"),
       h("div", { className: "citymcp-row" },
         s.clients ? act("Disconnect", () => trigger(G, "disconnect")) : null,
         s.busy ? act("Stop", () => trigger(G, "stop")) : act("Clear", () => trigger(G, "clear")),
@@ -99,50 +128,57 @@ function Window({ onClose }) {
       (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.text))),
     h("div", { className: "citymcp-row citymcp-tools" },
       pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District")),
-    s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Area: " + s.selection),
+    s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },
         act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),
         act("Remove", () => trigger(G, "deselect")))) : null,
     (s.queue || []).map((q) => h("div", { key: q.id, className: "citymcp-row citymcp-next" }, h("div", { className: "citymcp-cut" }, "Next: " + q.text),
       act("Edit", () => { trigger(G, "unqueue", q.id); write(text.trim() ? text + "\n" + q.text : q.text); }))),
-    s.hold && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "The waiting prompts are paused."), act("Continue", () => trigger(G, "continue"))) : null,
-    s.history ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Last chat: " + s.history), act("Load", () => trigger(G, "history"))) : null,
+    s.office ? h("div", { className: "citymcp-row citymcp-sel citymcp-office" }, say(s.office + (s.busy ? " The running prompt goes on; new ones wait." : " New prompts wait until it works."))) : null,
+    s.hold && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, say("The waiting prompts are paused."), act("Continue", () => trigger(G, "continue"))) : null,
+    s.history ? h("div", { className: "citymcp-row citymcp-sel" }, say("Last chat: " + s.history), act("Load", () => trigger(G, "history"))) : null,
     s.digits ? h("div", { className: "citymcp-pair" },
-        h("div", null, "Does the Subcontractor app show these same digits?"),
+        h("div", { className: "citymcp-line" }, "Does the Subcontractor app show these same digits?"),
         h("div", { className: "citymcp-code" }, s.digits),
         h("div", { className: "citymcp-row" },
           act("Allow", () => trigger(G, "allow", s.digits)),
           act("No", () => trigger(G, "cancel"))))
-      : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
+      : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say("Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
       : key_ !== null ? h("div", { className: "citymcp-pair" },
-        h("div", null, "Paste your Claude API key. You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
+        h("div", { className: "citymcp-line" }, "Paste your Claude API key. You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
         h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-ant-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
         h("div", { className: "citymcp-row" }, act("Save and connect", keyDone), act("Cancel", () => setKey(null))))
-      : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Checking the API key..."))
-      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Use an API key, or open the Subcontractor app to use your Claude plan."),
+      : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Checking the API key..."))
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Use an API key, or open the Subcontractor app to use your Claude plan."),
         h("div", { className: "citymcp-col" },
           act(s.clients ? "Connect chat" : "Connect app", () => trigger(G, "connect")),
           act(api.key ? "Use saved key" : "Use API key", () => api.key ? trigger(G, "api") : setKey("")),
           api.key ? act("Forget key", () => trigger(G, "forget")) : null)) : null,
-    api.on ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
+    api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
       h("div", { className: "citymcp-row" },
         api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null,
         s.busy ? null : act("Change model", () => trigger(G, "model")))) : null,
-    s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, "Other programs with access: " + (s.clients - 1))) : null,
-    s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", null, sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
+    s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, say("Other programs with access: " + (s.clients - 1))) : null,
+    s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, say(sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
       h("div", { className: "citymcp-row" },
         sure ? act("Yes, load", () => { setSure(""); trigger(G, "restore", sure); }) : act("Restore backup", () => setSure(s.backup)),
         sure ? act("No", () => setSure("")) : null)) : null,
+    s.connected ? h(Usage, { u: s.usage, plan: !api.on }) : null,
     status ? h("div", { className: "citymcp-status" }, status) : null,
     h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem" }, value: text, maxLength: MAX, placeholder: s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key }));
 }
 
 function Chat() {
-  const [open, setOpen] = React.useState(false);
-  return open
-    ? h(Window, { onClose: () => setOpen(false) })
-    : h("div", { className: "citymcp-button", onClick: () => setOpen(true) }, "Agent");
+  return useShown() ? h(Window, { onClose: () => show(false) }) : null;
+}
+
+// A round button among the game's own at the top left, like the info views. Not in the corner at the bottom right, where it covered the game's toolbar.
+function Toggle() {
+  const open = useShown();
+  return FloatingButton
+    ? h(FloatingButton, { className: "citymcp-button", src: "Media/Game/Icons/Workers.svg", selected: open, tooltipLabel: "Subcontractor", onSelect: () => show(!open) })
+    : h("div", { className: "citymcp-button citymcp-plainbutton", onClick: () => show(!open) }, "Agent");
 }
 
 export const hasCSS = true;
-export default (registry) => registry.append("Game", Chat);
+export default (registry) => { registry.append("GameTopLeft", Toggle); registry.append("Game", Chat); };

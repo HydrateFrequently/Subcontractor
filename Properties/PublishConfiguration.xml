@@ -49,11 +49,11 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="0.2.1" />
+  <ModVersion Value="0.3.0" />
   <GameVersion Value="1.7.*" />
   <Dependency Id="74604" DisplayName="Anarchy" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key or Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="New, not yet tested in the game: the agent can move road nodes and reshape road segments in place, free like with Move It, with undo and Stay inside. Uses fewer tokens: the agent gets the list of what you can build at the start of a chat, and later only what is new, so it no longer searches for it. Answers about roads, buildings and terrain are shorter." />
+  <ChangeLog Value="0.3.0, new and not yet tested in the game: Procurement Office: build one (one per city, in the Administration tab once it unlocks) before the agent can sign new contracts; it needs power and has an upkeep. The chat window shows the tokens of each prompt and of the session, and with your Claude plan a bar for the 5-hour and weekly limits. The agent can move trees and props (move_object). Every tool line shows when a call is only a dry run. UI fixes: a round Subcontractor button in the game's top-left row opens the window, and text beside buttons wraps, so no button falls off the window." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

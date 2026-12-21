@@ -469,7 +469,10 @@ def tool_line(msg, answer):
         return None
     parts = []
     args = p.get("arguments") if type(p.get("arguments")) is dict else {}
+    dry = args.get("dry_run") is True  # always shown, never cut off below
     for k, v in args.items():
+        if k == "dry_run":
+            continue
         k = str(k).replace("_", " ")
         if v is True:
             parts.append(k)
@@ -479,7 +482,7 @@ def tool_line(msg, answer):
             parts.append(f"{k} {v:g}")
         elif type(v) is list:
             parts.append(f"{len(v)} {k}")
-    line = p["name"].replace("_", " ") + (": " + ", ".join(parts[:3]) if parts else "")
+    line = p["name"].replace("_", " ") + (" (dry run)" if dry else "") + (": " + ", ".join(parts[:3]) if parts else "")
     why = None
     try:
         if "error" in answer:
@@ -504,6 +507,64 @@ class Job:
         self.prefabs = prefabs  # what can be built now
         self.stopped, self.over, self.started = False, False, False
         self.interrupt = None
+        self.tokens = Tokens()  # also over a second try of the same prompt
+
+
+USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+
+
+class Tokens:
+    """Tokens of one prompt from Claude Code's stream events: running totals per answer of the API, so a repeated number is not counted twice."""
+
+    def __init__(self):
+        self.answers, self.now = {}, None
+
+    def feed(self, e):
+        """True when the totals changed."""
+        if type(e) is not dict:
+            return False
+        if e.get("type") == "message_start" and type(e.get("message")) is dict:
+            m = e["message"]
+            self.now = m["id"] if type(m.get("id")) is str else f"#{len(self.answers)}"
+            u = m.get("usage")
+        elif e.get("type") == "message_delta" and self.now:
+            u = e.get("usage")
+        else:
+            return False
+        if type(u) is not dict:
+            return False
+        old = self.answers.get(self.now, {})
+        new = {**old, **{k: v for k, v in u.items() if k in USAGE_KEYS and type(v) is int and 0 <= v < 10 ** 10}}
+        self.answers[self.now] = new
+        return new != old
+
+    def totals(self):
+        """(sent, received): sent counts cached tokens too, as the plan does."""
+        a = self.answers.values()
+        return sum(x.get("input_tokens", 0) + x.get("cache_creation_input_tokens", 0) + x.get("cache_read_input_tokens", 0) for x in a), sum(x.get("output_tokens", 0) for x in a)
+
+
+def plan_limits(m):
+    """The Claude plan's 5-hour and 7-day windows from Claude Code's rate_limit_event, as the game takes them, or None. Nothing is guessed."""
+    info = m.get("rate_limit_info") if type(m) is dict else None
+    if type(info) is not dict:
+        return None
+
+    def window(w):
+        used, resets = w.get("utilization"), w.get("resetsAt")
+        if type(used) in (int, float) and math.isfinite(used) and 0 <= used <= 10 and type(resets) is int:
+            return {"used": float(used), "resets": resets}
+        return None
+
+    out = {}
+    wins = info.get("unifiedWindows")
+    if type(wins) is dict:
+        for k in ("five_hour", "seven_day"):
+            if type(wins.get(k)) is dict and window(wins[k]):
+                out[k] = window(wins[k])
+    elif info.get("rateLimitType") in ("five_hour", "seven_day") and window(info):  # older Claude Code: only the window that the status is about
+        out[info["rateLimitType"]] = window(info)
+    return out or None
 
 
 def prefab_lists(o):
@@ -543,6 +604,7 @@ class Agent:
         self.chat = None  # the game's id of the conversation in self.session
         self.known = None  # the prefab list as that conversation has it
         self.total = 0.0  # what Claude Code has reported for this conversation so far
+        self.limits = None  # the plan windows last sent to the game
         self.bills, self.paying = [], threading.Lock()  # not yet delivered to the game
         self.lock, self.open, self.jobs = threading.Lock(), [], queue.Queue()
         threading.Thread(target=self.work, daemon=True).start()
@@ -640,6 +702,7 @@ class Agent:
         else:
             self.total = 0.0
         job.started = job.over = False
+        self.limits = None  # sent again with every prompt, so that a game started again gets them too
         self.doing = ""
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
             with self.lock:
@@ -680,7 +743,7 @@ class Agent:
     def talk(self, p, job, prompt):
         """Returns None when Claude finished, else the reason or an empty string."""
         game, gate = self.game, threading.Lock()
-        buf, last, why, slots = "", time.monotonic(), "", threading.Semaphore(4)
+        buf, last, why, slots, sent = "", time.monotonic(), "", threading.Semaphore(4), 0.0
         late, mail = [], threading.RLock()  # pieces that the game has not confirmed yet, oldest first
 
         def say(o):
@@ -741,8 +804,16 @@ class Agent:
             elif kind == "system" and m.get("subtype") == "init":
                 job.started = True
                 self.session = m.get("session_id") or self.session  # now already, so a stopped prompt is remembered
+            elif kind == "rate_limit_event":
+                lim = plan_limits(m)
+                if lim and lim != self.limits:
+                    self.limits = lim
+                    game.event("limits", windows=lim)
             elif kind == "stream_event":
                 e = m.get("event") or {}
+                if job.tokens.feed(e) and time.monotonic() - sent > 0.5:
+                    sent = time.monotonic()
+                    game.event("tokens", **dict(zip(("input", "output"), job.tokens.totals())))
                 if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
                     buf += e["delta"]["text"]
                     if time.monotonic() - last > 0.15:
@@ -752,6 +823,7 @@ class Agent:
                     self.doing = e["content_block"]["name"].replace("mcp__city__", "").replace("_", " ")
                     game.event("status", self.doing)
             elif kind == "result":
+                game.event("tokens", **dict(zip(("input", "output"), job.tokens.totals())))  # the last numbers, also when they came quickly
                 self.session = m.get("session_id") or self.session
                 self.charge(m.get("total_cost_usd"))
                 why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None

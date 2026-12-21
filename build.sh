@@ -7,7 +7,7 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=800
   dotnet build "$here/CityMcp.csproj" -c Release -v q -nologo -clp:NoSummary
 out="$here/dist/CityMcp"
 mkdir -p "$out"
-cp "$here/bin/Release/CityMcp.dll" "$here/ui/CityMcp.mjs" "$here/ui/CityMcp.css" "$here/ui/CityMcpMono.ttf" "$here/ui/CityMcpMono-LICENSE.txt" "$here/LICENSE" "$out/"
+cp "$here/bin/Release/CityMcp.dll" "$here/ui/CityMcp.mjs" "$here/ui/CityMcp.css" "$here/ui/SubcontractorOffice.svg" "$here/ui/CityMcpMono.ttf" "$here/ui/CityMcpMono-LICENSE.txt" "$here/LICENSE" "$out/"
 mkdir -p "$out/app"
 cp "$here"/bridge/{citymcp_bridge.py,window.py,Subcontractor.pyw,subcontractor.svg} "$out/app/"
 if [ "${1:-}" = --install ]; then

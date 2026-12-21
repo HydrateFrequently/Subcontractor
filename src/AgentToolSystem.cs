@@ -436,6 +436,8 @@ namespace CityMcp
                 var outside = new AreaCheck(EntityManager, limit, m_Op).Run(m_DefinitionQuery, m_TempQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
             }
+            string office = Office.Touched(EntityManager, m_TempQuery, m_Op.kind == OpKind.Move); // also when a road would go through it
+            if (office != null) { r.ok = false; errors.Add(office); }
             if (r.ok && m_TempQuery.IsEmptyIgnoreFilter) { r.ok = false; errors.Add("NothingToDo: the request matched nothing at this location"); }
             if (!r.ok && errors.Count == 0) errors.Add("Rejected by the game's validation");
             if (errors.Count > 0) r.errors = new List<string>(errors);

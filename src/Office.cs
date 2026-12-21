@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Colossal.Localization;
+using Game.Buildings;
+using Game.Common;
+using Game.Prefabs;
+using Game.SceneFlow;
+using Game.Tools;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// The Procurement Office: a building that the mod makes from one of the game's own, with its name and icon. See Contract.
+    /// It carries only the game's own components, so nothing of the mod is in a save. Without the mod, the game keeps it as an unknown building that can be bulldozed.
+    /// Until a city has unlocked it, no AI (the owner's choice). When it cannot be made or its tab is gone (a game update), the requirement is off: the player is never locked out by a fault.
+    /// </summary>
+    public static class Office
+    {
+        /// <summary>Saves refer to this name: never change it. The name the player sees is in Texts.</summary>
+        public const string Name = "Subcontractor.ProcurementOffice";
+        /// <summary>Whose look it takes: a plain low office block first, the welfare office if a game update removed those.</summary>
+        private static readonly string[] Sources = { "OfficeLow01_L1_3x4", "OfficeLow01_L1_2x4", "OfficeLow01_L1_2x2", "WelfareOffice01" };
+        /// <summary>Whose toolbar tab and budget line it joins (the owner's choice): the City Hall's, next to it.</summary>
+        private const string Home = "CityHall01";
+        /// <summary>Only these parts of the source stay: what it looks like. Everything it does is left out and replaced.</summary>
+        private static readonly HashSet<string> Keep = new HashSet<string> { "ObjectSubObjects", "ObjectSubAreas", "ObjectSubLanes", "ObjectSubNets", "BuildingTerraformOverride", "EffectSource", "BuildingAnimationTargets", "StandingObject", "DestructibleObject" };
+        /// <summary>Cheap to build; an upkeep and power use that a small town notices. The log shows the home building's numbers next to them.</summary>
+        private const uint Cost = 40000;
+        private const int Upkeep = 2500, Power = 150;
+        private const string Icon = "coui://ui-mods/SubcontractorOffice.svg";
+
+        private static BuildingPrefab s_Prefab;
+        private static bool s_Tried;
+        /// <summary>False after a technical failure: then no office is required.</summary>
+        private static bool s_Gate;
+        private static EntityQuery s_Query;
+        private static Unity.Entities.World s_QueryWorld;
+
+        /// <summary>Where the working office stands, for the planned protesters. Null when there is none.</summary>
+        public static float3? Where;
+        /// <summary>From its centre to the corners of its lot, in metres.</summary>
+        public static float Reach = 20f;
+
+        private static Entity PrefabEntity => s_Prefab != null && City.Sys<PrefabSystem>().TryGetEntity(s_Prefab, out var e) ? e : Entity.Null;
+
+        /// <summary>Main thread, once the game's own buildings are loaded and before a city is.</summary>
+        public static void Install()
+        {
+            if (s_Tried) return;
+            s_Tried = true;
+            try
+            {
+                var ps = City.Sys<PrefabSystem>();
+                BuildingPrefab Get(string name) => ps.TryGetPrefab(new PrefabID(nameof(BuildingPrefab), name), out var p) ? p as BuildingPrefab : null;
+                if (Get(Name) is BuildingPrefab had) { s_Prefab = had; s_Gate = true; Mod.log.Info("Procurement Office: already there"); return; }
+                var source = Sources.Select(Get).FirstOrDefault(p => p != null) ?? throw new Exception("none of these buildings exists: " + string.Join(", ", Sources));
+                // Its toolbar tab and budget line: the City Hall's (Contract.ChooseTab), or the earliest tab if a game update removed that.
+                var found = Tabs(ps);
+                var tabs = found.Select(t => new Contract.Tab { Name = t.Key.Item1.name, Service = t.Key.Item2.name, Milestone = t.Value }).ToList();
+                var hall = Get(Home);
+                UIObject hu = null;
+                ServiceObject hs = null;
+                string hallTab = hall != null && hall.TryGet(out hu) ? hu.m_Group?.name : null, hallService = hall != null && hall.TryGet(out hs) ? hs.m_Service?.name : null;
+                bool atHall = hallTab != null && tabs.Any(t => t.Name == hallTab && t.Service == hallService);
+                if (!atHall) Mod.log.Warn($"Procurement Office: {Home} or its tab is gone (a game update?), so it joins the earliest tab and is not required: the AI works without it.");
+                int chosen = Contract.ChooseTab(tabs, hallTab, hallService);
+                if (chosen < 0) throw new Exception("no service building of the game has a toolbar tab");
+                var tab = found[chosen].Key.Item1;
+                var service = found[chosen].Key.Item2;
+                Mod.log.Info("Procurement Office, the tabs it could join (tab/service: milestone): " + string.Join(", ", tabs.OrderBy(t => t.Milestone).ThenBy(t => t.Name).Select(t => $"{t.Name}/{t.Service}: {t.Milestone}")));
+
+                var copy = (BuildingPrefab)source.Clone(Name);
+                var dropped = copy.components.Where(c => !Keep.Contains(c.GetType().Name)).ToList();
+                foreach (var c in dropped) copy.components.Remove(c);
+                var place = copy.AddComponent<PlaceableObject>();
+                place.m_ConstructionCost = Cost;
+                place.m_XPReward = 0;
+                var use = copy.AddComponent<ServiceConsumption>();
+                use.m_Upkeep = Upkeep;
+                use.m_ElectricityConsumption = Power;
+                copy.AddComponent<CityServiceBuilding>();
+                copy.AddComponent<ServiceObject>().m_Service = service;
+                copy.AddComponent<Game.Prefabs.BuildingEfficiency>(); // with it the game shows its own switch-off button, and power counts
+                if (Contract.OnePerCity) copy.AddComponent<UniqueObject>();
+                var ui = copy.AddComponent<UIObject>();
+                ui.m_Group = tab;
+                ui.m_Priority = hallTab == tab.name ? hu.m_Priority + 1 : 1; // right after the City Hall, or first in another tab
+                ui.m_Icon = Icon;
+                // Its own unlock rule: available exactly when its tab and its service are, whatever else they hold.
+                var unlock = copy.AddComponent<Unlockable>();
+                unlock.m_IgnoreDependencies = true;
+                unlock.m_RequireAll = new PrefabBase[] { tab, service };
+                if (!ps.AddPrefab(copy)) throw new Exception("the game did not take the new building");
+                s_Prefab = copy;
+                s_Gate = atHall;
+                Contract.Unlocks = $"the {Text("SubServices.NAME[" + tab.name + "]")} tab (milestone {Milestone(copy)})";
+                Texts();
+
+                string Numbers(PrefabBase p) => (p.TryGet<PlaceableObject>(out var po) ? $"cost {po.m_ConstructionCost}" : "no cost") + (p.TryGet<ServiceConsumption>(out var sc) ? $", upkeep {sc.m_Upkeep}, power {sc.m_ElectricityConsumption}" : "");
+                Mod.log.Info($"Procurement Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
+                    $"It has: {string.Join(", ", copy.components.Select(c => c.GetType().Name))}. In the toolbar: menu \"{Text("Services.NAME[" + tab.m_Menu?.name + "]")}\", tab \"{Text("SubServices.NAME[" + tab.name + "]")}\" ({tab.name}), budget of {service.name}. " +
+                    $"Its own: {Numbers(copy)}. Unlocks at milestone {Milestone(copy)}.");
+            }
+            catch (Exception e)
+            {
+                s_Prefab = null;
+                Mod.log.Error(e, "The Procurement Office could not be made, so it is not required: the AI works without it.");
+            }
+        }
+
+        /// <summary>Each toolbar tab that holds one of the game's service buildings, with its service and the milestone that opens both.</summary>
+        private static List<KeyValuePair<Tuple<UIAssetCategoryPrefab, ServicePrefab>, int>> Tabs(PrefabSystem ps)
+        {
+            var seen = new Dictionary<Tuple<UIAssetCategoryPrefab, ServicePrefab>, int>();
+            var em = City.EM;
+            using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<BuildingData>(), ComponentType.ReadOnly<ServiceObjectData>(), ComponentType.ReadOnly<UIObjectData>()))
+            using (var all = q.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                {
+                    if (!ps.TryGetPrefab<BuildingPrefab>(e, out var b) || b.name == Name || !b.Has<CityServiceBuilding>()) continue;
+                    if (!b.TryGet<UIObject>(out var ui) || !(ui.m_Group is UIAssetCategoryPrefab tab) || tab.m_Menu == null) continue;
+                    if (!b.TryGet<ServiceObject>(out var so) || so.m_Service == null) continue;
+                    var key = Tuple.Create(tab, so.m_Service);
+                    if (!seen.ContainsKey(key)) seen[key] = Math.Max(Milestone(tab), Milestone(so.m_Service));
+                }
+            return seen.ToList();
+        }
+
+        /// <summary>What the player reads for a text key, in the current language; the key itself when there is none.</summary>
+        private static string Text(string key) => GameManager.instance.localizationManager.activeDictionary.TryGetValue(key, out var v) ? v : key;
+
+        private static void Texts()
+        {
+            const string text = "A soulless government building where the city signs contracts with its AI subcontractor. Needs power. Upkeep is charged whether anyone feels good about it or not.";
+            var lm = GameManager.instance.localizationManager;
+            var words = new Dictionary<string, string> { ["Assets.NAME[" + Name + "]"] = Contract.OfficeName, ["Assets.DESCRIPTION[" + Name + "]"] = text };
+            foreach (var locale in lm.GetSupportedLocales()) lm.AddSource(locale, new MemorySource(words)); // English for all, until there are translations
+        }
+
+        /// <summary>The milestone that unlocks a prefab, following what it needs. 0 is from the start.</summary>
+        private static int Milestone(PrefabBase p, int depth = 0)
+        {
+            if (p == null || depth > 8) return 0;
+            if (p is MilestonePrefab m) return m.m_Index;
+            int need = 0;
+            if (p.TryGet<Unlockable>(out var u))
+            {
+                if (u.m_RequireAll != null) foreach (var x in u.m_RequireAll) need = Math.Max(need, Milestone(x, depth + 1));
+                if (u.m_RequireAny != null && u.m_RequireAny.Length > 0) need = Math.Max(need, u.m_RequireAny.Min(x => Milestone(x, depth + 1)));
+                if (u.m_IgnoreDependencies) return need;
+            }
+            if (p.TryGet<ServiceObject>(out var s)) need = Math.Max(need, Milestone(s.m_Service, depth + 1));
+            if (p.TryGet<UIObject>(out var ui) && ui.m_Group != null) need = Math.Max(need, Milestone(ui.m_Group, depth + 1));
+            if (p is UIAssetCategoryPrefab c) need = Math.Max(need, Milestone(c.m_Menu, depth + 1));
+            return need;
+        }
+
+        /// <summary>For the agent's tools: the office is the player's.</summary>
+        public static void Mine(EntityManager em, Entity e) { if (!Contract.AgentMayTouchOffice && (Is(em, e) || e == PrefabEntity && e != Entity.Null)) throw new ToolError(Contract.NotYours); }
+
+        public static bool Is(EntityManager em, Entity e)
+        {
+            var office = PrefabEntity;
+            return office != Entity.Null && em.HasComponent<PrefabRef>(e) && em.GetComponentData<PrefabRef>(e).m_Prefab == office;
+        }
+
+        /// <summary>For the agent's previews: the office must not be built, moved or removed. Null when it is not touched.</summary>
+        /// <summary>move: the agent moves something, so a changed office would be moved. Other work can mark it changed only because a road beside it changes.</summary>
+        public static string Touched(EntityManager em, EntityQuery temps, bool move)
+        {
+            var office = PrefabEntity;
+            if (Contract.AgentMayTouchOffice || office == Entity.Null) return null;
+            using (var all = temps.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                {
+                    var t = em.GetComponentData<Temp>(e);
+                    if ((t.m_Flags & TempFlags.Cancel) != 0) continue;
+                    bool made = (t.m_Flags & TempFlags.Create) != 0 && Is(em, e);
+                    bool changed = t.m_Original != Entity.Null && (t.m_Flags & (move ? TempFlags.Delete | TempFlags.Modify | TempFlags.Replace : TempFlags.Delete)) != 0 && Is(em, t.m_Original);
+                    if (made || changed) return Contract.NotYours;
+                }
+            return null;
+        }
+
+        /// <summary>Main thread, a few times per second: is there an office that works? Tells the window when that changed.</summary>
+        public static void Tick()
+        {
+            bool required = s_Prefab != null && s_Gate && MainThreadSystem.InCity && PrefabEntity != Entity.Null;
+            string state = "none";
+            float3? where = null;
+            if (required)
+            {
+                var em = City.EM;
+                if (s_QueryWorld != City.W)
+                {
+                    s_QueryWorld = City.W;
+                    var all = new List<ComponentType> { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>() };
+                    if (Contract.OnePerCity) all.Add(ComponentType.ReadOnly<Game.Objects.UniqueObject>()); // few buildings, so this is cheap
+                    s_Query = em.CreateEntityQuery(new EntityQueryDesc { All = all.ToArray(), None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() } });
+                }
+                var office = PrefabEntity;
+                int best = -1;
+                using (var es = s_Query.ToEntityArray(Allocator.Temp))
+                    foreach (var e in es)
+                    {
+                        if (em.GetComponentData<PrefabRef>(e).m_Prefab != office) continue;
+                        string s = State(em, e);
+                        int rank = Array.IndexOf(Ranks, s);
+                        if (rank <= best) continue;
+                        best = rank;
+                        state = s;
+                        where = em.HasComponent<Game.Objects.Transform>(e) ? em.GetComponentData<Game.Objects.Transform>(e).m_Position : (float3?)null;
+                    }
+            }
+            // The owner's choice: no AI until the city has unlocked the office.
+            if (required && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
+            Where = state == "ok" ? where : null;
+            if (Where != null && City.EM.HasComponent<BuildingData>(PrefabEntity)) Reach = math.length((float2)City.EM.GetComponentData<BuildingData>(PrefabEntity).m_LotSize) * 4f;
+            if (required == Contract.Required && state == Contract.Office) return;
+            Contract.Required = required;
+            Contract.Office = state;
+            Chat.Touch();
+        }
+
+        /// <summary>From worst to best: with more than one, the best counts.</summary>
+        private static readonly string[] Ranks = { "destroyed", "building", "off", "unpowered", "ok" };
+
+        private static string State(EntityManager em, Entity e)
+        {
+            if (em.HasComponent<Destroyed>(e)) return "destroyed";
+            if (em.HasComponent<Game.Objects.UnderConstruction>(e)) return "building";
+            if (BuildingUtils.CheckOption(em.GetComponentData<Building>(e), BuildingOption.Inactive)) return "off";
+            if (em.HasComponent<ElectricityConsumer>(e))
+            {
+                var c = em.GetComponentData<ElectricityConsumer>(e);
+                // The game's own warning comes after a short wait, so a dip does not switch the AI off. No power at all counts at once.
+                if ((c.m_Flags & (ElectricityConsumerFlags.NoElectricityWarning | ElectricityConsumerFlags.BottleneckWarning)) != 0 || c.m_WantedConsumption > 0 && c.m_FulfilledConsumption == 0) return "unpowered";
+            }
+            return "ok";
+        }
+    }
+}

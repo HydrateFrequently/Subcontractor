@@ -1,10 +1,10 @@
 <!doctype html><meta charset=utf-8><title>wait</title><link rel=stylesheet href=game/index.css><link rel=stylesheet href=mod/CityMcp.css>
-<style>html{font-size:1px}body{margin:0;width:900px;height:700px;background:#567}#o{position:absolute;left:0;top:0;width:440px;white-space:pre-wrap;font:12px monospace;color:#fff;user-select:text}</style>
+<style>html{font-size:1px}.topleft{position:absolute;top:10px;left:10px;display:flex}body{margin:0;width:900px;height:700px;background:#567}#o{position:absolute;left:480px;top:0;width:440px;white-space:pre-wrap;font:12px monospace;color:#fff;user-select:text}</style>
 <body><div id=ui></div><pre id=o></pre><img src=hold width=1 height=1><script src=game/index.js></script><script type=module>
 // The real chat window with the game's own React and scroll component, in a normal browser. Started by test_ui.py.
 const out = [], errors = []; onerror = (m) => { errors.push(m); }; const ok = (n, g, x) => out.push((g ? "ok   " : "FAIL ") + n + (g ? "" : " " + JSON.stringify(x)));
 const eng = window["cohtml/cohtml"], calls = [], on = {}, real = eng.on.bind(eng);
-eng.on = (n, f, c) => { (on[n] = on[n] || []).push(f.bind(c)); return real(n, f, c); }; eng.trigger = (...a) => { calls.push(a); };
+eng.on = (n, f, c) => { (on[n] = on[n] || []).push(f.bind(c)); return real(n, f, c); }; eng.trigger = (...a) => { calls.push(a); if (a[0].endsWith(".subscribeMapEntry")) for (const f of on[a[0].replace(/subscribeMapEntry$/, "updateMapEntry")] || []) f(a[1], null); }; // the game's round button asks for its key hints
 const frame = () => new Promise(r => requestAnimationFrame(r)), wait = async () => { for (let i = 0; i < 6; i++) await frame(); await new Promise(r => setTimeout(r, 20)); }, $ = q => document.querySelector(q);
 const st = { connected: true, clients: 1, busy: false, status: "", selection: "", backup: "", sent: 0, messages: [] };
 const push = async (c) => { Object.assign(st, c); for (const f of on["cityMcp.state.update"] || []) f(JSON.stringify(st)); await wait(); };
@@ -12,11 +12,12 @@ const type = (t) => { const i = $(".citymcp-input"); Object.getOwnPropertyDescri
 const key = (k, o = {}) => $(".citymcp-input").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o })), enter = () => key("Enter"), act = (t) => [...document.querySelectorAll(".citymcp-act")].find(e => e.textContent === t).click();
 const sends = () => calls.filter(c => c[0] === "cityMcp.send").map(c => c[1]);
 try {
-  let Chat; (await import("./mod/CityMcp.mjs")).default({ append: (_, c) => { Chat = c; } });
-  const e = React.createElement; const root = ReactDOMClient.createRoot($("#ui")); root.render(e(Chat)); await wait();
+  const slots = {}; (await import("./mod/CityMcp.mjs")).default({ append: (n, c) => { slots[n] = c; } });
+  const e = React.createElement, Game = () => e("div", null, e("div", { className: "topleft" }, e(slots.GameTopLeft)), e(slots.Game)); const root = ReactDOMClient.createRoot($("#ui")); root.render(e(Game)); await wait();
+  ok("the button sits with the game's round buttons at the top left, not on the toolbar", Object.keys(slots).join() === "GameTopLeft,Game" && $(".topleft .citymcp-button"), Object.keys(slots));
   $(".citymcp-button").click(); await wait(); ok("it listens to the game", !!on["cityMcp.state.update"], Object.keys(on)); await push({});
   type("half a thought"); await wait(); act("Close"); await wait(); $(".citymcp-button").click(); await wait(); ok("closing the window keeps the text", $(".citymcp-input").value === "half a thought", $(".citymcp-input").value);
-  root.render(null); await wait(); root.render(e(Chat)); await wait(); $(".citymcp-button").click(); await wait(); ok("so does a game menu", $(".citymcp-input").value === "half a thought", $(".citymcp-input").value); await push({});
+  root.render(null); await wait(); root.render(e(Game)); await wait(); ok("a game menu keeps the window open", !!$(".citymcp-window")); ok("so does a game menu", $(".citymcp-input").value === "half a thought", $(".citymcp-input").value); await push({});
   enter(); await wait(); ok("Enter sends it", sends().join() === "half a thought", calls); ok("the text stays until the game took it", $(".citymcp-input").value === "half a thought");
   await push({ messages: [{ role: "error", text: "no money" }] }); ok("a refused prompt stays", $(".citymcp-input").value === "half a thought");
   enter(); await push({ sent: 1, busy: true, messages: [{ role: "user", text: "half a thought" }] }); ok("an accepted prompt goes", $(".citymcp-input").value === "", $(".citymcp-input").value);
@@ -52,9 +53,29 @@ try {
   box.dispatchEvent(new WheelEvent("wheel", { deltaY: 99999, bubbles: true, cancelable: true })); await wait(); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true })); await wait(); await push({ messages: long.slice(0, 3) }); ok("a shorter chat stays in view", past() <= 0, past()); await push({ messages: long });
   ok("the font is monospace and loaded", document.fonts.check('12px "CityMcp Mono"') && [...document.fonts].some(f => f.family.includes("CityMcp Mono") && f.status === "loaded") && getComputedStyle($(".citymcp-msg")).fontFamily.includes("CityMcp Mono"), [...document.fonts].map(f => f.family + f.status));
   await push({ busy: false }); type("again"); await wait(); enter(); await push({ sent: 3, messages: [...long, { role: "tool", text: "build road: Small Road, 4 points" }, { role: "agent", text: "Done. The road is 240 m long and cost 12,000." }, { role: "user", text: "again" }], busy: true, queue: [{ id: "q8", text: "Then zone both sides of it for low density housing and add a small park" }] }); ok("sending goes to the end", end() < 3, end());
+  const no = "There is no Procurement Office. Build one to sign new contracts with the AI.";
+  await push({ office: no, busy: false }); ok("no office is shown, and new prompts wait", $(".citymcp-office") && $(".citymcp-office").textContent === no + " New prompts wait until it works.", $(".citymcp-office") && $(".citymcp-office").textContent);
+  await push({ busy: true }); ok("a running prompt goes on without an office", $(".citymcp-office").textContent.includes("The running prompt goes on")); await push({ office: null }); ok("a working office shows nothing", !$(".citymcp-office"));
+  const locked = "No AI contracts yet: the Procurement Office unlocks with the Administration tab (milestone 3). Reads still work.";
+  await push({ office: locked, busy: false }); ok("before it unlocks the reason is shown with the milestone", $(".citymcp-office") && $(".citymcp-office").textContent.startsWith(locked), $(".citymcp-office") && $(".citymcp-office").textContent); await push({ office: null });
+  const later = Math.floor(Date.now() / 1000) + 3 * 3600, d = new Date(later * 1000), hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  await push({ busy: false, usage: { input: 12345, output: 1100, session: 240000, limits: [{ name: "5h", used: 76, resets: later }, { name: "7d", used: 92.4, resets: later + 3 * 86400 }, { name: "old", used: 10, resets: 1000 }] } }); const lim = [...document.querySelectorAll(".citymcp-limit")];
+  ok("tokens of the prompt and the session", $(".citymcp-usage").textContent.startsWith("Prompt 12.3k in · 1.1k out · session 240k"), $(".citymcp-usage").textContent);
+  ok("the plan's windows with %, and the reset in your own time", lim.length === 2 && lim[0].textContent === "5h76% · resets " + hm && lim[1].textContent.endsWith("92% · resets " + ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date((later + 3 * 86400) * 1000).getDay()] + " " + hm) && lim[1].querySelector(".citymcp-high") && Math.abs(lim[0].querySelector(".citymcp-fill").offsetWidth / lim[0].querySelector(".citymcp-bar").offsetWidth - 0.76) < 0.02, lim.map(x => x.textContent));
+  await push({ api: { on: true, model: "Opus 5.5", spent: "$0.12", limit: "$2.00", more: "$2.00" } }); ok("with an API key there are no plan limits, only tokens", !$(".citymcp-limit") && $(".citymcp-usage").textContent.includes("session 240k")); await push({ api: undefined });
+  await push({ usage: { input: 0, output: 0, session: 0, limits: [] } }); ok("nothing known, nothing shown", !$(".citymcp-usage").textContent && !$(".citymcp-limit"));
   await push({ trimmed: true }); ok("removed messages are mentioned", $(".citymcp-old").textContent.includes("removed"));
   ok("the text is smaller", getComputedStyle($(".citymcp-msg")).fontSize === "12px", getComputedStyle($(".citymcp-msg")).fontSize);
   const w = $(".citymcp-window").getBoundingClientRect(), i = $(".citymcp-input").getBoundingClientRect(); ok("everything fits in the window", i.bottom <= w.bottom && i.right <= w.right && box.getBoundingClientRect().bottom <= i.top, [w.bottom, i.bottom]);
+  // The game's browser makes a block as wide as its longest line, where Chromium wraps it. This rule does the same here, so that text pushing the buttons out of the window shows up in this test.
+  const tight = document.createElement("style"); tight.textContent = ":where(.citymcp-window div:not(.citymcp-log, .citymcp-log *)){min-width:max-content}"; document.head.appendChild(tight);
+  const outside = () => { const w = $(".citymcp-window").getBoundingClientRect(); return [...$(".citymcp-window").querySelectorAll("*")].filter(x => { if (x.closest(".citymcp-log")) return false; const r = x.getBoundingClientRect(); return r.width && (r.right > w.right + 0.5 || r.left < w.left - 0.5 || r.bottom > w.bottom + 0.5); }).map(x => x.textContent.slice(0, 30)); };
+  const api0 = { on: false, key: false, model: "Opus 5.5", spent: "$0.00", limit: "$2.00", more: "$2.00", full: false };
+  for (const [n, c] of [["not connected", { connected: false, clients: 0, busy: false, queue: [], api: api0 }], ["a terminal connected", { clients: 2, api: { ...api0, key: true } }], ["waiting for the app", { pairing: true }], ["the digits", { pairing: false, digits: "482913" }],
+      ["everything at once", { digits: "", connected: true, clients: 3, busy: true, status: "build road", selection: "Box, 400 x 300 m", stay: true, queue: [{ id: "q9", text: "Then zone both sides of it for low density housing and add a small park" }], api: { ...api0, on: true, key: true, full: true, spent: "$2.03" }, history: "19 Dec 22:10", office: "The Procurement Office has no electricity.", usage: { input: 1234567, output: 99999, session: 98765432, limits: [{ name: "5h", used: 140, resets: Math.floor(Date.now() / 1000) + 3600 }, { name: "7d", used: 50, resets: Math.floor(Date.now() / 1000) + 5 * 86400 }] } }],
+      ["the office is locked", { office: locked, busy: false, queue: [{ id: "q1", text: "Build a road" }] }],
+      ["a backup", { office: null, busy: false, hold: true, queue: [], backup: "20261220-201530", api: { ...api0, on: true, spent: "$0.12" } }]]) { await push(c); ok("everything stays in the window: " + n, !outside().length, outside()); }
+  await push({ connected: false, clients: 0, hold: false, backup: "", selection: "", history: "", api: api0 }); act("Use API key"); await wait(); ok("everything stays in the window: the API key", !outside().length, outside()); act("Cancel"); await wait(); tight.remove();
 } catch (x) { out.push("FAIL crashed: " + x.stack); }
 ok("no errors", !errors.length, errors); $("#o").textContent = out.join("\n"); await frame(); await frame(); await fetch("done", { method: "POST", body: out.join("\n") });
 </script>

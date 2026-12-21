@@ -177,7 +177,7 @@ namespace CityMcp
                 var (target, from) = (m_Op.target, m_From);
                 var to = Alive(target) ? EM.GetComponentData<Transform>(target) : from;
                 bool theirs = false;
-                Undo.Add(entry, "building moved back", async () =>
+                Undo.Add(entry, EM.HasComponent<Building>(target) ? "building moved back" : "object moved back", async () =>
                 {
                     theirs = false;
                     var r = await Run(new BuildOp

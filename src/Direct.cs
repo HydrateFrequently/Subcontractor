@@ -162,7 +162,7 @@ namespace CityMcp
             bool go;
             lock (s_Lock) { if (!s_AtLimit) return; s_Allowed = Math.Max(Allowed, s_Spent) + Limit; s_AtLimit = false; go = s_Cut; }
             Chat.Continue();
-            if (go && !Chat.Busy) Chat.Send("Go on.");
+            if (go && !Chat.Busy) Chat.Send("Go on.", goOn: true);
             Chat.Touch();
         }
 
@@ -325,8 +325,10 @@ namespace CityMcp
         internal static string ToolLine(string name, JObject args, JObject got)
         {
             var parts = new List<string>();
+            bool dry = false;
             foreach (var p in args.Properties())
             {
+                if (p.Name == "dry_run") { dry = p.Value.Type == JTokenType.Boolean && (bool)p.Value; continue; } // always shown, never cut off below
                 string k = p.Name.Replace('_', ' ');
                 var v = p.Value;
                 if (v.Type == JTokenType.Boolean) { if ((bool)v) parts.Add(k); }
@@ -334,7 +336,7 @@ namespace CityMcp
                 else if (v.Type == JTokenType.Integer || v.Type == JTokenType.Float) parts.Add(k + " " + (v.Type == JTokenType.Float ? ((double)v).ToString("0.##", Inv) : v.ToString(Formatting.None)));
                 else if (v is JArray a) parts.Add(a.Count + " " + k);
             }
-            string line = Cut(name.Replace('_', ' ') + (parts.Count > 0 ? ": " + string.Join(", ", parts.Take(3)) : ""), 120), why = null;
+            string line = Cut(name.Replace('_', ' ') + (dry ? " (dry run)" : "") + (parts.Count > 0 ? ": " + string.Join(", ", parts.Take(3)) : ""), 120), why = null;
             string text = Json.Str((got["content"] as JArray)?.FirstOrDefault(x => Json.Str(x["type"]) == "text")?["text"]) ?? "";
             if ((bool?)got["isError"] == true) why = text;
             else if (text.StartsWith("{\"ok\":false"))
@@ -418,11 +420,14 @@ namespace CityMcp
                 text.Append(part);
                 seen += part.Length;
             };
+            string answer = Guid.NewGuid().ToString("N"); // this answer, for the token counter
             Action<JToken> Count = u => // running totals, not additions
             {
                 if (u == null) return;
                 input = (long?)u["input_tokens"] ?? input; write = (long?)u["cache_creation_input_tokens"] ?? write;
                 read = (long?)u["cache_read_input_tokens"] ?? read; output = (long?)u["output_tokens"] ?? output;
+                Usage.Set(answer, input + write + read, output);
+                Chat.Touch();
             };
             using (var quiet = CancellationTokenSource.CreateLinkedTokenSource(work)) // Stop, or no sign of life from the API
                 try

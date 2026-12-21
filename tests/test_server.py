@@ -139,7 +139,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 12)
+    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 13)
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
     ok("crash is contained", rpc("tools/call", {"name": "crash"})[1]["result"]["isError"])
@@ -266,6 +266,20 @@ try:
     while g.call("/chat/next").get("type") != "reset": pass
     k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /chat/next HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {g.token}\r\nContent-Length: 2\r\n\r\n{{}}".encode()); time.sleep(0.3); k.close(); time.sleep(0.1)
     cmd("send kept"); ok("a dead poll does not swallow the prompt", g.call("/chat/next").get("text") == "kept"); g.event("done")
+    # the Procurement Office: a prompt is a contract, and only a working office signs new ones
+    cmd("office none"); s = cmd("send no office"); ok("without an office a prompt waits and does not start", not s["busy"] and [q["text"] for q in s["queue"]] == ["no office"] and "no Procurement Office" in s["office"] and "waits" in s["messages"][-1]["text"], s)
+    cmd("send second"); ok("it is said once", sum("Procurement Office" in m["text"] for m in cmd("show")["messages"]) == 1)
+    e, r = tool(g, "paint"); ok("a program outside the game cannot change the city", e and "can look at the city but not change it" in str(r), r)
+    ok("but it can look and try a dry run", tool(g, "paint", dry_run=True) == (False, "painted") and not tool(g, "get_city")[0])
+    cmd("office unpowered"); ok("the reason is shown", "no electricity" in cmd("show")["office"])
+    cmd("office ok"); m = g.call("/chat/next"); ok("with a working office the prompt starts", m.get("text") == "no office" and cmd("show")["office"] is None, m)
+    cmd("office off"); ok("a running contract may still change the city", tool(g, "paint") == (False, "painted")); g.event("done"); time.sleep(0.2)
+    s = cmd("show"); ok("the next one waits again", not s["busy"] and [q["text"] for q in s["queue"]] == ["second"] and "switched off" in s["office"], s)
+    ok("and so do changes from outside", tool(g, "paint")[0]); cmd("office free"); ok("no office needed outside a city", g.call("/chat/next").get("text") == "second" and tool(g, "paint") == (False, "painted")); g.event("done")
+    cmd("office none"); cmd("send locked"); s = cmd("office locked")
+    ok("before the office unlocks, prompts wait", not s["busy"] and [q["text"] for q in s["queue"]] == ["locked"] and s["office"].startswith("No AI contracts yet: the Procurement Office unlocks with the Administration tab") and "Reads still work." in s["office"], s)
+    e, r = tool(g, "paint"); ok("and outside programs can look but not change the city", e and "can look at the city but not change it" in str(r) and not tool(g, "get_city")[0] and tool(g, "paint", dry_run=True) == (False, "painted"), r)
+    s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
     for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
     # ---- another program on the port
     g = pair(); heard = []
@@ -309,6 +323,9 @@ base = 0.01 if res != "-" else 0
 if text == "deaf": out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "x"}}}); time.sleep(60)
 if "-" != res and res.startswith("GONE"): sys.exit(1)
 sid = "GONE" if text == "early" else "S1"; out({"type": "system", "subtype": "init", "session_id": sid})
+out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4000000000 - 1, "rateLimitType": "seven_day", "utilization": 0.92, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 3900000000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 3999999999, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}}, "session_id": sid})
+out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 4}}}})
+out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 40}}})
 if text == "early": call("steps")
 if text == "die": sys.stderr.write("not logged in"); sys.exit(1)
 out([]); out({"type": "control_request"}); out({"type": "control_request", "request_id": "x", "request": {"subtype": "can_use_tool"}}); read(); read()
@@ -327,7 +344,9 @@ assert sys.stdin.read() == ""
         ok("bridge connects", until(lambda s: s["connected"])["connected"]); ok("the bridge shows the digits", x in (d / "said").read_text())
         two = subprocess.run([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], capture_output=True, text=True, timeout=10); ok("a second bridge says that one runs already", two.returncode == 1 and "already running" in two.stderr)
         cmd("send héllo"); s = until(lambda s: not s["busy"]); ok("prompt, tool call, reply; Claude gets no token", s["messages"][-1]["text"] == "héllo|clean|-|Testville", s["messages"][-1]["text"])
+        u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "session": 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
         cmd("send two"); s = until(lambda s: not s["busy"]); ok("conversation resumes", "|S1|" in s["messages"][-1]["text"])
+        u = until(lambda s: not s["busy"])["usage"]; ok("a new prompt counts from 0, the session goes on", u["input"] == 4230 and u["session"] == 8540, u)
         n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0 + 1); n1 = cmd("stop")["steps"]; s = until(lambda s: not s["busy"], 5); ok("stop works and ends the tool", s["messages"][-1]["text"] == "Stopped." and s["steps"] <= n1 + 1)
         cmd("send slow"); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("an immediate stop is not lost", s["messages"][-1]["text"] == "Stopped.")
         cmd("send die"); s = until(lambda s: not s["busy"]); ok("failure is shown", s["messages"][-1]["text"] == "not logged in")
@@ -358,6 +377,10 @@ assert sys.stdin.read() == ""
         for v in ("5", {}, -1, 0, 1e9, None, True, 10 ** 400): z.event("fee", usd=v, id="q")
         post('{"type":"fee","usd":NaN,"id":"n"}', {"Authorization": "Bearer " + z.token}, "/chat/event"); ok("hardmode: bad amounts are ignored", spent() == x)
         z.event("fee", usd=0.01, id="same"); z.event("fee", usd=0.01, id="same"); ok("hardmode: a repeated bill counts once", spent() == x + 10000)
+        u0 = cmd("show")["usage"]; z.event("tokens", input=-1, output=5); z.event("tokens", input="9", output=1); z.event("limits", windows={"five_hour": {"used": "lots", "resets": 3900000000}}); z.event("limits", windows=[])
+        ok("odd token and limit reports change nothing", cmd("show")["usage"] == u0, cmd("show")["usage"])
+        cmd("office none"); x = spent(); cmd("send waits"); time.sleep(1); ok("hardmode: a prompt without an office costs nothing", spent() == x and not cmd("show")["busy"], spent())
+        cmd("office ok"); s = until(lambda s: not s["busy"] and not s["queue"] and s["messages"][-1]["role"] == "agent"); ok("it runs, and pays, once there is an office", s["messages"][-1]["text"].startswith("waits|") and spent() > x, s["messages"][-1]); cmd("office free")
         if sys.platform == "linux":
             try: open(f"/proc/{br.pid}/environ").read(); hidden = False
             except PermissionError: hidden = True
@@ -443,8 +466,21 @@ assert sys.stdin.read() == ""
         o = Other(); o.until(lambda s: s["history"]); left = os.listdir(logs + "/chats"); ok("old logs are deleted beyond 50, other files are not", len(left) == 51 and keep.exists() and f.exists(), len(left))
     finally: o.p.kill()
     T = lambda name, args, res: b.tool_line({"method": "tools/call", "params": {"name": name, "arguments": args}}, res); good = {"result": {"content": [{"type": "text", "text": "{}"}]}}
-    ok("tool lines", (T("build_road", {"prefab": "Small Road", "points": [1, 2, 3], "dry_run": True, "x": 1.50}, good), T("a", {}, {"result": {"isError": True, "content": [{"type": "text", "text": "no\nroom"}]}}), T("a", None, {"result": {"content": [{"type": "text", "text": '{"ok":false,"errors":["Overlap"]}'}]}}), b.tool_line({"method": "ping"}, good))
-       == ("build road: Small Road, 3 points, dry run", "a - failed: no room", "a - failed: Overlap", None))
+    ok("tool lines", (T("build_road", {"prefab": "Small Road", "points": [1, 2, 3], "dry_run": True, "x": 1.50}, good), T("a", {}, {"result": {"isError": True, "content": [{"type": "text", "text": "no\nroom"}]}}), T("a", None, {"result": {"content": [{"type": "text", "text": '{"ok":false,"errors":["Overlap"]}'}]}}), b.tool_line({"method": "ping"}, good), T("move_node", {"id": "123:1", "x": 10, "z": 20, "dry_run": True}, good))
+       == ("build road (dry run): Small Road, 3 points, x 1.5", "a - failed: no room", "a - failed: Overlap", None, "move node (dry run): 123:1, x 10, z 20"))
+    # tokens and plan limits as Claude Code 2.1.353 sends them (seen 2026-12-20 with claude -p --output-format stream-json --verbose)
+    seen = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1798196400, "rateLimitType": "seven_day", "utilization": 0.92, "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False, "surpassedThreshold": 0.75, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 1797810000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 1798196400, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}, "overageEnabled": False}}
+    ok("plan limits: both windows", b.plan_limits(seen) == {"five_hour": {"used": 0.76, "resets": 1797810000}, "seven_day": {"used": 0.92, "resets": 1798196400}}, b.plan_limits(seen))
+    ok("plan limits: an older event with one window", b.plan_limits({"rate_limit_info": {"rateLimitType": "five_hour", "utilization": 0.5, "resetsAt": 1797810000}}) == {"five_hour": {"used": 0.5, "resets": 1797810000}})
+    ok("plan limits: missing or odd data gives none, so the bar hides", all(b.plan_limits(x) is None for x in (None, {}, {"rate_limit_info": {"status": "allowed"}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "76%", "resetsAt": 1}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": float("nan"), "resetsAt": 1797810000}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": True, "resetsAt": 1797810000}}}}, {"rate_limit_info": []})))
+    k = b.Tokens(); u0 = {"input_tokens": 2, "cache_creation_input_tokens": 3581, "cache_read_input_tokens": 649, "output_tokens": 4}
+    fed = [k.feed({"type": "message_start", "message": {"id": "m1", "usage": u0}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_start", "message": {"id": "m2", "usage": {"input_tokens": 100, "cache_read_input_tokens": 4000, "output_tokens": 1}}}), k.feed({"type": "message_delta", "usage": {"output_tokens": 70}}), k.feed({"type": "content_block_delta"}), k.feed({"type": "message_delta", "usage": {"output_tokens": "9", "input_tokens": -5}})]
+    ok("tokens: running totals per answer, repeats not counted twice", k.totals() == (4232 + 4100, 100) and fed == [True, True, False, True, True, False, False], (k.totals(), fed))
+    # the real tool list, read from its source: the game's DLLs are needed to run it
+    import re; src = (here.parent / "src/Tools.cs").read_text(); real = dict(re.findall(r'T\("(\w+)",\s*(?:true|false),\s*"(?:[^"\\]|\\.)*",\s*"((?:[^"\\]|\\.)*)"', src))
+    sets = {k: set(re.findall(r'"(\w+)"', v)) for k, v in re.findall(r'HashSet<string> (s_\w+) = new HashSet<string>(?:\(s_\w+\))? \{([^}]*)\}', src)}
+    ok("queued and undo tools all exist", sets["s_Queued"] <= set(real) and sets["s_Undo"] <= set(real), (sets["s_Queued"] | sets["s_Undo"]) - set(real))
+    ok("move_object is queued and takes what move_building takes", "move_object" in sets["s_Queued"] and real.get("move_object") == real.get("move_building"), real.get("move_object"))
     ok("odd tool answers do no harm", all(type(T("a", x, y)) is str for x in (None, [], {"k": None}) for y in ({}, {"result": None}, {"error": None}, {"result": {"content": [1]}}, {"result": {"content": [{"type": "text", "text": '{"ok":false'}]}})))
     # icon and quit, all in temporary folders
     env = {**os.environ, "HOME": (h := tempfile.mkdtemp()), "XDG_DATA_HOME": h + "/data", "XDG_CONFIG_HOME": h + "/conf"}; env.pop("CSII_USERDATAPATH", None); me = str(here.parent / "bridge/citymcp_bridge.py")

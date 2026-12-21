@@ -77,6 +77,9 @@ namespace CityMcp
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
             Chat.FindOld();
+            var gm = Game.SceneFlow.GameManager.instance;
+            if (gm.state >= Game.SceneFlow.GameManager.State.WorldReady && gm.state != Game.SceneFlow.GameManager.State.Quitting) Office.Install();
+            else gm.onWorldReady += Office.Install; // the game's own buildings are loaded then, and no city yet
             Direct.Load();
             try
             {
@@ -86,11 +89,12 @@ namespace CityMcp
             catch (Exception e) { log.Warn("The Subcontractor app was not copied: " + e.Message); }
             m_Server = new HttpServer(config);
             m_Server.Start();
-            log.Info("Subcontractor (CityMcp) 0.2.1 loaded");
+            log.Info("Subcontractor (CityMcp) 0.3.0 loaded");
         }
 
         public void OnDispose()
         {
+            if (Game.SceneFlow.GameManager.instance != null) Game.SceneFlow.GameManager.instance.onWorldReady -= Office.Install;
             m_Server?.Dispose();
             m_Server = null;
             Pairing.RevokeAll();

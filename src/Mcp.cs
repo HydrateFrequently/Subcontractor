@@ -60,7 +60,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.2.1" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.3.0" },
                         ["instructions"] = Instructions
                     });
                 case "ping": return Ok(id, new JObject());
@@ -136,6 +136,8 @@ namespace CityMcp
                 Work.Token = cancel.Token;
                 Work.Check();
                 Known(tool, args);
+                string refused = Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
+                if (refused != null) throw new ToolError(refused);
                 var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone) : tool.run(args);
                 var age = System.Diagnostics.Stopwatch.StartNew();
                 object result = null;

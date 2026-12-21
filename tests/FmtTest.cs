@@ -1,5 +1,5 @@
 // Input limits of the tools. Needs Unity.Entities, Unity.Mathematics and Newtonsoft.Json from the game folder.
-using System; using CityMcp; using Newtonsoft.Json.Linq;
+using System; using System.Linq; using CityMcp; using Newtonsoft.Json.Linq;
 static class F { static int bad; static void Ok(string n, bool c) { Console.WriteLine((c?"ok   ":"FAIL ")+n); if(!c) bad++; }
  static bool No(Action a) { try { a(); return false; } catch (ToolError) { return true; } }
  static JObject J(string s) => Json.Parse(s);
@@ -17,4 +17,19 @@ static class F { static int bad; static void Ok(string n, bool c) { Console.Writ
   Ok("a present value outside the limits is kept, a given one refused", Fmt.In(J("{}"),"radius",5,100,300) == 300 && No(() => Fmt.In(J("{\"radius\":300}"),"radius",5,100,300)));
   var g = new Grouped(2, "id", "x", "road"); g.Add("A", "1:1", 2.5, null); g.Add("B", "2:1", 3, "9:1"); g.Add("A", "3:1", 4, null); g.Skip(); string gs = Newtonsoft.Json.JsonConvert.SerializeObject(g);
   Ok("rows grouped by prefab", gs == "{\"cols\":[\"id\",\"x\",\"road\"],\"by_prefab\":{\"A\":[[\"1:1\",2.5]],\"B\":[[\"2:1\",3,\"9:1\"]]},\"total\":4}"); if (bad>0) Console.WriteLine(gs);
+  Func<string, string, int, Contract.Tab> tab = (n, sv, m) => new Contract.Tab { Name = n, Service = sv, Milestone = m };
+  Ok("office tab: the earliest milestone wins over administration", Contract.ChooseTab(new[] { tab("Administration", "Police & Administration", 3), tab("Water", "Water & Sewage", 0), tab("Parks", "Parks & Recreation", 1) }) == 1);
+  Ok("office tab: at the same milestone administration first, then electricity", Contract.ChooseTab(new[] { tab("Parks", "Parks & Recreation", 0), tab("Electricity", "Electricity", 0), tab("Administration", "Police & Administration", 0) }) == 2 && Contract.ChooseTab(new[] { tab("Water", "Water & Sewage", 0), tab("Parks", "Parks & Recreation", 0), tab("Electricity", "Electricity", 0) }) == 2);
+  Ok("office tab: milestone 1 only when nothing opens at 0, unknown services by name", Contract.ChooseTab(new[] { tab("B", "Other", 1), tab("A", "Other", 1), tab("C", "Other", 2) }) == 1);
+  Ok("office tab: none", Contract.ChooseTab(new Contract.Tab[0]) == -1);
+  var withHall = new[] { tab("Water", "Water & Sewage", 0), tab("Administration", "Police & Administration", 3), tab("Electricity", "Electricity", 0) };
+  Ok("office tab: the City Hall's tab first, also when it opens later", Contract.ChooseTab(withHall, "Administration", "Police & Administration") == 1);
+  Ok("office tab: without the City Hall's tab the earliest one", Contract.ChooseTab(withHall, null, null) == 2 && Contract.ChooseTab(withHall, "Gone", "Police & Administration") == 2);
+  Contract.Required = true; Contract.Office = "locked"; Contract.Unlocks = "the Administration tab (milestone 3)";
+  Ok("office locked: no AI until then, with the milestone", !Contract.Open && Contract.Why == "No AI contracts yet: the Procurement Office unlocks with the Administration tab (milestone 3). Reads still work." && Contract.Refuse("x", true, null, false) != null && Contract.Refuse("x", false, null, false) == null);
+  Contract.Required = false;
+  Ok("office locked after a technical failure: not required", Contract.Open && Contract.Why == null && Contract.Refuse("x", true, null, false) == null);
+  Contract.Required = false;
+  Ok("protesters: one per three contracts, at most twelve", string.Join(",", new[]{0,1,3,4,6,7,35,36,1000}.Select(Contract.Signs)) == "0,1,1,2,2,3,12,12,12");
+  Ok("protest slogans: the owner's two slogans are there", Contract.Slogans[0] == "AI TOOK OUR JOBS" && Contract.Slogans[1] == "NO MORE DATA CENTERS!" && Contract.Slogans.All(x => x.Length <= 30 && x == x.ToUpperInvariant()));
   Console.WriteLine("failures: "+bad); return bad; } }

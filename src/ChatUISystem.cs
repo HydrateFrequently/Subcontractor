@@ -72,6 +72,7 @@ namespace CityMcp
             m_Next = now + 0.1f;
             Pairing.Tick();
             PayFee();
+            Office.Tick();
             if (Chat.Connected && MainThreadSystem.InCity) City.Warm(); // so that the first prompt can have the prefab list
             string next = Chat.NextQueued();
             if (next != null && !TrySend(next)) Chat.Requeue(next);

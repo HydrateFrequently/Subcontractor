@@ -37,7 +37,7 @@ namespace CityMcp
         private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "get_entity", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
 
         /// <summary>These wait for the player's tool, so they can take long.</summary>
-        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_node", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_object", "move_node", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
 
         private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run) => new Tool
         {
@@ -85,6 +85,7 @@ namespace CityMcp
             T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'}," + Dry, "prefab", PlaceBuilding),
             T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
+            T("move_object", true, "Move a tree or prop (not a building) to x,z, optionally with a new rotation. Works like the game's own move: a tree keeps its age, and the cost is the game's moving fee, at most the price of a new one.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveObject),
             T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
             T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
             T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
@@ -734,6 +735,7 @@ namespace CityMcp
         {
             var em = City.EM;
             var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop");
+            Office.Mine(em, p.entity);
             ControlPoint c;
             if (p.category == "stop" && Fmt.S(a, "road_id") == null) throw new ToolError("A stop goes beside a road. Give road_id, t and side.");
             string road = Fmt.S(a, "road_id"), junction = Fmt.S(a, "node_id");
@@ -793,10 +795,27 @@ namespace CityMcp
             var em = City.EM;
             var b = City.Live(Fmt.Req(a, "id"));
             if (!em.HasComponent<Building>(b) || !em.HasComponent<Transform>(b) || !em.HasComponent<PrefabRef>(b)) throw new ToolError("This is not a building.");
+            Office.Mine(em, b);
             var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
             if ( em.HasComponent<SpawnableBuildingData>(prefab)) throw new ToolError("Only service buildings can be moved.");
             var c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", (float)Yaw(em.GetComponentData<Transform>(b).m_Rotation)));
             return new BuildOp { kind = OpKind.Move, prefab = prefab, target = b, points = new[] { c } };
+        });
+
+        /// <summary>The same rule as the game's own Move button for things that are not buildings.</summary>
+        private static Task<object> MoveObject(JObject a) => One(a, () =>
+        {
+            var em = City.EM;
+            var o = City.Live(Fmt.Req(a, "id"));
+            if (em.HasComponent<Building>(o)) throw new ToolError("This is a building: use move_building.");
+            if (em.HasComponent<Edge>(o) || em.HasComponent<Node>(o)) throw new ToolError("This is a road or other network piece: use move_node or move_segment.");
+            if (em.HasComponent<Game.Areas.Area>(o)) throw new ToolError("This is an area, not a tree or prop.");
+            if (em.HasComponent<Game.Vehicles.Vehicle>(o) || em.HasComponent<Game.Creatures.Creature>(o)) throw new ToolError("Vehicles, people and animals cannot be moved.");
+            if (!em.HasComponent<Game.Objects.Object>(o) || !em.HasComponent<Game.Objects.Static>(o) || !em.HasComponent<Transform>(o) || !em.HasComponent<PrefabRef>(o)) throw new ToolError("This is not a tree or prop.");
+            if (em.HasComponent<Owner>(o)) throw new ToolError("This is part of a building or road and moves with it. Move that instead.");
+            if (em.HasComponent<Game.Common.Native>(o) || em.HasComponent<Game.Objects.OutsideConnection>(o)) throw new ToolError("The game does not let this be moved.");
+            var c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", (float)Yaw(em.GetComponentData<Transform>(o).m_Rotation)));
+            return new BuildOp { kind = OpKind.Move, prefab = em.GetComponentData<PrefabRef>(o).m_Prefab, target = o, points = new[] { c } };
         });
 
         private static Task<object> SetZoning(JObject a) => One(a, () =>
@@ -834,7 +853,10 @@ namespace CityMcp
                 var em = City.EM;
                 var l = ids.Select(City.Live).ToList();
                 foreach (var e in l)
+                {
                     if (!em.HasComponent<PrefabRef>(e) || !em.HasComponent<Edge>(e) && !em.HasComponent<Node>(e) && !em.HasComponent<Transform>(e)) throw new ToolError(Fmt.Id(e) + " is not a road, building or object.");
+                    Office.Mine(em, e);
+                }
                 return new BuildOp { kind = OpKind.Bulldoze, entities = l };
             });
         }
