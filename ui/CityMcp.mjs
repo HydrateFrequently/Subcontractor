@@ -139,8 +139,8 @@ function Agents({ a, act, busy, onDone }) {
     h("div", { className: "citymcp-text" }, name, h("div", { className: "citymcp-old" }, more)),
     id === a.now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
   if (how) return h("div", { className: "citymcp-rules" },
-    h("div", { className: "citymcp-row citymcp-sel" }, say("A Claude Code session that is open now can answer here, with all that it knows, its files and its tools.")),
-    ["1. Exit the Subcontractor app: right-click its tray icon.", "2. Send this to Claude in that session:"].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
+    h("div", { className: "citymcp-row citymcp-sel" }, say("A Claude Code or Codex session that is open now can answer here, with all that it knows, its files and its tools.")),
+    ["1. Exit the Subcontractor app: right-click its tray icon.", "2. Send this to the agent in that session:"].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
     h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-text citymcp-quote" }, a.join), act(copied ? "Copied" : "Copy", () => { trigger(G, "copyJoin"); setCopied(true); })),
     ["3. Go back to the chat here, click Connect app, compare the digits and click Allow.", "Stop then ends its work in the city, but cannot interrupt its thinking. To get the usual agent back, close that session or ask it to leave, and open the app again."].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
     h("div", { className: "citymcp-row citymcp-sel" }, say(""), act("Back", () => setHow(false))));
@@ -152,7 +152,7 @@ function Agents({ a, act, busy, onDone }) {
       h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier Claude Code conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
       a.list.length ? a.list.map((t) => row(t.id, t.title, (t.folder ? t.folder + ", " : "") + day(t.at)))
         : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
-    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code session that is open now."), act("How", () => setHow(true))) : null);
+    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code or Codex session that is open now."), act("How", () => setHow(true))) : null);
 }
 
 // Not in the window's state: closing the window or opening a menu must not lose the text.
@@ -229,7 +229,8 @@ function Window({ onClose }) {
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
   const api = s.api || {};
   const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
-  const model = s.connected && agent.who !== "session" ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
+  const joined = agent.who === "session" || agent.who === "codex"; // an open session answers
+  const model = s.connected && !joined ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   React.useEffect(() => { if (s.connected) setKey(null); }, [s.connected]);
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
@@ -253,7 +254,7 @@ function Window({ onClose }) {
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
       model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
     model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
-    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (agent.who === "session" ? "your open Claude Code session" : agent.now ? agent.name : "New agent")),
+    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (joined ? "your open " + (agent.who === "codex" ? "Codex" : "Claude Code") + " session" : agent.now ? agent.name : "New agent")),
       agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
     s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },

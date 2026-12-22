@@ -15,7 +15,7 @@ namespace CityMcp
         public sealed class Talk { public string id, title, folder; public long at; }
         private static readonly object s_Lock = new object();
         private static List<Talk> s_List = new List<Talk>();
-        private static string s_Who = ""; // app: the Subcontractor app. session: an open Claude Code session that joined. Empty: nobody, or an older app
+        private static string s_Who = ""; // app: the Subcontractor app. session: an open Claude Code session that joined. codex: the same with Codex. Empty: nobody, or an older app
         private static string s_Join = ""; // what the player tells an open Claude Code session, so that it joins
         private static bool s_Loading;
 
@@ -44,7 +44,7 @@ namespace CityMcp
         }
 
         // ---- from the companion
-        public static void Who(string who) { lock (s_Lock) s_Who = who == "app" || who == "session" ? who : ""; }
+        public static void Who(string who) { lock (s_Lock) s_Who = who == "app" || who == "session" || who == "codex" ? who : ""; }
         public static void Gone() { lock (s_Lock) { s_Who = ""; s_Loading = false; } }
 
         public static void Listed(JObject e)

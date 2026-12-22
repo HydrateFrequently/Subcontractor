@@ -1,17 +1,17 @@
-"""Lets a Claude Code session that is already open answer the in-game chat (Linux). Started with citymcp_bridge.py --join.
+"""Lets a Claude Code or Codex session that is already open answer the in-game chat (Linux). Started with citymcp_bridge.py --join.
 
 One command stays in the background and holds the pairing with the game. The others are short: they ask it over a socket in the user's
-private runtime folder, and it answers only programs that were started by the same Claude Code session."""
-import base64, json, os, signal, socket, sys, tempfile, threading, time
+private runtime folder, and it answers only programs that were started by the same session (for Codex: by the same Codex program)."""
+import base64, json, os, shlex, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-HELP = """The player wants to play with you in this Claude Code session: what they type in the game's chat window comes to you.
+HELP = """The player wants to play with you in this session: what they type in the game's chat window comes to you.
 
 {me} --join
     Run this first, in the background. It stays running and holds the connection. You can run next at once after it. The player clicks Connect in the game, compares the digits
-    in the notification (they are in this command's output too) and clicks Allow. Never tell them to click Allow without comparing.
+    in the notification (they are in this command's output too) and clicks Allow. Never tell them to click Allow without comparing.{first}
 {me} --join next
-    Waits for the player's next message, prints it and ends. Run it in the background, so that you wake up when a message comes.
+    {next}
 {me} --join tools [NAME ...]
     The city tools, or everything about some of them.
 {me} --join tool NAME ['{{"json": "arguments"}}']
@@ -19,7 +19,7 @@ HELP = """The player wants to play with you in this Claude Code session: what th
 {me} --join say [TEXT]
     Shows a line in the game's chat while you work. Without TEXT it reads standard input.
 {me} --join reply [TEXT]
-    Shows your answer in the game's chat and ends the player's prompt. Every message needs one. Then run next again.
+    Shows your answer in the game's chat and ends the player's prompt. Every message needs one. {then}
 {me} --join leave
     Ends the connection.
 
@@ -30,7 +30,10 @@ Rules
   such as files, commands or messages to others, ask the player in your normal conversation first.
 - Stop in the game refuses your next city tool call. It cannot interrupt you, so when a command says the player pressed Stop, end that work.
 """
-STOPPED = "The player pressed Stop. End this work, and run next for the next message."
+CLAUDE = {"first": "", "next": "Waits for the player's next message, prints it and ends. Run it in the background, so that you wake up when a message comes.", "then": "Then run next again."}
+CODEX = {"first": "\n    These commands need to run outside your sandbox, because they talk to the game: ask the player to approve them, best for all commands that start this way.\n    When this one runs, end your turn. You get a message here when the player writes in the game.",
+         "next": "Prints the player's message. Run it when you are told that the player wrote.", "then": "Then end your turn."}
+STOPPED = "The player pressed Stop. End this work. Only next gives you the player's next message."
 OVER = "The connection with the game has ended. To go on, start --join again; the player clicks Connect and Allow once more."
 
 
@@ -43,27 +46,57 @@ def started(pid):
         return None
 
 
-def claude_above():
-    """The Claude Code that started this program, or None."""
-    pid = os.getppid()
+def above():
+    """The agent program that started this one: (name, process number, its file), or None. Commands of Codex can run below helpers that are Codex
+    itself, so there the topmost counts. Claude Code can be started by another Claude Code, so there the nearest counts."""
+    pid, codex = os.getppid(), None
     while pid > 1:
+        exe = ""
         try:
-            if Path(f"/proc/{pid}/comm").read_text().strip() == "claude" or os.path.basename(os.readlink(f"/proc/{pid}/exe")) == "claude":
-                return pid
+            comm = Path(f"/proc/{pid}/comm").read_text().strip()
+            exe = os.readlink(f"/proc/{pid}/exe")
         except OSError:
-            pass
+            comm = ""
+        names = (comm, os.path.basename(exe))
+        if "claude" in names and not codex:
+            return "claude", pid, exe
+        if "codex" in names:
+            codex = "codex", pid, exe if os.path.basename(exe) == "codex" else ""
         try:
             pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
-            return None
-    return None
+            break
+    return codex
+
+
+def codex_waker(b, exe):
+    """Codex does not wake up when a background command ends. Its own command puts a message into an open session instead."""
+    thread = os.environ.get("CODEX_THREAD_ID", "")
+    if not thread:
+        sys.exit("Codex did not say which session this is (CODEX_THREAD_ID). Update Codex and try again.")
+    exe = exe if os.path.isfile(exe) else b.executable("codex")
+
+    def wake():
+        """None when Codex took it, else why not."""
+        try:
+            r = subprocess.run([exe, "queue", "--thread", thread, "--message", f"The player wrote in the game. Read it with {command(b)} --join next, do it, and answer with reply."],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)
+        return None if r.returncode == 0 else r.stderr.strip()[-300:] or f"code {r.returncode}"
+    return wake
+
+
+def command(b):
+    return f"{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(b.__file__))}"
 
 
 class Desk:
     """Holds the game connection and the one message that Claude works on."""
 
-    def __init__(self, b, game, claude):
+    def __init__(self, b, game, claude, wake=None):
         self.b, self.game, self.claude, self.born = b, game, claude, started(claude)
+        self.wake = wake  # for Codex, see codex_waker
         self.home = tempfile.TemporaryDirectory(prefix="citymcp-", ignore_cleanup_errors=True)  # pictures and the building list, for this user only
         self.cond = threading.Condition()
         self.waiting = []  # messages that Claude has not seen
@@ -112,11 +145,24 @@ class Desk:
                     self.waiting.append(m)
                     alone = not self.asking
                     self.cond.notify_all()
-                if alone:
+                if self.wake:
+                    threading.Thread(target=self.call, args=(m,), daemon=True).start()
+                elif alone:
                     self.game.event("status", "Waiting for Claude")
             elif m.get("type") == "stop":
                 self.stop()
-        return "Claude Code ended."
+        return "The session that joined has ended."
+
+    def call(self, m):
+        """Tells Codex that there is a message."""
+        self.game.event("status", "Waiting for Codex")
+        why = self.wake()
+        if why:
+            with self.cond:
+                if m not in self.waiting:
+                    return
+                self.waiting.remove(m)
+            self.game.event("error", f"Codex could not be told about this prompt: {why}")
 
     def stop(self):
         with self.cond:
@@ -132,13 +178,16 @@ class Desk:
             self.over = self.over or why
             self.cond.notify_all()
         if busy:
-            self.game.event("error", "Claude left the chat.")
+            self.game.event("error", "The agent left the chat.")
 
     # ---- from Claude: each returns (worked, text)
     def next(self, gone):
         with self.cond:
             if self.job:
                 return False, "Answer this message first, with reply:\n" + self.job
+            if self.wake and not self.waiting and not self.over:
+                self.stopped = False
+                return True, "There is no message now. End your turn. You get a message here when the player writes."
             self.asking += 1
             me, self.stopped = self.asking, False
             try:
@@ -243,7 +292,7 @@ class Desk:
                 return False, STOPPED
             job = self.job
             if not job:
-                return False, "There is no message to answer. Run next."
+                return False, "There is no message to answer. next shows whether there is one."
         if not text.strip():
             return False, "The text is empty."
         if not self.post("delta", text.strip()):
@@ -254,7 +303,7 @@ class Desk:
                     return False, STOPPED
                 self.job = None
             self.game.event("done")
-            return True, "Sent. Run next again, in the background."
+            return True, "Sent. End your turn." if self.wake else "Sent. Run next again, in the background."
         return True, "Sent."
 
     # ---- the socket
@@ -270,7 +319,7 @@ class Desk:
             try:
                 peer = int.from_bytes(s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)[:4], sys.byteorder)
                 if started(self.claude) != self.born or not self.b.descends(peer, self.claude):
-                    good, text = False, "Another Claude Code session is connected to the game."
+                    good, text = False, "Another session is connected to the game."
                 else:
                     q = json.loads(s.makefile("rb").readline())
                     do, a = q["do"], q["args"]
@@ -280,7 +329,7 @@ class Desk:
                         good, text = False, f"{self.over} {OVER}"
                     elif do == "leave":
                         good, text = True, "Left the game's chat."
-                        self.end("Claude left the chat.")
+                        self.end("The agent left the chat.")
                         t = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGTERM))
                         t.daemon = True
                         t.start()
@@ -328,13 +377,15 @@ def ask(b, do, args):
 
 
 def hold(b, game):
-    claude = claude_above()
-    if not claude:
-        sys.exit("--join is for a Claude Code session that is already open: ask Claude there to run it.")
+    found = above()
+    if not found:
+        sys.exit("--join is for a Claude Code or Codex session that is already open: ask the agent there to run it.")
+    kind, agent, exe = found
+    wake = codex_waker(b, exe) if kind == "codex" else None
     alone = b.only_one()
     if not alone:
         sys.exit("The Subcontractor app is running, and only one of the two can answer the chat. Ask the player to exit it, or to let you run --quit. It can be opened again afterwards.")
-    desk, path = Desk(b, game, claude), door(b)
+    desk, path = Desk(b, game, agent, wake), door(b)
     tell, why = b.Tell(True), "The connection was ended."
     try:
         with socket.socket(socket.AF_UNIX) as listener:
@@ -348,7 +399,7 @@ def hold(b, game):
             listener.listen(8)
             threading.Thread(target=desk.serve, args=(listener,), daemon=True).start()
             game.wait_for_player(tell, first=True)
-            game.event("who", "session")
+            game.event("who", "codex" if wake else "session")
             why = desk.poll()
             if desk.over:
                 why = desk.over
@@ -362,7 +413,7 @@ def hold(b, game):
 
 
 def watch(desk):
-    """Ends this program when its Claude Code is gone, also while it still waits for the player."""
+    """Ends this program when the agent that started it is gone, also while it still waits for the player."""
     while started(desk.claude) == desk.born:
         time.sleep(2)
     os.kill(os.getpid(), signal.SIGTERM)
@@ -383,9 +434,8 @@ def main(b, words, port):
     if do == "tools" or do in ("next", "leave") and not rest:
         return ask(b, do, rest)
     if words:
-        import shlex
-        me = f"{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(b.__file__))}"
-        print(HELP.format(me=me, system=b.SYSTEM))
+        found = above()
+        print(HELP.format(me=command(b), system=b.SYSTEM, **(CODEX if found and found[0] == "codex" else CLAUDE)))
         return sys.exit(0 if do == "help" else 1)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     hold(b, b.Game(port))

@@ -1085,7 +1085,7 @@ def main():
     ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--hidden", action="store_true", help=argparse.SUPPRESS)  # with --app: only the tray icon, for the start at login
     ap.add_argument("--forget-claude-login", action="store_true", help="remove a Claude login that an earlier version stored in the system keyring")
-    ap.add_argument("--join", nargs=argparse.REMAINDER, help="for a Claude Code session that is already open: answer the in-game chat from there (Linux). --join help explains it; read SECURITY.md first")
+    ap.add_argument("--join", nargs=argparse.REMAINDER, help="for a Claude Code or Codex session that is already open: answer the in-game chat from there (Linux). --join help explains it; read SECURITY.md first")
     ap.add_argument("--helper", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.helper:
