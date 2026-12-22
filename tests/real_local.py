@@ -17,7 +17,7 @@ def ok(name, cond, extra=""):
     global bad
     print(("ok   " if cond else "FAIL ") + name, "" if cond else extra); bad += not cond
 try:
-    cmd("local " + (sys.argv[2] if len(sys.argv) > 2 else "")); s = until(lambda s: not s["api"]["checking"], 30); print(s["api"], [m["name"] for m in s["model"]["list"]], [m["text"] for m in s["messages"]]); ok("connected", s["connected"]); assert s["connected"]
+    cmd("local " + (sys.argv[2] if len(sys.argv) > 2 else "")); s = until(lambda s: s["connected"] or s["messages"], 30); print(s["api"], [m["name"] for m in s["model"]["list"]], [m["text"] for m in s["messages"]]); ok("connected", s["connected"]); assert s["connected"]
     if len(sys.argv) > 3: cmd("model " + sys.argv[3])
     for prompt, tools, words in (("What is the city called and how many people live there? Use get_city.", ["get city"], ["Testville", "1"]), ("Now call the tools fail and image together, in one answer, then tell me in one sentence which one failed.", ["fail", "image"], ["fail"]), ("What was the city's name again? Do not use a tool.", [], ["Testville"])):
         n, t = len(cmd()["messages"]), time.time(); cmd("send " + prompt); s = until(lambda s: not s["busy"], 1800); new = s["messages"][n:]

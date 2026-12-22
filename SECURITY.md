@@ -6,11 +6,17 @@ Things that are **not** covered by that sentence: Claude Code keeps its own logi
 
 ## Your API key
 Only when you choose **Use API key**:
-- The key is saved in `ModsData/CityMcp/api-key.txt`, **not encrypted**. Every program and every mod that runs under your user name can read it. Give the key a workspace of its own with a monthly spend limit, and an expiry date. **Forget key** deletes the file; delete the key in the Claude Console too when it may have leaked.
+- The key is saved in `ModsData/CityMcp/api-key.txt`, **not encrypted**. Every program and every mod that runs under your user name can read it. Give the key a workspace of its own with a monthly spend limit, and an expiry date. **Forget** deletes the file; delete the key in the Claude Console too when it may have leaked.
+- An OpenAI key is saved the same way in `openai-key.txt`, and goes only to `https://api.openai.com`. The points below then count for OpenAI. The mod asks OpenAI not to store the requests (`store: false`).
 - The game sends it only to `https://api.anthropic.com`, and does not follow redirects. It is not in the log, the chat, the job log or the state of the window. A prompt that holds a key is not sent or saved.
 - Your prompts, a selected area, the results of the city tools and pictures of the map go to Anthropic.
 - This agent runs inside the game and has the city tools only. Stop and Disconnect work as below. It has no pairing, because nothing outside the game is let in.
 - The spending limit is checked before each request with list prices. It is a brake, not a guarantee: the limit in the Claude Console is the one that counts.
+
+## A model on your own computer
+- Your prompts, the city data and the pictures go to the address that you enter, and nowhere else. Without an address the mod asks ports 8000, 9931, 8080 and 11434 of this computer for a list of models, and takes the first server that answers with one. Any program on this computer could answer there.
+- The connection is not encrypted. Use an address of another computer only in a network that you trust.
+- No key is sent. A server that asks for one is not supported.
 
 ## Pairing
 It works like pairing a phone with Bluetooth: both sides show the same digits, and you confirm.
@@ -58,6 +64,7 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - Claude Code never gets the token. Its tool calls come to the bridge through its own pipes.
 - No core dumps, for the bridge and for the Claude Code it starts. On Linux other programs of the same user cannot inspect the bridge. On Windows there is no such protection.
 - The in-game agent has the city tools only: no shell, no files, no other servers, no settings or instructions from your folders, except the files below.
+- Codex (experimental) gets no token either. It runs as `codex app-server` through the app's own pipes. Each chat is one of Codex's isolated threads: city tools only, without shell, files, web search, `AGENTS.md`, MCP servers or hooks. Of your Codex settings only the login, the model and the provider count. A Codex that does not confirm the isolation is not used. Every other question from Codex, such as for more rights, is refused.
 - `--terminal` (Linux) starts your normal Claude Code with the city tools added. The bridge accepts one connection, from that Claude Code only. The window has no Stop for it: press Escape in Claude Code, or **Disconnect**. After a disconnect, start it again.
 - When you open the choice of agent, the app reads the start and the end of Claude Code's own transcripts in `~/.claude/projects` and sends the game a title, folder name and time of your last 40 conversations, nothing else. The game keeps the list in memory, and writes the id and title of the one you choose to `config.json`. A copy of a conversation gets the city tools only, but it knows what was said in the original, and its answers are saved with the in-game chats.
 - `--join` (Linux) is run by a Claude Code session that is already open. The pairing is the same, and the token stays in the memory of that one command. The session's other commands reach it through a socket in your private runtime folder, which only your user can open, and which answers only programs started by the same Claude Code session. City pictures and the list of what can be built are written to a private temporary folder and deleted at the end.
@@ -76,6 +83,7 @@ The in-game agent can only change the city. With `--terminal` and `--join`, Clau
 ## Your Claude login
 The mod and the bridge never read it. Claude Code manages it; on Linux it keeps it in `~/.claude/.credentials.json`, readable only by you but not encrypted.
 Claude Code also keeps transcripts of the chats in `~/.claude/projects`. They contain your prompts and the tool results, but no code or token of this mod.
+Codex manages its own login too, in `~/.codex`, and the mod and the bridge never read it. The app only asks Codex whether you are signed in. The chats with it are not saved as Codex sessions, but Codex keeps its own small logs there. With Codex, your prompts, the city data and the pictures go to OpenAI.
 Earlier test builds could store a Claude login in the system keyring. That option is gone, because Claude Code would have to get it through its environment, where your other programs can read it. `--forget-claude-login` removes a stored one.
 
 ## Limits
