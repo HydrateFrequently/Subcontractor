@@ -178,6 +178,10 @@ namespace CityMcp
                     var withProps = g.m_Characters.SelectMany(ch => ch?.m_MeshPrefabs ?? new RenderPrefab[0]).Where(m => m != null && m.TryGet<CharacterProperties>(out var cp) && !string.IsNullOrEmpty(cp.m_AnimatedPropName)).Select(m => m.name).Distinct().ToList();
                     if (withProps.Count > 0) props.Add($"CharacterGroup {g.name}: {g.m_Characters.Length} characters, prop meshes {string.Join(",", withProps.Take(20))}");
                 }
+                // The game's data centre, for protests there too: what kind of building it is.
+                foreach (var b in all.OfType<BuildingPrefab>().Where(b => b.name.IndexOf("ServerFarm", StringComparison.OrdinalIgnoreCase) >= 0 || b.name.IndexOf("DataCent", StringComparison.OrdinalIgnoreCase) >= 0))
+                    props.Add($"Data centre {b.name}: lot {b.m_LotWidth}x{b.m_LotDepth}, components {string.Join(",", b.components.Select(c => c.GetType().Name))}" +
+                        (b.TryGet<ObjectSubAreas>(out var sa) && sa.m_SubAreas != null ? ", sub-areas " + string.Join(",", sa.m_SubAreas.Select(a => a?.m_AreaPrefab?.name)) : ""));
                 Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(400)));
             }
             catch (Exception e) { Mod.log.Warn("Probe: " + e); }
