@@ -198,16 +198,19 @@ namespace CityMcp
                 a.m_AreaPrefab.name.IndexOf("Pavement", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             Mod.log.Info($"Data centre {b.name}: its paved areas " + string.Join("; ", paved.Select(a =>
                 $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")) +
-                "; standing areas " + string.Join("; ", areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_AreaPrefab.TryGet<HangaroundArea>(out _)).Select(a =>
+                "; walking and standing areas " + string.Join("; ", areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_AreaPrefab.name.IndexOf("Grass", StringComparison.OrdinalIgnoreCase) < 0 && a.m_AreaPrefab.name.IndexOf("Pavement", StringComparison.OrdinalIgnoreCase) < 0).Select(a => a.m_AreaPrefab.name + " " +
                 $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")));
-            var best = paved.OrderByDescending(a => a.m_NodePositions.Max(p => p.z)).FirstOrDefault();
-            if (best != null && best.m_NodePositions.Max(p => p.z) > front - 6f)
+            // The whole lot is paved under the building; the entrance plaza shows as a smaller paved path that leads to the front, at a corner
+            // (ServerFarm01: x 73.1..78.7, z 40..64 of a lot reaching to x ±96, z ±72). The strip goes at the lot's front edge in line with it.
+            float lotHalf = w * 4f;
+            var best = paved.Where(a => a.m_NodePositions.Max(p => p.x) - a.m_NodePositions.Min(p => p.x) < lotHalf)
+                .OrderByDescending(a => a.m_NodePositions.Max(p => p.z)).FirstOrDefault();
+            if (best != null && best.m_NodePositions.Max(p => p.z) > front - 12f)
             {
                 float minX = best.m_NodePositions.Min(p => p.x), maxX = best.m_NodePositions.Max(p => p.x);
-                float minZ = best.m_NodePositions.Min(p => p.z), maxZ = math.min(best.m_NodePositions.Max(p => p.z), front);
-                float cx = (minX + maxX) / 2, half = math.min(4f, (maxX - minX) / 2 - 1f);
-                float z1 = maxZ - 0.7f, z0 = math.max(minZ + 0.5f, z1 - 3f);
-                if (half >= 1.5f && z1 - z0 >= 1.5f) return (cx, half, z0, z1, $"on its entrance plaza (x {minX:0.0}..{maxX:0.0}, z {minZ:0.0}..{maxZ:0.0})");
+                float half = 4f, cx = math.clamp((minX + maxX) / 2, -lotHalf + 1.5f + half, lotHalf - 1.5f - half);
+                float z1 = front - 0.7f;
+                return (cx, half, z1 - 3f, z1, $"in line with its entrance path (x {minX:0.0}..{maxX:0.0}, z {best.m_NodePositions.Min(p => p.z):0.0}..{best.m_NodePositions.Max(p => p.z):0.0}), at the front of the lot");
             }
             float zf = front - 0.7f;
             return (0f, math.min(w * 4f - 1.5f, 4f), zf - 3f, zf, "at the middle of the front (no paved plaza at the front found)");
