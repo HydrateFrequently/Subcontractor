@@ -440,7 +440,7 @@ assert sys.stdin.read() == ""
         tries.append(text); k = len(tries)
         if k == 1: return False  # never arrived
         return real(kind, text, **more) and k > 2  # 2: arrived, but the answer was lost
-    z.event = flaky; bridge_is(z); ag = b.Agent(z, types.SimpleNamespace(claude=str(fake), model=None)); ag.prompt("eight"); s = until(lambda s: not s["busy"]); ag.close()
+    z.event = flaky; bridge_is(z); ag = b.Agent(z, types.SimpleNamespace(claude=str(fake), codex=None, model=None)); ag.prompt("eight"); s = until(lambda s: not s["busy"]); ag.close()
     ok("a piece of a reply survives a failed delivery, once", len(tries) == 3 and s["messages"][-1]["text"].count("eight|") == 1, f"{tries} {s['messages'][-1]}")
     bridge_is(z); z.event = real
     for i in range(100): z.event("error" if i == 99 else "delta", f"m{i}")

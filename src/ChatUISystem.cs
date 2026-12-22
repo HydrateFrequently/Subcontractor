@@ -33,8 +33,9 @@ namespace CityMcp
             AddBinding(new TriggerBinding<string>("cityMcp", "allow", Pairing.Allow));
             AddBinding(new TriggerBinding("cityMcp", "disconnect", Pairing.RevokeAll));
             AddBinding(new TriggerBinding<string>("cityMcp", "key", Direct.SetKey));
-            AddBinding(new TriggerBinding("cityMcp", "api", Direct.Connect));
-            AddBinding(new TriggerBinding("cityMcp", "forget", Direct.Forget));
+            AddBinding(new TriggerBinding<string>("cityMcp", "api", Direct.Connect));
+            AddBinding(new TriggerBinding<string>("cityMcp", "forget", Direct.Forget));
+            AddBinding(new TriggerBinding<string>("cityMcp", "local", Direct.Local));
             AddBinding(new TriggerBinding<string>("cityMcp", "model", Models.Choose));
             AddBinding(new TriggerBinding("cityMcp", "openAgents", Agents.Look));
             AddBinding(new TriggerBinding<string>("cityMcp", "agent", Agents.Choose));

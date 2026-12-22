@@ -25,12 +25,17 @@ namespace CityMcp
         /// <summary>City money per US cent of AI cost.</summary>
         public int hardmodeRate = 10000;
 
-        /// <summary>For the agent that uses an API key. See Models.</summary>
-        public string model = "claude-opus-5-6";
+        /// <summary>For the agent inside the game, with a Claude key, with an OpenAI key and with a local server. See Models.</summary>
+        public string model = "claude-opus-5-6", openAiModel = "gpt-6.2-sol", localModel = "";
+        /// <summary>The address of a local model server that the player entered.</summary>
+        public string localUrl = "";
         /// <summary>For the Subcontractor app: fable, opus, sonnet, haiku, or empty for the default of the app and Claude Code.</summary>
         public string appModel = "";
         /// <summary>For the Subcontractor app: the id and title of the Claude Code conversation whose copy answers, or empty for a new agent. See Agents.</summary>
         public string agent = "", agentTitle = "";
+        /// <summary>For the Subcontractor app: OpenAI's Codex answers and not Claude Code, and its model, or empty for Codex's own choice.</summary>
+        public bool codex;
+        public string codexModel = "";
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
         public double spendLimitUsd = 2;
 
@@ -50,6 +55,8 @@ namespace CityMcp
             c.backupIdleMinutes = Math.Max(1, c.backupIdleMinutes);
             if (!(c.spendLimitUsd >= 0 && c.spendLimitUsd <= 1000)) c.spendLimitUsd = 2; // also replaces NaN
             c.model = Models.Find(c.model).id;
+            c.openAiModel = (c.openAiModel ?? "").Trim(); c.localModel = c.localModel ?? "";
+            c.localUrl = string.IsNullOrWhiteSpace(c.localUrl) ? "" : LocalWire.Address(c.localUrl) ?? "";
             c.Save(); // also removes the token that version 0.1.0 test builds kept in this file
             return c;
         }

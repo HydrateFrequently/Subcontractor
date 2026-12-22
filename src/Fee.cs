@@ -18,7 +18,7 @@ namespace CityMcp
         public static void Bill(JObject e)
         {
             if (!Mod.config.hardmode) return;
-            var t = e["usd"];
+            var t = e["calls"] != null ? new JValue(Models.CodexCost(Json.Str(e["model"]), e["calls"])) : e["usd"]; // Codex tells no price
             string id = Json.Str(e["id"]);
             if (t == null || t.Type != JTokenType.Float && t.Type != JTokenType.Integer || id == null || id.Length > 64) return;
             double usd;
