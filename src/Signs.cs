@@ -66,10 +66,11 @@ namespace CityMcp
                 s_RoofTex = Texture("RoofBoard", Path.Combine(Folder, "RoofBoard.png"), false);
                 s_RoundTex = Texture("RoundSign", Path.Combine(Folder, "RoundSign.png"), false);
                 s_Ok = Protest.Count > 0;
+                if (!s_Ok) Protest.Clear();
                 Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
                 return s_Ok;
             }
-            catch (Exception e) { Mod.log.Warn("Signs could not be made, so the protesters hold none: " + e); return false; }
+            catch (Exception e) { Protest.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }
         }
 
         private static ILocalAssetDatabase Db()
@@ -115,14 +116,20 @@ namespace CityMcp
             return true;
         }
 
+        /// <summary>
+        /// A picture from the mod's folder as a texture asset of the game. Unity's PNG loader turns any texture into its ARGB order, which the
+        /// game's renderer cannot make again from the file ("format 87 is not supported for Sample usage", seen 2026-12-22): so the pixels are
+        /// copied into a plain RGBA texture with its mip chain first, the only kind written here.
+        /// </summary>
         private static TextureAsset Texture(string name, string file, bool linear)
         {
-            var t = new Texture2D(2, 2, TextureFormat.RGBA32, true, linear) { name = name };
-            if (!ImageConversion.LoadImage(t, File.ReadAllBytes(file), false)) throw new Exception("not a picture: " + file);
-            t.wrapMode = TextureWrapMode.Clamp;
-            var a = s_Db.AddAsset("Subcontractor", t);
-            a.Save();
-            return a;
+            var loaded = new Texture2D(2, 2, TextureFormat.RGBA32, false, linear);
+            if (!ImageConversion.LoadImage(loaded, File.ReadAllBytes(file), false)) throw new Exception("not a picture: " + file);
+            var t = new Texture2D(loaded.width, loaded.height, TextureFormat.RGBA32, true, linear) { name = name, wrapMode = TextureWrapMode.Clamp };
+            t.SetPixels32(loaded.GetPixels32());
+            t.Apply(true, false);
+            UnityEngine.Object.Destroy(loaded);
+            return Asset(t);
         }
 
         private static TextureAsset Solid(string name, Color32 c)
@@ -130,8 +137,30 @@ namespace CityMcp
             var t = new Texture2D(4, 4, TextureFormat.RGBA32, false, true) { name = name };
             t.SetPixels32(Enumerable.Repeat(c, 16).ToArray());
             t.Apply();
+            return Asset(t);
+        }
+
+        /// <summary>
+        /// Writes the texture and leaves it the way the game's own are before they are drawn: on disk only. Then reads it back once the way
+        /// the renderer does (TextureAsset.Load) and lets it go again, so that a fault shows here, where the sign is left out, and not in the game's renderer.
+        /// </summary>
+        private static TextureAsset Asset(Texture2D t)
+        {
+            var format = t.graphicsFormat;
+            if (format != UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB && format != UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm)
+                throw new Exception($"{t.name}: the texture came out as {(int)format}, not plain RGBA");
+            if (!SystemInfo.IsFormatSupported(format, UnityEngine.Experimental.Rendering.FormatUsage.Sample)) throw new Exception($"{t.name}: this computer cannot draw {format}");
+            int w = t.width, h = t.height;
             var a = s_Db.AddAsset("Subcontractor", t);
             a.Save();
+            a.Unload(true); // our Texture2D goes with it
+            var back = a.Load();
+            try
+            {
+                if (back == null || back.width != w || back.height != h || back.graphicsFormat != format)
+                    throw new Exception($"{a.name}: read back from its file it is {(back == null ? "nothing" : $"{back.width}x{back.height} {(int)back.graphicsFormat}")}, not {w}x{h} {(int)format}");
+            }
+            finally { a.Unload(true); }
             return a;
         }
 
@@ -152,7 +181,22 @@ namespace CityMcp
             }
             if (!tex.Values.Contains(colour)) tex["_BaseColorMap"] = colour;
             s.UpdateTextures(tex);
-            s.Save(0, true, true, false);
+            s.Save(0, true, false, false); // the textures are written already
+            // Leave it on disk only, like the game's own, and make its material once the way the game does, as a check; then let it all go.
+            s.UnloadProperties(true);
+            var m = s.Load(-1, true, TextureAsset.KeepOnCPU.Dont, false);
+            try
+            {
+                if (m == null || m.shader == null) throw new Exception($"{name}: no material came of it");
+                var key = tex.First(kv => kv.Value == colour).Key;
+                if (m.HasProperty(key) && m.GetTexture(key) == null) throw new Exception($"{name}: its material has no picture");
+            }
+            finally
+            {
+                s.UnloadTextures(s_Db, true);
+                s.Unload(true);
+                s.UnloadProperties(true);
+            }
             return s;
         }
 
