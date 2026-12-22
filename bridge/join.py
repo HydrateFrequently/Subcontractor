@@ -348,6 +348,7 @@ def hold(b, game):
             listener.listen(8)
             threading.Thread(target=desk.serve, args=(listener,), daemon=True).start()
             game.wait_for_player(tell, first=True)
+            game.event("who", "session")
             why = desk.poll()
             if desk.over:
                 why = desk.over

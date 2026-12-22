@@ -323,7 +323,12 @@ if text == "hang": subprocess.Popen(["sleep", "60"])
 base = 0.01 if res != "-" else 0
 if text == "deaf": out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "x"}}}); time.sleep(60)
 if "-" != res and res.startswith("GONE"): sys.exit(1)
-sid = "GONE" if text == "early" else "S1"; out({"type": "system", "subtype": "init", "session_id": sid, "model": {"opus": "claude-opus-5-6[1m]", "haiku": "claude-haiku-4-5-20251001"}.get(asked, "claude-sonnet-5-6")})
+sid = "GONE" if text == "early" else "S1"
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "args"), "w").write(" ".join(x for x in a if x in ("--fork-session", "--system-prompt-snapshot", "off")))
+if res.startswith("00000000"):
+    if res.endswith("9"): sys.stderr.write("No conversation found"); sys.exit(1)
+    base = 5.0
+out({"type": "system", "subtype": "init", "session_id": sid, "model": {"opus": "claude-opus-5-6[1m]", "haiku": "claude-haiku-4-5-20251001"}.get(asked, "claude-sonnet-5-6")})
 out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4000000000 - 1, "rateLimitType": "seven_day", "utilization": 0.92, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 3900000000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 3999999999, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}}, "session_id": sid})
 out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 4}}}})
 out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 40}}})
@@ -338,6 +343,7 @@ out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {
 out({"type": "result", "session_id": "S1", "is_error": False, "total_cost_usd": base + 0.01})
 assert sys.stdin.read() == ""
 '''); fake.chmod(0o755)
+    cc = d / "cc"; os.environ["CLAUDE_CONFIG_DIR"] = str(cc)
     br = subprocess.Popen([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], stdin=subprocess.DEVNULL, stdout=open(d / "said", "w"), text=True)
     def give():
         cmd("pair"); x = until(lambda s: s["digits"], 70)["digits"]; allow(x); return x
@@ -387,6 +393,16 @@ assert sys.stdin.read() == ""
         z.event("fee", usd=0.01, id="same"); z.event("fee", usd=0.01, id="same"); ok("hardmode: a repeated bill counts once", spent() == x + 10000)
         u0 = cmd("show")["usage"]; z.event("tokens", input=-1, output=5); z.event("tokens", input="9", output=1); z.event("limits", windows={"five_hour": {"used": "lots", "resets": 3900000000}}); z.event("limits", windows=[])
         ok("odd token and limit reports change nothing", cmd("show")["usage"] == u0, cmd("show")["usage"])
+        # an earlier conversation, chosen in the window
+        os.makedirs(cc / "projects/-home-x-city", exist_ok=True); os.makedirs(cc / "projects/-tmp-citymcp-abcdefgh"); ids = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(10)]
+        def convo(i, *lines, folder="-home-x-city"): f = cc / "projects" / folder / (ids[i] + ".jsonl"); f.write_text("\n".join(x if type(x) is str else json.dumps(x, separators=(",", ":")) for x in lines)); os.utime(f, (2000 + i, 2000 + i))
+        typed = lambda t, **k: {"type": "user", "cwd": "/home/x/my city", "message": {"role": "user", "content": t}, **k}
+        convo(1, "not json", "[]", typed("hidden", isMeta=True), typed([{"type": "text", "text": "<system-reminder>no</system-reminder>Plan the\n&lt;big&gt; harbour"}]), {"type": "cost-state", "totalCostUSD": 5.0}); convo(2, typed("hello"), {"type": "custom-title", "customTitle": "My title"}); convo(3, {"type": "system"}); convo(4, typed("the agent's own"), folder="-tmp-citymcp-abcdefgh"); convo(5, typed('<wake><message id="1" trigger="true">from a project</message></wake>')); convo(6, typed("x", cwd=tempfile.gettempdir() + "/y"))
+        cmd("agents"); s = until(lambda s: s["agent"]["list"]); ok("the earlier conversations, newest first", s["agent"]["who"] == "app" and [(t["id"], t["title"], t["folder"], t["at"]) for t in s["agent"]["list"]] == [(ids[5], "from a project", "my city", 2005), (ids[2], "My title", "my city", 2002), (ids[1], "Plan the <big> harbour", "my city", 2001)] and "--join help" in s["agent"]["join"], s["agent"])
+        cmd("agent " + ids[7]); ok("only one from the list can be chosen", cmd("show")["agent"]["now"] == ""); cmd("clear"); cmd("agent " + ids[1]); x = spent(); y = got(0, "c1"); s = cmd("show"); ok("a copy of the chosen conversation answers, with our system prompt", s["agent"]["name"] == "Plan the <big> harbour" and f"|{ids[1]}|" in s["messages"][-1]["text"] and (d / "args").read_text() == "--system-prompt-snapshot off --fork-session" and y.startswith("[You are now a copy") and y.endswith("c1"), (s["messages"][-1], (d / "args").read_text(), y))
+        ok("hardmode: what it cost before is not paid again", spent() - x == 10000, spent() - x); y = got(0, "c2"); ok("then the copy goes on", y == "c2" and "|S1|" in cmd("show")["messages"][-1]["text"] and (d / "args").read_text() == "--system-prompt-snapshot off", (y, (d / "args").read_text()))
+        cmd("agent"); y = got(0, "c3"); ok("a new agent gets this chat", "|-|" in cmd("show")["messages"][-1]["text"] and "[Earlier in this chat:]" in y and "copy" not in y and (d / "args").read_text() == "", y)
+        convo(9, typed("gone")); cmd("agents"); until(lambda s: len(s["agent"]["list"]) == 4); cmd("agent " + ids[9]); got(0, "c4"); s = cmd("show"); ok("a conversation that is gone says so", "Choose another agent" in s["messages"][-1]["text"] and "No conversation found" in s["messages"][-1]["text"], s["messages"][-1]); cmd("agent")
         cmd("office none"); x = spent(); cmd("send waits"); time.sleep(1); ok("hardmode: a prompt without an office costs nothing", spent() == x and not cmd("show")["busy"], spent())
         cmd("office ok"); s = until(lambda s: not s["busy"] and not s["queue"] and s["messages"][-1]["role"] == "agent"); ok("it runs, and pays, once there is an office", s["messages"][-1]["text"].startswith("waits|") and spent() > x, s["messages"][-1]); cmd("office free")
         if sys.platform == "linux":
@@ -536,7 +552,7 @@ p.stdin.close(); p.wait(5)
             ok("join: commands without it say what to do", "Start --join" in run_in(c1, "next"))
             j = bg(c1); wait(j, "Ready"); time.sleep(0.5); nx = bg(c1, "next"); ok("join: no tools before Allow", "Not connected to the game yet" in run_in(c1, "tool", "get_city"))
             cmd("pair"); x = until(lambda s: s["digits"], 70)["digits"]; ok("join: the digits are in its output", x in wait(j, x)); allow(x)
-            ok("join: the game is connected", until(lambda s: s["connected"])["connected"]); time.sleep(0.3)
+            ok("join: the game is connected, and knows who answers", until(lambda s: s["connected"] and s["agent"]["who"] == "session")["agent"]["who"] == "session"); time.sleep(0.3)
             ok("join: another Claude Code session is refused", "Another Claude Code" in run_in(c2, "tool", "get_city") and "Another Claude Code" in run_in(c2, "next"))
             r = subprocess.run([*me, "next"], capture_output=True, text=True, timeout=20); ok("join: another program is refused", r.returncode == 1 and "Another Claude Code" in r.stdout, r.stdout)
             ok("join: a waiting next prints nothing", nx.read_text() == ""); cmd("sel"); cmd("send build a pârk"); x = wait(nx); ok("join: the message comes with its area", x.endswith('[Selected area: {"shape": "box"}]\n[New message:]\nbuild a pârk'), x); cmd("unsel")
