@@ -25,5 +25,8 @@ api-key.txt
 .env*
 *.pem
 *.key
+# Scripts that stay on this computer (build, install, upload)
+build.sh
+publish.sh
 # Notes that stay on this computer
 TODO.md

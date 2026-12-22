@@ -104,7 +104,7 @@ namespace CityMcp
                         lock (s_Now) s_Now[what] = (want, Signs.FakeCount(site));
                         if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
                     }
-                    View(em, sites, fps, now);
+                    if (Mod.Diagnostics) View(em, sites, fps, now);
                     ChirpAbout(em, want, sites);
                 }
             }

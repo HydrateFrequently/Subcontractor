@@ -4,14 +4,14 @@ Subcontractor brings agentic interaction to Cities: Skylines II. Your imaginatio
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
 **Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
-- Tested in the game (Linux): the Subcontracting Office (its unlock, its pedestrian paths, its own roof boards and round sign), the protesters with signs in their hands at the office and the data centre, the protest chirps, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree, and pipes and cables that no longer raise the ground (not yet under water).
-- Not tested in the game yet: a save loaded without the mod, standing instructions (for all cities and per city), the Model and Agent choices, joining an open Claude Code or Codex session, Traffic, Traffic Manager and Anarchy, OpenAI's real service (Codex or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
+- Tested in the game (Linux): the Subcontracting Office (its unlock, its pedestrian paths, its own roof boards and round sign), the protesters with signs in their hands at the office and the data centre, the protest chirps, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree and a prop, pipes and cables that no longer raise the ground (also under water), lane changes with Traffic, speed limits with Traffic Manager, protecting an object with Anarchy, and saving during a protest (the protesters stay out of the save).
+- Not tested in the game yet: a save loaded without the mod, standing instructions (for all cities and per city), the Model and Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
 ## Use
 1. Subscribe to **Subcontractor** on Paradox Mods (id 173110), start the game and load a city. The mod puts its companion app in `ModsData/CityMcp/app` in the game's user data.
-   Developers: `./build.sh` builds `dist/CityMcp`, and `./publish.sh` uploads it. `./build.sh --install` copies it to the local `Mods` folder instead; do not use that together with the subscribed mod, or the game loads two copies.
+   Developers: build `CityMcp.csproj` with the game's modding toolchain (see below), then copy `dist/CityMcp` to the local `Mods` folder; do not use that together with the subscribed mod, or the game loads two copies.
 2. Choose how the agent connects:
    - **API key:** nothing to install. Make a key for the Claude API in the Claude Console, in a workspace of its own with a monthly spend limit. In the game, click **Agent**, then **Use API key**, and paste it. You pay for the use. The window shows the cost, and the agent stops at 2 dollars per game start until you allow more (`spendLimitUsd` in `ModsData/CityMcp/config.json`, 0 is no limit). An answer that is already running is finished, so the cost can go a little over. The shown cost is calculated from list prices; the Claude Console has the real one. The mod knows the prices of the models in its list.
      An OpenAI key works too (**experimental**, see [Other AIs than Claude](#other-ais-than-claude)).
@@ -178,7 +178,7 @@ The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData
 Points on the way of a transit line, choice of vehicle models, painting of natural resources, and the map editor.
 
 ## Build and test
-`./build.sh` compiles with no Unity editor. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
+`CityMcp.csproj` compiles with no Unity editor (`dotnet build -c Release`, with the game's managed DLLs found through the toolchain's environment variables); the build and publish scripts stay on the author's computer. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
 
 ## License
 GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`. The protest signs are lettered in Permanent Marker by Font Diner, under the Apache License 2.0, see `art/fonts/LICENSE.txt`.

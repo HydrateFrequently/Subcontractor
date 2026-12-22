@@ -181,7 +181,7 @@ namespace CityMcp
             // building's base height, which is off on a large lot (the data centre's plaza is 40-64 m from its middle).
             var hd = City.Sys<Game.Simulation.TerrainSystem>().GetHeightData();
             float ground = Game.Simulation.TerrainUtils.SampleHeight(ref hd, at);
-            if (s_HeightShown++ < 4) Mod.log.Info($"Fake protesters: place {slot} at site {site.Index}: building base y {t.m_Position.y:0.00}, ground there {ground:0.00} ({ground - t.m_Position.y:+0.00;-0.00} m)");
+            if (Mod.Diagnostics && s_HeightShown++ < 4) Mod.log.Info($"Fake protesters: place {slot} at site {site.Index}: building base y {t.m_Position.y:0.00}, ground there {ground:0.00} ({ground - t.m_Position.y:+0.00;-0.00} m)");
             if (math.isfinite(ground) && math.abs(ground - t.m_Position.y) < 20f) at.y = ground;
             float turn = (((h >> 20) % 100) / 100f - 0.5f) * 0.6f; // up to 17 degrees either way
             return (at, math.mul(t.m_Rotation, quaternion.RotateY(turn)));
@@ -327,7 +327,7 @@ namespace CityMcp
             em.AddComponentData(s, new InterpolatedTransform(world));
             em.AddComponent<Secondary>(s);
             em.AddComponentData(s, new Game.Debug.ActivitySpotHuman());
-            if (s_HandShown++ < 2) Mod.log.Info($"Fake protesters: hand sign for a {gender} cim at {at.x:0.00}, {at.y:0.00}, {at.z:0.00} m from its feet");
+            if (Mod.Diagnostics && s_HandShown++ < 2) Mod.log.Info($"Fake protesters: hand sign for a {gender} cim at {at.x:0.00}, {at.y:0.00}, {at.z:0.00} m from its feet");
             return s;
         }
 
@@ -543,6 +543,7 @@ namespace CityMcp
         /// <summary>The first fake protester, checked about 10 s, 1 min and 3 min after it was made.</summary>
         private static void Check(EntityManager em)
         {
+            if (!Mod.Diagnostics) return;
             if (s_Checks >= CheckAt.Length || s_Fakes.Count == 0) return;
             var f = s_Fakes[0];
             if (s_FakeFrame - f.made < CheckAt[s_Checks]) return;

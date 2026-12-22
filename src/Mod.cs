@@ -77,6 +77,9 @@ namespace CityMcp
 
     public sealed class Mod : IMod
     {
+        /// <summary>Test builds: the extra lines in CityMcp.log for finding faults in the game (frame rate near the protest, the phone's
+        /// mesh layout, the protester checks, heights). Off in a published build; errors and one-line summaries are always logged.</summary>
+        public const bool Diagnostics = false;
         public static readonly ILog log = LogManager.GetLogger("CityMcp").SetShowsErrorsInUI(false);
         public static Config config = new Config();
         private HttpServer m_Server;

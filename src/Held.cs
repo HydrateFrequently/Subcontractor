@@ -192,7 +192,7 @@ namespace CityMcp
                 {
                     var m0 = meshes?.FirstOrDefault(m => m != null) ?? throw new Exception("the phone's mesh could not be read");
                     // The phone's whole layout, for the log: every attribute with its stream, format and size; sub-meshes; bounds.
-                    log.Add($"INFO phone mesh: {m0.vertexCount} vertices, {m0.subMeshCount} sub-mesh(es), index format {m0.indexFormat}, bounds {m0.bounds.min}..{m0.bounds.max}, readable {m0.isReadable}; " +
+                    if (Mod.Diagnostics) log.Add($"INFO phone mesh: {m0.vertexCount} vertices, {m0.subMeshCount} sub-mesh(es), index format {m0.indexFormat}, bounds {m0.bounds.min}..{m0.bounds.max}, readable {m0.isReadable}; " +
                         string.Join(", ", m0.GetVertexAttributes().Select(d => $"{d.attribute} {d.format} x{d.dimension} stream {d.stream}")));
                     foreach (var d in m0.GetVertexAttributes())
                     {
