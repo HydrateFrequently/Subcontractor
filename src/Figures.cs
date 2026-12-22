@@ -90,71 +90,100 @@ namespace CityMcp
                 log.Add($"INFO pose: {style.m_Animations[si].name} ({body.type}), frame {frame} of {body.frameCount}, {body.boneIndices.Length} of {n} bones animated, {body.shapeIndices?.Length ?? 0} shapes; rest pose {restClip.m_Animation.type} with {restClip.m_Animation.boneIndices.Length} bones");
 
                 // Each mesh of the cim, posed: per material a mesh of its own.
-                var partsA = new List<(Mesh mesh, SurfaceAsset surface)>();
                 var partsB = new List<(Mesh mesh, SurfaceAsset surface)>();
                 float3 lo = float.MaxValue, hi = float.MinValue, loR = float.MaxValue, hiR = float.MinValue;
-                float nearHand = float.MaxValue; int aLeftOut = 0;
-                foreach (var r in ch.m_MeshPrefabs)
+                float nearHand = float.MaxValue;
+                var dump = new System.Text.StringBuilder(); int dumpBase = 1; var raw = new System.Text.StringBuilder();
+                raw.AppendLine($"bones {n}");
+                for (int bi = 0; bi < n; bi++) raw.AppendLine($"bone {bi} {parents[bi]} rest {F(restWorld[bi].pos)} {F(restWorld[bi].rot.value)} pose {F(poseWorld[bi].pos)} {F(poseWorld[bi].rot.value)}");
+                foreach (var full in ch.m_MeshPrefabs)
                 {
-                    if (r == null) continue;
+                    if (full == null) continue;
+                    // As few polygons as the game itself uses a little further away: its first lower level of detail, when it has one.
+                    var r = full.TryGet<LodProperties>(out var lp) && lp.m_LodMeshes != null && lp.m_LodMeshes.Length > 0 && lp.m_LodMeshes[0] != null ? lp.m_LodMeshes[0] : full;
+                    log.Add($"INFO {full.name}: {full.vertexCount} vertices; levels of detail {(lp?.m_LodMeshes == null ? "none" : string.Join(", ", lp.m_LodMeshes.Select(x => x == null ? "-" : $"{x.name} {x.vertexCount}")))}; used {r.name}");
                     var meshes = r.ObtainMeshes();
                     try
                     {
-                        if (meshes == null || meshes.Length == 0 || meshes[0] == null) throw new Exception($"{r.name}: its mesh could not be read");
-                        var m = meshes[0];
-                        log.Add($"INFO mesh {r.name}: {meshes.Length} meshes, {m.vertexCount} vertices, {m.subMeshCount} parts, readable {m.isReadable}, attributes {string.Join(" ", m.GetVertexAttributes().Select(d => $"{d.attribute}:{d.format}x{d.dimension}"))}, blend shapes {m.blendShapeCount}");
-                        if (!m.isReadable) throw new Exception($"{r.name}: its mesh cannot be read on the CPU");
-                        var v = m.vertices; var nr = m.normals; var uv = new List<Vector2>(); m.GetUVs(0, uv);
-                        var per = m.GetBonesPerVertex(); var w = m.GetAllBoneWeights();
-                        if (per.Length != v.Length) throw new Exception($"{r.name}: {per.Length} vertices with bone weights of {v.Length}");
-                        var pv = new Vector3[v.Length]; var pn = new Vector3[v.Length];
-                        int k = 0, bad = 0;
-                        for (int i = 0; i < v.Length; i++)
+                        if (meshes == null || meshes.Length == 0) throw new Exception($"{r.name}: its mesh could not be read");
+                        int material = 0;
+                        for (int mi = 0; mi < meshes.Length; mi++)
                         {
-                            float3 p = v[i], q = nr.Length == v.Length ? (float3)nr[i] : new float3(0, 1, 0), op = 0, on = 0; float tw = 0;
-                            for (int j = 0; j < per[i]; j++, k++)
+                            var m = meshes[mi];
+                            if (m == null) continue;
+                            log.Add($"INFO mesh {r.name} [{mi}]: {m.vertexCount} vertices, {m.subMeshCount} parts, readable {m.isReadable}, attributes {string.Join(" ", m.GetVertexAttributes().Select(d => $"{d.attribute}:{d.format}x{d.dimension}"))}");
+                            if (!m.isReadable) throw new Exception($"{r.name}: its mesh cannot be read on the CPU");
+                            var v = m.vertices; var uv = new List<Vector2>(); m.GetUVs(0, uv);
+                            // The game's own packing, read from the raw vertex data: normals in two numbers (octahedral, _TANGENTSPACE_OCTO),
+                            // four bone numbers in one 32-bit value (a byte each), four weights.
+                            var nr = new float3[v.Length]; var bones = new int4[v.Length]; var weights = new float4[v.Length];
+                            ReadSkin(m, nr, bones, weights);
+                            var pv = new Vector3[v.Length]; var pn = new Vector3[v.Length];
+                            int bad = 0;
+                            for (int i = 0; i < v.Length; i++)
                             {
-                                var bw = w[k];
-                                if (bw.boneIndex < 0 || bw.boneIndex >= n) { bad++; continue; }
-                                var rw = restWorld[bw.boneIndex]; var pw = poseWorld[bw.boneIndex];
-                                var rot = math.mul(pw.rot, math.inverse(rw.rot));
-                                op += bw.weight * (pw.pos + math.mul(rot, p - rw.pos));
-                                on += bw.weight * math.mul(rot, q);
-                                tw += bw.weight;
+                                float3 p = v[i], q = nr[i], op = 0, on = 0; float tw = 0;
+                                for (int j = 0; j < 4; j++)
+                                {
+                                    float wt = weights[i][j]; int bix = bones[i][j];
+                                    if (wt <= 0f) continue;
+                                    if (bix < 0 || bix >= n) { bad++; continue; }
+                                    var rw = restWorld[bix]; var pw = poseWorld[bix];
+                                    var rot = math.mul(pw.rot, math.inverse(rw.rot));
+                                    op += wt * (pw.pos + math.mul(rot, p - rw.pos));
+                                    on += wt * math.mul(rot, q);
+                                    tw += wt;
+                                }
+                                if (tw < 1e-4f) { op = p; on = q; } else { op /= tw; on = math.normalizesafe(on, q); }
+                                pv[i] = op; pn[i] = on;
+                                lo = math.min(lo, op); hi = math.max(hi, op); loR = math.min(loR, p); hiR = math.max(hiR, p);
+                                nearHand = math.min(nearHand, math.distance(op, grip.at));
+                                raw.AppendLine($"v {r.name}[{mi}] {F(p)} n {F(q)} b {bones[i].x} {bones[i].y} {bones[i].z} {bones[i].w} w {F(weights[i])}");
                             }
-                            if (tw < 1e-4f) { op = p; on = q; } else { op /= tw; on = math.normalizesafe(on, q); }
-                            pv[i] = op; pn[i] = on;
-                            lo = math.min(lo, op); hi = math.max(hi, op); loR = math.min(loR, p); hiR = math.max(hiR, p);
-                            nearHand = math.min(nearHand, math.distance(op, grip.at));
-                        }
-                        if (bad > 0) log.Add($"FAIL mesh {r.name}: {bad} bone indices outside the {n} bones");
-                        for (int s = 0; s < m.subMeshCount && s < r.materialCount; s++)
-                        {
-                            var tris = m.GetTriangles(s);
-                            var surface = r.GetSurfaceAsset(s);
-                            var made = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-                            made.SetVertices(pv); made.SetNormals(pn);
-                            if (uv.Count == v.Length) made.SetUVs(0, uv);
-                            made.SetTriangles(tris, 0, true);
-                            made.RecalculateTangents();
-                            made.RecalculateBounds();
-                            Compact(ref made);
-                            string sinfo = "none";
-                            if (surface != null)
+                            log.Add($"{(bad == 0 ? "PASS" : "FAIL")} mesh {r.name} [{mi}]: {(bad == 0 ? "every bone number is one of the" : bad + " bone numbers outside the")} {n} bones");
+                            for (int s = 0; s < m.subMeshCount; s++, material++)
                             {
-                                surface.LoadProperties(false);
-                                Material tm = null; try { tm = surface.GetTemplateMaterial(); } catch { }
-                                sinfo = $"{surface.name}: shader {tm?.shader?.name}, VT {surface.isVTMaterial}, textures {string.Join(" ", surface.textures.Select(t => $"{t.Key}={t.Value?.name}"))}, keywords {string.Join(",", surface.keywords)}";
+                                var tris = m.GetTriangles(s);
+                                var surface = material < r.materialCount ? r.GetSurfaceAsset(material) : null;
+                                var made = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                                made.SetVertices(pv); made.SetNormals(pn);
+                                if (uv.Count == v.Length) made.SetUVs(0, uv);
+                                made.SetTriangles(tris, 0, true);
+                                made.RecalculateTangents();
+                                made.RecalculateBounds();
+                                Compact(ref made);
+                                string sname = surface?.name ?? "none", shader = "";
+                                if (surface != null)
+                                {
+                                    surface.LoadProperties(false);
+                                    Material tm = null; try { tm = surface.GetTemplateMaterial(); } catch { }
+                                    shader = tm?.shader?.name ?? "";
+                                }
+                                var colour = PartColour(r.name + " " + sname + " " + shader);
+                                log.Add($"INFO part {r.name} [{mi}] #{s}: {tris.Length / 3} triangles, material {sname} ({shader}), colour {colour.r},{colour.g},{colour.b}");
+                                partsB.Add((made, PlainSurface(r.name + "_" + mi + "_" + s, colour)));
+                                // For the check on this computer (ModsData only, never shipped): the posed part as OBJ.
+                                var mv = made.vertices; var mt = made.triangles;
+                                dump.AppendLine($"o {r.name.Replace(' ', '_')}_{mi}_{s}");
+                                dump.AppendLine($"# colour {colour.r} {colour.g} {colour.b}");
+                                foreach (var x in mv) dump.AppendLine($"v {F(x)}");
+                                for (int t = 0; t < mt.Length; t += 3) dump.AppendLine($"f {mt[t] + dumpBase} {mt[t + 1] + dumpBase} {mt[t + 2] + dumpBase}");
+                                dumpBase += mv.Length;
                             }
-                            log.Add($"INFO part {r.name} #{s}: {tris.Length / 3} triangles, material {sinfo}");
-                            bool plainA = surface != null && !surface.isVTMaterial && !(sinfo.IndexOf("Character", StringComparison.OrdinalIgnoreCase) >= 0 || sinfo.IndexOf("Skin", StringComparison.OrdinalIgnoreCase) >= 0);
-                            if (plainA) partsA.Add((made, surface));
-                            else { aLeftOut++; log.Add($"INFO figure A leaves out part {r.name} #{s}: its material is virtual-textured or made for animated cims, not safe on a still prop"); }
-                            partsB.Add((made, OwnSurface(r.name + "_" + s, surface, log)));
                         }
                     }
                     finally { r.ReleaseMeshes(); }
                 }
+                try
+                {
+                    var dir = System.IO.Path.Combine(Config.Dir, "figure-check");
+                    System.IO.Directory.CreateDirectory(dir);
+                    dump.AppendLine("o sign"); dump.AppendLine($"# grip {F(grip.at)}");
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "figure.obj"), dump.ToString());
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "skin.txt"), raw.ToString());
+                    log.Add("INFO the posed figure is written for a check to " + dir);
+                }
+                catch (Exception e) { log.Add("INFO figure check file not written: " + e.Message); }
                 float tall = hi.y - lo.y, tallR = hiR.y - loR.y;
                 bool shape = tall > 1.2f && tall < 2.3f && hi.x - lo.x < 1.6f && hi.z - lo.z < 1.6f && lo.y > -0.3f;
                 log.Add($"{(shape ? "PASS" : "FAIL")} posed cim: {hi.x - lo.x:0.00} x {tall:0.00} x {hi.z - lo.z:0.00} m, from y {lo.y:0.00} (unposed {tallR:0.00} m tall)");
@@ -166,11 +195,9 @@ namespace CityMcp
                 var (signName, signColour) = s_Colours[0];
                 var signMesh = SignMesh(grip.at.x, grip.at.z - PoleR, grip.at.y - 0.30f, 1.0f, 0.50f, 0.36f);
                 var signSurface = Surface(signName + "_Figure", signColour, s_Normal);
-                partsA.Add((signMesh, signSurface));
                 partsB.Add((signMesh, signSurface));
 
-                if (aLeftOut == 0) Figures.Add((Figure(ps, "Subcontractor.ProtestFigureA", partsA.Where(p => p.surface != null).ToList()), "A, the cim's own material"));
-                Figures.Add((Figure(ps, "Subcontractor.ProtestFigureB", partsB.Where(p => p.surface != null).ToList()), "B, our plain material with the cim's pictures"));
+                Figures.Add((Figure(ps, "Subcontractor.ProtestFigure", partsB.Where(p => p.surface != null).ToList()), "a game cim, posed, in plain colours"));
                 Mod.log.Info("Figures, startup: made, " + string.Join("; ", log));
             }
             catch (Exception e)
@@ -178,6 +205,91 @@ namespace CityMcp
                 Figures.Clear();
                 Mod.log.Warn($"Figures, startup: FAIL, no figures: {e.Message}. Steps: {string.Join("; ", log)}");
             }
+        }
+
+        private static string F(float3 v) => FormattableString.Invariant($"{v.x:0.#####} {v.y:0.#####} {v.z:0.#####}");
+        private static string F(float4 v) => FormattableString.Invariant($"{v.x:0.#####} {v.y:0.#####} {v.z:0.#####} {v.w:0.#####}");
+
+        /// <summary>Normals, bone numbers and weights from the mesh's raw vertex data, in the game's packing (logged per mesh).</summary>
+        private static void ReadSkin(Mesh m, float3[] normals, int4[] bones, float4[] weights)
+        {
+            using (var all = Mesh.AcquireReadOnlyMeshData(m))
+            {
+                var d = all[0];
+                NativeArray<byte> Stream(UnityEngine.Rendering.VertexAttribute a, out int offset, out int stride)
+                {
+                    int st = m.GetVertexAttributeStream(a);
+                    offset = m.GetVertexAttributeOffset(a); stride = m.GetVertexBufferStride(st);
+                    return d.GetVertexData<byte>(st);
+                }
+                int count = m.vertexCount;
+                var nf = m.GetVertexAttributeFormat(UnityEngine.Rendering.VertexAttribute.Normal); int nd = m.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.Normal);
+                var ns = Stream(UnityEngine.Rendering.VertexAttribute.Normal, out int no, out int nst);
+                for (int i = 0; i < count; i++)
+                {
+                    int at = i * nst + no;
+                    if (nf == UnityEngine.Rendering.VertexAttributeFormat.SNorm16 && nd == 2)
+                    {
+                        float x = math.max(-1f, BitConverter.ToInt16(new[] { ns[at], ns[at + 1] }, 0) / 32767f), y = math.max(-1f, BitConverter.ToInt16(new[] { ns[at + 2], ns[at + 3] }, 0) / 32767f);
+                        normals[i] = Octa(x, y);
+                    }
+                    else if (nf == UnityEngine.Rendering.VertexAttributeFormat.Float32 && nd == 3)
+                        normals[i] = new float3(BitConverter.ToSingle(new[] { ns[at], ns[at + 1], ns[at + 2], ns[at + 3] }, 0), BitConverter.ToSingle(new[] { ns[at + 4], ns[at + 5], ns[at + 6], ns[at + 7] }, 0), BitConverter.ToSingle(new[] { ns[at + 8], ns[at + 9], ns[at + 10], ns[at + 11] }, 0));
+                    else throw new Exception($"normals in {nf} x{nd}, not known");
+                }
+                var bf = m.GetVertexAttributeFormat(UnityEngine.Rendering.VertexAttribute.BlendIndices); int bd = m.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.BlendIndices);
+                var wf = m.GetVertexAttributeFormat(UnityEngine.Rendering.VertexAttribute.BlendWeight); int wd = m.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.BlendWeight);
+                if (!(bf == UnityEngine.Rendering.VertexAttributeFormat.UInt32 && bd == 1)) throw new Exception($"bone numbers in {bf} x{bd}, not known");
+                if (!(wf == UnityEngine.Rendering.VertexAttributeFormat.Float32 && wd == 4)) throw new Exception($"bone weights in {wf} x{wd}, not known");
+                var bs = Stream(UnityEngine.Rendering.VertexAttribute.BlendIndices, out int bo, out int bst);
+                var ws = Stream(UnityEngine.Rendering.VertexAttribute.BlendWeight, out int wo, out int wst);
+                for (int i = 0; i < count; i++)
+                {
+                    int at = i * bst + bo;
+                    bones[i] = new int4(bs[at], bs[at + 1], bs[at + 2], bs[at + 3]);
+                    int w0 = i * wst + wo;
+                    var w = new float4();
+                    for (int j = 0; j < 4; j++) w[j] = BitConverter.ToSingle(new[] { ws[w0 + 4 * j], ws[w0 + 4 * j + 1], ws[w0 + 4 * j + 2], ws[w0 + 4 * j + 3] }, 0);
+                    weights[i] = w;
+                }
+            }
+        }
+
+        /// <summary>A normal packed in two numbers (octahedral).</summary>
+        private static float3 Octa(float x, float y)
+        {
+            var n = new float3(x, y, 1f - math.abs(x) - math.abs(y));
+            float t = math.max(-n.z, 0f);
+            n.x += n.x >= 0f ? -t : t;
+            n.y += n.y >= 0f ? -t : t;
+            return math.normalizesafe(n, new float3(0, 1, 0));
+        }
+
+        /// <summary>A plain colour per piece: skin, hair, eyes, or a muted colour for clothes, from the name.</summary>
+        private static Color32 PartColour(string what)
+        {
+            string w = what.ToLowerInvariant();
+            if (w.Contains("hair") || w.Contains("beard")) return new Color32(62, 44, 32, 255);
+            if (w.Contains("eye")) return new Color32(40, 40, 45, 255);
+            if (w.Contains("skin") || w.Contains("body") || w.Contains("head")) return new Color32(214, 170, 140, 255);
+            var cloth = new[] { new Color32(70, 80, 100, 255), new Color32(110, 60, 55, 255), new Color32(80, 95, 70, 255), new Color32(60, 60, 64, 255), new Color32(150, 130, 100, 255), new Color32(40, 50, 75, 255) };
+            uint h = 2166136261; foreach (char c in w) h = (h ^ c) * 16777619;
+            return cloth[h % (uint)cloth.Length];
+        }
+
+        private static readonly Dictionary<uint, SurfaceAsset> s_PlainSurfaces = new Dictionary<uint, SurfaceAsset>();
+
+        /// <summary>Our plain material in one colour (sRGB, like a picture), one per colour.</summary>
+        private static SurfaceAsset PlainSurface(string name, Color32 c)
+        {
+            uint key = (uint)(c.r << 16 | c.g << 8 | c.b);
+            if (s_PlainSurfaces.TryGetValue(key, out var had)) return had;
+            var t = new Texture2D(4, 4, TextureFormat.RGBA32, true, false) { name = $"Figure_{c.r}_{c.g}_{c.b}" };
+            t.SetPixels32(Enumerable.Repeat(c, 16).ToArray());
+            t.Apply(true, false);
+            var s = Surface($"Figure_{c.r}_{c.g}_{c.b}", Asset(t), s_Flat);
+            s_PlainSurfaces[key] = s;
+            return s;
         }
 
         private struct Pose { public float3 pos; public quaternion rot; }
@@ -231,42 +343,6 @@ namespace CityMcp
             c.SetTriangles(tris, 0, true);
             UnityEngine.Object.Destroy(m);
             m = c;
-        }
-
-        /// <summary>Our plain material (the one of our signs) with the cim's own colour and normal pictures, referred to, not copied. Null when it has none we can use.</summary>
-        private static SurfaceAsset OwnSurface(string name, SurfaceAsset cim, List<string> log)
-        {
-            if (cim == null) return null;
-            TextureAsset colour = null, normal = null;
-            foreach (var kv in cim.textures)
-            {
-                string k = kv.Key.ToLowerInvariant();
-                if (colour == null && (k.Contains("basecolor") || k.Contains("albedo") || k.Contains("maintex") || k.Contains("diffuse"))) colour = kv.Value;
-                else if (normal == null && k.Contains("normal")) normal = kv.Value;
-            }
-            string ext = colour?.ToString() ?? "";
-            if (colour == null || ext.EndsWith("Texture2DArray", StringComparison.OrdinalIgnoreCase))
-            {
-                log.Add($"INFO material B for {name}: no plain colour picture ({(colour == null ? "none" : ext)}), so a plain colour");
-                colour = Solid(name + "_Colour", new Color32(120, 110, 100, 255));
-            }
-            var s = s_Db.AddAsset<SurfaceAsset>(AssetDataPath.Create("Subcontractor", name + "_FigureSurface"));
-            s.CopyFrom(s_Template);
-            s.ClearVT();
-            var tex = new Dictionary<string, TextureAsset>();
-            foreach (var key in s_Template.textures.Keys)
-            {
-                string k = key.ToLowerInvariant();
-                tex[key] = k.Contains("basecolor") || k.Contains("albedo") || k.Contains("maintex") ? colour
-                    : k.Contains("normal") ? (normal ?? s_Flat)
-                    : k.Contains("mask") && !k.Contains("control") ? s_Mask
-                    : s_Black;
-            }
-            if (!tex.Values.Contains(colour)) tex["_BaseColorMap"] = colour;
-            s.UpdateTextures(tex);
-            s.Save(0, true, false, false);
-            s.UnloadProperties(true);
-            return s;
         }
 
         /// <summary>One still prop of several meshes (the cim's parts and the sign), each with its material.</summary>

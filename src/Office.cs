@@ -255,8 +255,8 @@ namespace CityMcp
                     foreach (var (fig, what) in Signs.Figures)
                     {
                         float fx = Signs.Figures.Count == 1 ? 0f : -1.2f + 2.4f * k / (Signs.Figures.Count - 1);
-                        list.Add(new ObjectSubObjectInfo { m_Object = fig, m_Position = new float3(fx, 0f, (z0 + z1) * 0.5f), m_Rotation = quaternion.identity, m_ParentMesh = -1, m_Probability = 100 });
-                        Mod.log.Info($"Figures: {fig.name} ({what}) stands on the office's strip at x {fx:0.0}, z {(z0 + z1) * 0.5f:0.0} m");
+                        list.Add(new ObjectSubObjectInfo { m_Object = fig, m_Position = new float3(fx, 0f, z1 - 1.0f), m_Rotation = quaternion.identity, m_ParentMesh = -1, m_Probability = 100 });
+                        Mod.log.Info($"Figures: {fig.name} ({what}) stands on the office's strip at x {fx:0.0}, z {z1 - 1.0f:0.0} m");
                         k++;
                     }
                 }
