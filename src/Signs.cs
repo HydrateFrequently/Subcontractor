@@ -161,21 +161,46 @@ namespace CityMcp
         private static StaticObjectPrefab Prop(PrefabSystem ps, string name, Mesh mesh, SurfaceAsset surface)
         {
             mesh.name = name.Replace("Subcontractor.", "") + "_Mesh" + (s_Meshes++);
+            var b = mesh.bounds;
+            int vertices = mesh.vertexCount, indices = (int)mesh.GetIndexCount(0);
+            float area = Area(mesh);
             var g = s_Db.AddAsset(AssetDataPath.Create("Subcontractor", mesh.name), new[] { mesh });
             g.Save();
+            Unloaded(g, vertices);
             var r = PrefabBase.Create<RenderPrefab>(name + " Mesh");
             r.geometryAsset = g;
             r.surfaceAssets = new[] { surface };
-            var b = mesh.bounds;
             r.bounds = new Bounds3(b.min, b.max);
-            r.vertexCount = mesh.vertexCount;
-            r.indexCount = (int)mesh.GetIndexCount(0);
+            r.vertexCount = vertices;
+            r.indexCount = indices;
             r.meshCount = 1;
-            r.surfaceArea = Area(mesh);
+            r.surfaceArea = area;
             var o = PrefabBase.Create<StaticObjectPrefab>(name);
             o.m_Meshes = new[] { new ObjectMeshInfo { m_Mesh = r, m_Position = float3.zero, m_Rotation = quaternion.identity } };
             if (!ps.AddPrefab(r) || !ps.AddPrefab(o)) throw new Exception("the game did not take " + name);
             return o;
+        }
+
+        /// <summary>
+        /// Leaves a just-saved mesh the way the game's own are before they are drawn: on disk only, nothing in memory.
+        /// The game's loader reads a mesh's file itself and stops with "GeometryData header should only have to be read once!" when
+        /// the mesh still holds the data it was made from (it did: the game failed when the office, with our boards, was placed, 2026-12-22).
+        /// So the data is let go, then the file is read back once here, the way the game reads it, and let go again. Any fault throws here,
+        /// inside Make, so that the sign is left out and the game's own boards stay, rather than the game failing later.
+        /// </summary>
+        private static void Unloaded(GeometryAsset g, int vertices)
+        {
+            g.Unload(true);
+            if (g.data.meshCount != 0 || g.data.meshInfos.IsCreated || g.loading.m_HeaderLoaded) throw new Exception($"{g.name}: its data stayed in memory after it was let go");
+            var back = g.ObtainMeshes();
+            try
+            {
+                if (back == null || back.Length != 1 || back[0] == null || back[0].vertexCount != vertices)
+                    throw new Exception($"{g.name}: read back from its file, it is not the mesh that was written ({back?.Length} meshes, {(back != null && back.Length > 0 && back[0] != null ? back[0].vertexCount : -1)} of {vertices} vertices)");
+            }
+            finally { g.ReleaseMeshes(); }
+            if (g.data.meshCount != 0 || g.data.meshInfos.IsCreated || g.loading.m_HeaderLoaded || g.loading.m_AsyncLoadingStarted)
+                throw new Exception($"{g.name}: its data stayed in memory after the check");
         }
 
         /// <summary>A board or round sign of the given size (x wide, y high, z thin, or x thin), for the office: the size of the game's sign it replaces.</summary>
@@ -282,7 +307,7 @@ namespace CityMcp
         {
             var mb = new MeshBuilder();
             bool thinX = size.x < size.z;
-            float w = thinX ? size.z : size.x, t = math.max(thinX ? size.x : size.z, 0.02f), h = size.y;
+            float w = thinX ? size.z : size.x, t = math.clamp(thinX ? size.x : size.z, 0.02f, 0.1f), h = size.y; // a board, however deep the game's sign with its stand is
             Vector3 A(float a, float y, float n) => Axes(thinX, a, y, n);
             float a0 = -w / 2, a1 = w / 2, y0 = -h / 2, y1 = h / 2, n0 = -t / 2, n1 = t / 2;
             var edge = new Vector2(0.004f, 0.5f);

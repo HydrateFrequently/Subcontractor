@@ -20,6 +20,8 @@ namespace CityMcp
         public bool jobLogs = false;
         /// <summary>Write the chats to disk, so that the last one can be loaded again. See ChatLog.</summary>
         public bool chatLogs = true;
+        /// <summary>The mod's own 3D signs (Signs): false leaves them out, with the game's own boards on the office.</summary>
+        public bool signs = true;
         /// <summary>The AI's cost is paid from the city's money.</summary>
         public bool hardmode = false;
         /// <summary>City money per US cent of AI cost.</summary>
@@ -93,7 +95,7 @@ namespace CityMcp
             {
                 if (Game.SceneFlow.GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
                 {
-                    Signs.Folder = Path.Combine(Path.GetDirectoryName(asset.path), "signs");
+                    if (config.signs) Signs.Folder = Path.Combine(Path.GetDirectoryName(asset.path), "signs");
                     if (AppFiles.Copy(Path.Combine(Path.GetDirectoryName(asset.path), "app"), Path.Combine(Config.Dir, "app")) > 0) log.Info("The Subcontractor app was put in ModsData/CityMcp/app");
                 }
             }
