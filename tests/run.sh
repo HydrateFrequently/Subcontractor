@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"; out="$(mktemp -d)"; cd "$out"
 game="${CS2_MANAGED:-$HOME/.local/share/Steam/steamapps/common/Cities Skylines II/Cities2_Data/Managed}"
 cp "$game"/{Newtonsoft.Json,Unity.Mathematics,Unity.Entities,Unity.Collections,Unity.Burst,Colossal.Mathematics,netstandard,UnityEngine.CoreModule}.dll . 2>/dev/null
 s="$here/src"; t="$here/tests"; build() { mcs -langversion:latest -unsafe -nowarn:0649,1701,1702 "$@" || echo "FAIL compile $*"; }
-build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Direct,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage}.cs &
+build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Direct,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Models}.cs &
 build -out:shape.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/ShapeTest.cs" "$s/Shape.cs" &
 build -out:canvas.exe -r:Unity.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/CanvasTest.cs" "$s/Canvas.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} } public static class Mod { public static L log = new L(); } }' > mod.cs

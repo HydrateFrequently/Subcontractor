@@ -16,6 +16,7 @@
 .citymcp-status { opacity: 0.6; padding: 0 12rem 6rem 12rem; }
 .citymcp-input { font-family: "CityMcp Mono", var(--fontFamily); line-height: 16rem; resize: none; overflow-y: auto; box-sizing: border-box; flex: 0 0 auto; width: 436rem; margin: 0 12rem 12rem 12rem; padding: 8rem; border-radius: 4rem; border: 1rem solid rgba(255, 255, 255, 0.2); background-color: rgba(0, 0, 0, 0.35); color: #fff; font-size: 12rem; }
 .citymcp-tools { padding: 4rem 6rem; }
+.citymcp-model { margin-left: auto; }
 .citymcp-on { opacity: 1; color: #59ccff; }
 .citymcp-sel { justify-content: space-between; align-items: center; padding: 0 12rem 6rem 12rem; color: #59ccff; }
 .citymcp-pair { display: flex; flex-direction: column; align-items: center; padding: 8rem 12rem; }

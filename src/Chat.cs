@@ -95,6 +95,7 @@ namespace CityMcp
                 o["chat"] = s_Id;
                 if (past != "") o["past"] = past;
                 if (prefabs != null) o["prefabs"] = prefabs;
+                if (Models.App != "") o["model"] = Models.App; // only the companion reads it
                 Push(o);
             }
             Started?.Invoke(sent);
@@ -281,6 +282,7 @@ namespace CityMcp
                     case "tool": if (s_Busy) Add("tool", Cut(text.Replace("\r", " ").Replace("\n", " "), MaxTool)); break; // one line per tool call
                     case "fee": Fee.Bill(e); break;
                     case "tokens": Usage.Tokens(e); break;
+                    case "model": Models.Used(Json.Str(e["text"]), Json.Str(e["choice"])); break;
                     case "limits": Usage.Limits(e["windows"]); break;
                     case "status": s_Status = Cut(text, MaxStatus); break;
                     case "error": if (s_Busy) Add("error", text); s_Busy = false; s_Status = ""; ended = true; break;
@@ -302,7 +304,7 @@ namespace CityMcp
         public static string Snapshot(bool connected)
         {
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { connected, api = Direct.State, clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
+                return JsonConvert.SerializeObject(new { connected, api = Direct.State, model = Models.Snapshot(), clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
         }
     }
 }

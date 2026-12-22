@@ -315,6 +315,7 @@ def call(name):
         m = read()
         if m.get("request", {}).get("subtype") == "interrupt": out({"type": "result", "session_id": sid, "is_error": True, "subtype": "error_during_execution", "total_cost_usd": base + 0.005}); sys.exit(0)
         if m["type"] == "control_response": return m["response"]["response"]["mcp_response"]
+asked = a[a.index("--model") + 1] if "--model" in a else "-"; open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked"), "a").write(asked + "\\n")
 assert read()["request"]["subtype"] == "initialize"
 text = read()["message"]["content"]; open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "got"), "w").write(text); past = "[Earlier in this chat:]" in text; text = text.split("[New message:]\\n")[-1]; res = a[a.index("--resume") + 1] if "--resume" in a else "-"
 env = "clean" if not [k for k in os.environ if "CITYMCP" in k] and p["mcpServers"]["city"] == {"type": "sdk", "name": "city"} and resource.getrlimit(resource.RLIMIT_CORE)[0] == 1 and os.listdir(".") == [] else "BAD"
@@ -322,7 +323,7 @@ if text == "hang": subprocess.Popen(["sleep", "60"])
 base = 0.01 if res != "-" else 0
 if text == "deaf": out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "x"}}}); time.sleep(60)
 if "-" != res and res.startswith("GONE"): sys.exit(1)
-sid = "GONE" if text == "early" else "S1"; out({"type": "system", "subtype": "init", "session_id": sid})
+sid = "GONE" if text == "early" else "S1"; out({"type": "system", "subtype": "init", "session_id": sid, "model": {"opus": "claude-opus-5-6[1m]", "haiku": "claude-haiku-4-5-20251001"}.get(asked, "claude-sonnet-5-6")})
 out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4000000000 - 1, "rateLimitType": "seven_day", "utilization": 0.92, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 3900000000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 3999999999, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}}, "session_id": sid})
 out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 4}}}})
 out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 40}}})
@@ -357,6 +358,9 @@ assert sys.stdin.read() == ""
         cmd("clear"); cmd("send slow"); cmd("send q1"); cmd("send q2"); s = until(lambda s: not s["busy"] and not s["queue"] and s["messages"][-1]["role"] == "agent", 20); ok("waiting prompts run in order, and their tools work", [m["text"].split("|")[0] for m in s["messages"] if m["role"] in ("user", "agent")] == ["slow", "slow", "q1", "q1", "q2", "q2"], s["messages"])
         n0 = cmd("send slow")["steps"]; cmd("send later"); until(lambda s: s["steps"] > n0); cmd("stop"); s = until(lambda s: not s["busy"], 5); time.sleep(0.3); s = cmd("show"); ok("Stop also holds the waiting prompts", s["hold"] and len(s["queue"]) == 1 and not s["busy"], s["queue"])
         cmd("continue"); s = until(lambda s: not s["queue"] and not s["busy"]); ok("Continue lets them run", s["messages"][-1]["text"].startswith("later|") and not s["hold"], s["messages"][-1])
+        def asked(c): cmd(c); cmd("send which"); s = until(lambda s: not s["busy"]); return (d / "asked").read_text().split("\n")[-2], s["model"]["now"], s["model"]["used"], "|S1|" in s["messages"][-1]["text"]
+        x = [asked(c) for c in ("show", "model opus", "model haiku", "model gpt", "model ")]; ok("the model from the window goes to Claude Code, in the same chat, and what runs is shown", x == [("-", "", "Sonnet 5.6", True), ("opus", "opus", "Opus 5.6", True), ("haiku", "haiku", "Haiku 4.5", True), ("haiku", "haiku", "Haiku 4.5", True), ("-", "", "Sonnet 5.6", True)], x)
+        s = cmd("model opus"); ok("a new choice hides the old model, and the app has a Default", s["model"]["used"] == "" and s["model"]["list"][0] == {"line": "", "name": "Default"} and len(s["model"]["list"]) == 5, s["model"]); cmd("model ")
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"])
         def got(s, text): cmd("send " + text); until(lambda s: not s["busy"]); return (d / "got").read_text()
         A = {"road": ["Small Road|Two-Lane Road|32", "Alley|18"], "zone": ["Office Low"]}; B = {"road": ["Small Road|Two-Lane Road|32"], "zone": ["Office Low"], "building": ["Hospital01||1880000|23x10"]}

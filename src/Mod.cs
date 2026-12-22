@@ -25,8 +25,10 @@ namespace CityMcp
         /// <summary>City money per US cent of AI cost.</summary>
         public int hardmodeRate = 10000;
 
-        /// <summary>For the agent that uses an API key. See Direct.Models.</summary>
-        public string model = "claude-opus-5-5";
+        /// <summary>For the agent that uses an API key. See Models.</summary>
+        public string model = "claude-opus-5-6";
+        /// <summary>For the Subcontractor app: fable, opus, sonnet, haiku, or empty for the default of the app and Claude Code.</summary>
+        public string appModel = "";
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
         public double spendLimitUsd = 2;
 
@@ -45,7 +47,7 @@ namespace CityMcp
             c.hardmodeRate = Math.Min(Math.Max(0, c.hardmodeRate), 10000000);
             c.backupIdleMinutes = Math.Max(1, c.backupIdleMinutes);
             if (!(c.spendLimitUsd >= 0 && c.spendLimitUsd <= 1000)) c.spendLimitUsd = 2; // also replaces NaN
-            if (Array.FindIndex(Direct.Models, m => m.id == c.model) < 0) c.model = Direct.Models[0].id;
+            c.model = Models.Find(c.model).id;
             c.Save(); // also removes the token that version 0.1.0 test builds kept in this file
             return c;
         }

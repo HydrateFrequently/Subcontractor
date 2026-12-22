@@ -20,13 +20,6 @@ namespace CityMcp
     /// </summary>
     public static class Direct
     {
-        public sealed class Model { public string id, name; public double input, output, write, read; } // USD per million tokens, caching for 5 minutes
-        public static readonly Model[] Models =
-        {
-            new Model { id = "claude-opus-5-5", name = "Opus 5.5", input = 4, output = 20, write = 5, read = 0.2 },
-            new Model { id = "claude-sonnet-5-5", name = "Sonnet 5.5", input = 2, output = 10, write = 2.5, read = 0.1 },
-        };
-
         private const string Version = "2026-10-21", Beta = "thinking-display-updates-2026-08-18";
         private const int MaxTokens = 32000, Tries = 4, LongChat = 150000;
         /// <summary>Changed only by tests.</summary>
@@ -61,15 +54,17 @@ namespace CityMcp
         private static readonly SemaphoreSlim s_One = new SemaphoreSlim(1); // after a quick reconnect the old prompt may still be ending
 
         private static string KeyFile => Path.Combine(Config.Dir, "api-key.txt");
-        private static Model Current => Models.FirstOrDefault(m => m.id == Mod.config.model) ?? Models[0];
         private static double Limit => Mod.config.spendLimitUsd;
+
+        /// <summary>The API key is in use, not the Subcontractor app.</summary>
+        public static bool On { get { lock (s_Lock) return s_On; } }
 
         /// <summary>For the window. Holds no part of the key.</summary>
         public static object State
         {
             get
             {
-                lock (s_Lock) return new { on = s_On, key = s_Key != null, checking = s_Checking, model = Current.name, spent = Usd(s_Spent), limit = Usd(Allowed), more = Usd(Limit), full = s_AtLimit };
+                lock (s_Lock) return new { on = s_On, key = s_Key != null, checking = s_Checking, model = Models.Api.name, spent = Usd(s_Spent), limit = Usd(Allowed), more = Usd(Limit), full = s_AtLimit };
             }
         }
 
@@ -130,7 +125,7 @@ namespace CityMcp
                 {
                     string why = null;
                     using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-                    using (var r = await s_Http.Value.SendAsync(Request(HttpMethod.Get, "/v1/models/" + Current.id, key, null), stop.Token).ConfigureAwait(false))
+                    using (var r = await s_Http.Value.SendAsync(Request(HttpMethod.Get, "/v1/models/" + Models.Api.id, key, null), stop.Token).ConfigureAwait(false))
                         if (!r.IsSuccessStatusCode) why = Why((int)r.StatusCode, await r.Content.ReadAsStringAsync().ConfigureAwait(false));
                     if (why != null) { Chat.Note(why); return; }
                     if (save) { Directory.CreateDirectory(Config.Dir); File.WriteAllText(KeyFile, key); }
@@ -146,15 +141,6 @@ namespace CityMcp
         }
 
         // ---- choices in the window ----
-
-        public static void NextModel()
-        {
-            if (Chat.Busy) return;
-            int i = Array.IndexOf(Models, Current);
-            Mod.config.model = Models[(i + 1) % Models.Length].id;
-            Mod.config.Save();
-            Chat.Touch();
-        }
 
         /// <summary>The player allows more spending. The agent goes on when it was stopped in the middle.</summary>
         public static void More()
@@ -226,7 +212,7 @@ namespace CityMcp
                 if (m["prefabs"] is JObject now) s_Known = now;
                 s_Messages.Add(User(new JArray(Text(text))));
                 s_Cut = true;
-                end = await Loop(bill, life, work).ConfigureAwait(false);
+                end = await Loop(Models.Api, bill, life, work).ConfigureAwait(false);
                 if (end == null) s_Cut = false;
             }
             catch (Exception) when (work.IsCancellationRequested) { end = "Stopped."; }
@@ -264,14 +250,14 @@ namespace CityMcp
         private static string Tokens(long n) => n < 1000 ? n.ToString(Inv) : n < 1000000 ? (n / 1000.0).ToString("0.#", Inv) + "k" : (n / 1e6).ToString("0.##", Inv) + "M";
 
         /// <summary>Asks, runs the tools that Claude wants, and asks again until it is done. Returns the reason when it ended early.</summary>
-        private static async Task<string> Loop(Bill bill, CancellationToken life, CancellationToken work)
+        private static async Task<string> Loop(Models.Model model, Bill bill, CancellationToken life, CancellationToken work)
         {
             while (true)
             {
                 work.ThrowIfCancellationRequested();
                 Pairing.Use(life);
                 if (Full()) return $"The spending limit of {Usd(Allowed)} for this game session is reached. Click Allow more to go on.";
-                var r = await Ask(bill, life, work).ConfigureAwait(false);
+                var r = await Ask(model, bill, life, work).ConfigureAwait(false);
                 var calls = r.content.OfType<JObject>().Where(b => Json.Str(b["type"]) == "tool_use").ToList();
                 if (r.stop == "tool_use" && calls.Count > 0)
                 {
@@ -353,12 +339,13 @@ namespace CityMcp
         private static string Cut(string s, int max) => s.Length > max ? s.Substring(0, max) : s;
         private static string Root(Exception e) { while (e.InnerException != null) e = e.InnerException; return Cut(e.Message, 200); }
 
-        private static HttpRequestMessage Request(HttpMethod method, string path, string key, string body)
+        private static HttpRequestMessage Request(HttpMethod method, string path, string key, string body, bool notes = false)
         {
             var q = new HttpRequestMessage(method, Base + path);
             q.Headers.Add("x-api-key", key);
             q.Headers.Add("anthropic-version", Version);
-            if (body != null) { q.Headers.Add("anthropic-beta", Beta); q.Content = new StringContent(body, new UTF8Encoding(false), "application/json"); }
+            if (notes) q.Headers.Add("anthropic-beta", Beta);
+            if (body != null) { q.Content = new StringContent(body, new UTF8Encoding(false), "application/json"); }
             return q;
         }
 
@@ -371,9 +358,8 @@ namespace CityMcp
             return type == null ? $"Unexpected answer from the network, HTTP {status}." : $"Claude API: {text} (HTTP {status})";
         }
 
-        private static async Task<Answer> Ask(Bill bill, CancellationToken life, CancellationToken work)
+        private static async Task<Answer> Ask(Models.Model model, Bill bill, CancellationToken life, CancellationToken work)
         {
-            var model = Current;
             string key;
             lock (s_Lock) key = s_Key;
             if (key == null) throw new ApiError("There is no API key.");
@@ -382,7 +368,7 @@ namespace CityMcp
                 ["model"] = model.id,
                 ["max_tokens"] = MaxTokens,
                 ["stream"] = true,
-                ["thinking"] = new JObject { ["type"] = "adaptive", ["display"] = "updates" },
+                ["thinking"] = model.notes ? new JObject { ["type"] = "adaptive", ["display"] = "updates" } : new JObject { ["type"] = "adaptive" },
                 ["output_config"] = new JObject { ["effort"] = "medium" },
                 ["cache_control"] = new JObject { ["type"] = "ephemeral" }, // moves along with the end of the chat
                 ["tools"] = Mcp.ApiTools(),
@@ -402,7 +388,7 @@ namespace CityMcp
             }
         }
 
-        private static async Task<Answer> Once(Model model, string key, string body, Bill bill, CancellationToken life, CancellationToken work)
+        private static async Task<Answer> Once(Models.Model model, string key, string body, Bill bill, CancellationToken life, CancellationToken work)
         {
             var got = new Answer();
             var blocks = new SortedDictionary<int, JObject>();
@@ -433,7 +419,7 @@ namespace CityMcp
                 try
                 {
                     quiet.CancelAfter(SilenceMs);
-                    using (var q = Request(HttpMethod.Post, "/v1/messages", key, body))
+                    using (var q = Request(HttpMethod.Post, "/v1/messages", key, body, model.notes))
                     using (var r = await s_Http.Value.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, quiet.Token).ConfigureAwait(false))
                     using (quiet.Token.Register(r.Dispose)) // the old Mono reader does not look at the token
                     {
@@ -505,7 +491,7 @@ namespace CityMcp
                 {
                     Flush();
                     if (!over) output = Math.Max(output, seen / 3); // ended early: the real number is not known, so this is an estimate
-                    double usd = (input * model.input + write * model.write + read * model.read + output * model.output) / 1e6;
+                    double usd = (input * model.input + write * model.write + read * model.read + output * model.output) / 1e6 * (model.dearAbove > 0 && input + write + read > model.dearAbove ? 5 : 1);
                     bill.input += input + write + read; bill.output += output; bill.usd += usd;
                     lock (s_Lock) s_Spent += usd;
                 }
