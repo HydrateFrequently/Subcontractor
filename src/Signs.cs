@@ -446,10 +446,10 @@ namespace CityMcp
         public static void Apply(EntityManager em, bool saving)
         {
             if (!saving) ClearOldFigures(em);
-            if (HeldWorks)
+            if (!Crowd.Citizens)
             {
                 ApplyFakes(em, saving);
-                // No standing signs: the fake protesters hold theirs.
+                // No signs for real citizens: the fake protesters have theirs.
                 foreach (var kv in s_At) Remove(em, kv.Value.sign);
                 s_At.Clear();
                 return;

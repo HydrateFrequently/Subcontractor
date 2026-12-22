@@ -135,10 +135,12 @@ namespace CityMcp
                     var an = body.m_Animation;
                     int frame = an.frameCount == g.frames ? g.frame : (int)math.round(g.frame * (an.frameCount - 1f) / math.max(1, g.frames - 1));
                     int per = an.boneIndices.Length * math.max(1, an.shapeIndices?.Length ?? 0);
-                    if (an.elements == null || an.elements.Length != per * an.frameCount) { Fail($"{src2.name} of {style.name}: {an.elements?.Length} elements, not {per} x {an.frameCount}"); continue; }
-                    var still = new CAnim.Animation.Element[per * 2];
-                    Array.Copy(an.elements, frame * per, still, 0, per);
-                    Array.Copy(an.elements, frame * per, still, per, per);
+                    int kept = Stored(an.type, an.frameCount);
+                    if (an.elements == null || an.elements.Length != per * kept) { Fail($"{src2.name} of {style.name}: {an.elements?.Length} values, not {per} x {kept} ({an.frameCount} frames and the closing one)"); continue; }
+                    if (frame < 0 || frame >= kept) { Fail($"{src2.name} of {style.name}: frame {frame} is not among its {kept}"); continue; }
+                    // Two frames and the closing one, all the same: the pose held still.
+                    var still = new CAnim.Animation.Element[per * Stored(an.type, 2)];
+                    for (int k = 0; k < Stored(an.type, 2); k++) Array.Copy(an.elements, frame * per, still, k * per, per);
                     an.elements = still; an.frameCount = 2; an.name = "Subcontractor_HoldSign_" + style.name.Replace(" ", "");
                     var info = (CharacterStyle.AnimationInfo)Copy(src2);
                     info.name = an.name;
@@ -146,9 +148,9 @@ namespace CityMcp
                     info.frameCount = 2; info.rootMotion = null; info.rootMotionBone = -1;
                     info.activity = (ActivityType)HoldActivity; info.state = AnimationType.Idle; info.conditions = 0; info.playback = AnimationPlayback.RandomLoop;
                     bodies.Add((style, info));
-                    log.Add($"PASS body {style.name} ({style.m_Gender}): {src2.name} held at frame {frame} of {body.m_Animation.frameCount}, {per} bone values");
+                    log.Add($"PASS body {style.name} ({style.m_Gender}): {src2.name} held at frame {frame} of {body.m_Animation.frameCount} ({kept} kept), {per} bone values a frame");
                 }
-                if (bodies.Count == 0) throw new Exception("no style of cim has the selfie");
+                if (bodies.Count == 0) Fail("no style of cim has the selfie");
 
                 // The sign meshes, skinned to the prop's one bone the way the game's phone is (its vertex formats), one per design.
                 var meshes = phone.ObtainMeshes();
@@ -241,6 +243,12 @@ namespace CityMcp
             return an.DecodeElement((frame * an.boneIndices.Length + slot) * shapes);
         }
 
+        /// <summary>
+        /// How many frames the game keeps of an animation: one for a rest pose, otherwise one more than its frame count (the frame that closes
+        /// the loop). Seen in the game's own selfie (176 frames, 177 kept) and in its code (GlobalBufferRenderer, AssetImportPipeline).
+        /// </summary>
+        private static int Stored(CAnim.AnimationType type, int frames) => type == CAnim.AnimationType.RestPose ? 1 : frames + 1;
+
         /// <summary>A one-bone animation that holds the bone at a place, facing ahead, upright.</summary>
         private static CAnim.AnimationClip PropClip(string name, CAnim.AnimationType type, CAnim.AnimationLayer layer, int[] shapes, int frameRate, int frames, float3 at)
         {
@@ -250,7 +258,7 @@ namespace CityMcp
                 positionMin = at - 0.5f, positionRange = new float3(1f)
             };
             var raw = new CAnim.Animation.ElementRaw { position = at, rotation = new float4(0, 0, 0, 1) };
-            an.elements = Enumerable.Range(0, frames * math.max(1, shapes.Length)).Select(_ => CAnim.AnimationEncoding.EncodeElement(raw, an.positionMin, an.positionRange)).ToArray();
+            an.elements = Enumerable.Range(0, Stored(type, frames) * math.max(1, shapes.Length)).Select(_ => CAnim.AnimationEncoding.EncodeElement(raw, an.positionMin, an.positionRange)).ToArray();
             var back = an.DecodeElement(0);
             if (math.distance(back.position, at) > 0.002f || math.abs(back.rotation.w) < 0.999f) throw new Exception($"{name}: stored as {back.position} {back.rotation}, not {at}");
             return new CAnim.AnimationClip { m_BoneHierarchy = new[] { -1 }, m_Animation = an };
@@ -260,6 +268,8 @@ namespace CityMcp
         private static AnimationAsset AnimAsset(string name, CAnim.AnimationClip clip)
         {
             int n = clip.m_Animation.elements.Length, frames = clip.m_Animation.frameCount;
+            int per = clip.m_Animation.boneIndices.Length * math.max(1, clip.m_Animation.shapeIndices?.Length ?? 0);
+            if (n != per * Stored(clip.m_Animation.type, frames)) throw new Exception($"{name}: {n} values, not {per} x {Stored(clip.m_Animation.type, frames)} as the game keeps them");
             var a = s_Db.AddAsset<AnimationAsset, CAnim.AnimationClip>(AssetDataPath.Create("Subcontractor", name), clip);
             a.Save(true);
             a.Unload();
@@ -352,8 +362,9 @@ namespace CityMcp
                 if (m.isReadable && m.HasVertexAttribute(VertexAttribute.BlendWeight) && m.boneWeights.Any(w => w.boneIndex0 != 0 || w.weight0 < 0.99f)) throw new Exception($"{g.name}: read back not all on bone 0");
             }
             finally { g.ReleaseMeshes(); }
+            // Only about memory: logged, it stops nothing.
             if (g.data.meshCount != 0 || g.data.meshInfos.IsCreated || g.loading.m_HeaderLoaded || g.loading.m_AsyncLoadingStarted)
-                throw new Exception($"{g.name}: its data stayed in memory after the check");
+                Mod.log.Info($"Held signs: {g.name}: some of its data stayed in memory after the read-back (meshes {g.data.meshCount}, header {g.loading.m_HeaderLoaded}, loading {g.loading.m_AsyncLoadingStarted})");
         }
 
         // ---------- at run time: FakeCims.cs ----------

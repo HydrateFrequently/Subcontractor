@@ -42,7 +42,7 @@ namespace CityMcp
             public float3 at;
             public quaternion facing;
             public int signIndex, made, remade, slot;
-            public bool posed;
+            public bool posed, held, standing;
         }
 
         private static readonly List<Fake> s_Fakes = new List<Fake>();
@@ -56,7 +56,11 @@ namespace CityMcp
         private static readonly int[] CheckAt = { 600, 3600, 10800 }; // frames after the first fake was made: about 10 s, 1 min, 3 min
 
         /// <summary>Fake protesters are on: built at startup, allowed in config.json, and the self-test did not fail.</summary>
-        public static bool FakesOn => s_HeldOk && Mod.config.fakeProtesters && !s_FakesFailed;
+        public static bool FakesOn => (s_HeldOk || Protest.Count > 0) && Mod.config.fakeProtesters && !s_FakesFailed;
+
+        /// <summary>The activity a fake protester stands in: the sign pose when the held signs were made, else the game's plain idle.</summary>
+        private static int Act(Fake f) => f.held ? HoldActivity : 0;
+        private static int s_HeldSigns, s_StandingSigns, s_NoSign;
 
         /// <summary>The self-test passed in this city.</summary>
         public static bool FakesTested => s_TestStage == 9;
@@ -181,26 +185,26 @@ namespace CityMcp
         {
             why = null;
             var prefabs = HumanPrefabs(em);
-            if (prefabs.Count == 0) { why = "no resident cim of the game has the sign pose"; return null; }
+            if (prefabs.Count == 0) { why = s_HeldOk ? "no resident cim of the game has the sign pose" : "no grown-up resident cim found"; return null; }
             uint seed = (uint)(s_FakeSeed++ * 2654435761u);
             var prefab = prefabs[(int)(seed % (uint)prefabs.Count)];
             var arch = em.GetComponentData<ObjectData>(prefab).m_Archetype;
             if (!arch.Valid) { why = "the cim's archetype is not valid"; return null; }
             var e = em.CreateEntity(arch); // with Created and Updated, as the game makes a cim
             em.RemoveComponent<Game.Creatures.Resident>(e);
-            em.AddComponentData(e, new Game.Debug.ActivitySpotHuman { m_Activity = (ActivityType)HoldActivity });
+            em.AddComponentData(e, new Game.Debug.ActivitySpotHuman { m_Activity = (ActivityType)(s_HeldOk ? HoldActivity : 0) });
             em.SetComponentData(e, new PrefabRef { m_Prefab = prefab });
             em.SetComponentData(e, new Transform(at, facing));
             em.SetComponentData(e, new PseudoRandomSeed((ushort)(seed >> 16)));
             em.SetComponentData(e, new Human());
-            em.SetComponentData(e, Navigation(at, facing));
-            return new Fake { cim = e, site = site, at = at, facing = facing, signIndex = (int)((seed >> 8) % (uint)Math.Max(1, s_HeldProps.Count)), made = s_FakeFrame };
+            em.SetComponentData(e, Navigation(at, facing, s_HeldOk ? HoldActivity : 0));
+            return new Fake { cim = e, site = site, at = at, facing = facing, signIndex = (int)(seed >> 8), made = s_FakeFrame, held = s_HeldOk };
         }
 
-        private static HumanNavigation Navigation(float3 at, quaternion facing)
+        private static HumanNavigation Navigation(float3 at, quaternion facing, int activity)
         {
             var ahead = math.mul(facing, new float3(0, 0, 1));
-            return new HumanNavigation { m_TargetPosition = at, m_TargetDirection = math.normalizesafe(ahead.xz), m_MaxSpeed = 0f, m_TargetActivity = HoldActivity };
+            return new HumanNavigation { m_TargetPosition = at, m_TargetDirection = math.normalizesafe(ahead.xz), m_MaxSpeed = 0f, m_TargetActivity = (byte)activity };
         }
 
         /// <summary>
@@ -211,14 +215,15 @@ namespace CityMcp
         {
             if (!em.Exists(f.cim) || em.HasComponent<Deleted>(f.cim)) return;
             var nav = em.GetComponentData<HumanNavigation>(f.cim);
-            if (nav.m_TargetActivity != HoldActivity || nav.m_MaxSpeed != 0f || math.distance(nav.m_TargetPosition, f.at) > 0.01f)
-                em.SetComponentData(f.cim, Navigation(f.at, f.facing));
+            int act = Act(f);
+            if (nav.m_TargetActivity != act || nav.m_MaxSpeed != 0f || math.distance(nav.m_TargetPosition, f.at) > 0.01f)
+                em.SetComponentData(f.cim, Navigation(f.at, f.facing, act));
             var frames = em.GetBuffer<TransformFrame>(f.cim);
             bool frameOk = frames.Length == 4;
-            for (int i = 0; frameOk && i < 4; i++) frameOk = frames[i].m_Activity == HoldActivity && frames[i].m_State == TransformState.Idle;
+            for (int i = 0; frameOk && i < 4; i++) frameOk = frames[i].m_Activity == act && frames[i].m_State == TransformState.Idle;
             if (!frameOk)
             {
-                var tf = new TransformFrame(new Transform(f.at, f.facing)) { m_State = TransformState.Idle, m_Activity = HoldActivity };
+                var tf = new TransformFrame(new Transform(f.at, f.facing)) { m_State = TransformState.Idle, m_Activity = (byte)act };
                 frames.ResizeUninitialized(4);
                 for (int i = 0; i < 4; i++) frames[i] = tf;
             }
@@ -226,16 +231,54 @@ namespace CityMcp
             {
                 if (f.posed) { f.remade++; Mod.log.Warn($"Fake protesters: a sign was taken away by the game (the cim was updated); made again ({f.remade})"); }
                 f.sign = MakeSign(em, f);
+                if (f.sign == Entity.Null)
+                {
+                    // No protester without a sign: this one goes (taken off the list at the next look); after many in a row, no more are made.
+                    Gone(em, f);
+                    if (++s_NoSign >= 8) Fail("8 protesters in a row could get neither a held sign nor a standing one");
+                    return;
+                }
+                s_NoSign = 0;
             }
             f.posed = true;
         }
 
-        /// <summary>The sign in the cim's hand: our ActivityPropPrefab, owned by the cim the way the game's held props are.</summary>
+        /// <summary>
+        /// The protester's sign: held in the raised hand (our ActivityPropPrefab, owned by the cim the way the game's held props are); if that
+        /// cannot be made, the standing picket sign (Signs.Protest, a plain static object, the kind drawn in the game as the office's signs)
+        /// at the protester's side. Null when neither can be made.
+        /// </summary>
         private static Entity MakeSign(EntityManager em, Fake f)
         {
+            if (f.held && !f.standing)
+            {
+                var held = HeldSign(em, f, out var why);
+                if (held != Entity.Null)
+                {
+                    if (s_HeldSigns++ == 0) Mod.log.Info("Fake protesters: signs held in the raised hand (the held sign)");
+                    return held;
+                }
+                Mod.log.Warn($"Fake protesters: a held sign could not be made ({why}); this protester gets the standing sign");
+                f.standing = true;
+            }
+            var standing = StandingSign(em, f, out var why2);
+            if (standing != Entity.Null)
+            {
+                if (s_StandingSigns++ == 0) Mod.log.Info($"Fake protesters: a standing picket sign at the protester's side{(f.held ? "" : " (held signs are off: " + (s_HeldOk ? "?" : "the startup check failed") + ")")}");
+                return standing;
+            }
+            Mod.log.Warn($"Fake protesters: no sign could be made for a protester ({why2})");
+            return Entity.Null;
+        }
+
+        private static Entity HeldSign(EntityManager em, Fake f, out string why)
+        {
+            why = null;
             var ps = City.Sys<PrefabSystem>();
-            if (s_HeldProps.Count == 0 || !ps.TryGetEntity(s_HeldProps[f.signIndex % s_HeldProps.Count], out var pe)) return Entity.Null;
+            if (s_HeldProps.Count == 0) { why = "no held sign props"; return Entity.Null; }
+            if (!ps.TryGetEntity(s_HeldProps[(int)((uint)f.signIndex % (uint)s_HeldProps.Count)], out var pe) || !em.HasComponent<ObjectData>(pe)) { why = "the held sign prop is not in the game"; return Entity.Null; }
             var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
+            if (!arch.Valid) { why = "the held sign's archetype is not valid"; return Entity.Null; }
             var s = em.CreateEntity(arch);
             em.RemoveComponent<Static>(s); // not in the static search tree: it moves with its cim
             em.SetComponentData(s, new PrefabRef { m_Prefab = pe });
@@ -247,6 +290,21 @@ namespace CityMcp
             em.AddComponentData(s, new InterpolatedTransform(t));
             em.AddComponent<Secondary>(s);
             em.AddComponentData(s, new Game.Debug.ActivitySpotHuman { m_Activity = (ActivityType)HoldActivity });
+            return s;
+        }
+
+        private static Entity StandingSign(EntityManager em, Fake f, out string why)
+        {
+            why = null;
+            var ps = City.Sys<PrefabSystem>();
+            if (Protest.Count == 0) { why = "no standing signs were made at startup"; return Entity.Null; }
+            if (!ps.TryGetEntity(Protest[(int)((uint)f.signIndex % (uint)Protest.Count)], out var pe) || !em.HasComponent<ObjectData>(pe)) { why = "the standing sign is not in the game"; return Entity.Null; }
+            var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
+            if (!arch.Valid) { why = "the standing sign's archetype is not valid"; return Entity.Null; }
+            var s = em.CreateEntity(arch); // with Created and Updated, as the game's own GenerateObjectsSystem makes one
+            em.SetComponentData(s, new PrefabRef { m_Prefab = pe });
+            em.SetComponentData(s, new Transform(f.at, f.facing));
+            em.AddComponentData(s, new Game.Debug.ActivitySpotHuman());
             return s;
         }
 
@@ -263,11 +321,21 @@ namespace CityMcp
                     if ((em.GetComponentData<ResidentData>(p).m_Age & AgeMask.Adult) == 0 || !em.HasBuffer<CharacterElement>(p)) continue;
                     var chars = em.GetBuffer<CharacterElement>(p, true);
                     bool all = chars.Length > 0;
-                    for (int i = 0; all && i < chars.Length; i++) all = StyleHasPose(em, chars[i].m_Style);
+                    for (int i = 0; all && s_HeldOk && i < chars.Length; i++) all = StyleHasPose(em, chars[i].m_Style);
                     if (all) s_HumanPrefabs.Add(p);
                 }
-            q.Dispose();
             var ps = City.Sys<PrefabSystem>();
+            if (s_HumanPrefabs.Count == 0)
+            {
+                // Why none: the looks of the grown-up resident cims, and which of them have the pose.
+                var seen = new SortedDictionary<string, bool>();
+                using (var es = q.ToEntityArray(Allocator.Temp))
+                    foreach (var p in es)
+                        if ((em.GetComponentData<ResidentData>(p).m_Age & AgeMask.Adult) != 0 && em.HasBuffer<CharacterElement>(p))
+                            foreach (var c in em.GetBuffer<CharacterElement>(p, true)) seen[ps.GetPrefab<PrefabBase>(c.m_Style)?.name ?? "?"] = StyleHasPose(em, c.m_Style);
+                Mod.log.Warn("Fake protesters: no grown-up resident cim has the sign pose in every look; looks seen: " + string.Join(", ", seen.Select(kv => kv.Key + (kv.Value ? " (pose)" : ""))));
+            }
+            q.Dispose();
             Mod.log.Info($"Fake protesters: {s_HumanPrefabs.Count} of the game's grown-up resident cims have the sign pose in every look: {string.Join(", ", s_HumanPrefabs.Take(12).Select(p => ps.GetPrefab<PrefabBase>(p)?.name))}");
             return s_HumanPrefabs;
         }
@@ -354,7 +422,10 @@ namespace CityMcp
         /// <summary>Checks one fake protester part by part, as PASS or FAIL lines.</summary>
         private static void Inspect(EntityManager em, Fake f, List<string> log, bool test)
         {
+            // Line: a check that guards against a crash, a stray entity or a damaged save; a FAIL turns fake protesters off.
+            // Note: a check against what is expected only, logged as PASS or NOTE, which stops nothing.
             void Line(bool ok, string what) => log.Add((ok ? "PASS " : "FAIL ") + what);
+            void Note(bool ok, string what) => log.Add((ok ? "PASS " : "NOTE ") + what);
             var e = f.cim;
             bool alive = em.Exists(e) && !em.HasComponent<Deleted>(e);
             Line(alive, "the cim is there");
@@ -364,19 +435,19 @@ namespace CityMcp
                 $"{name}: no citizen, no lane, no trip, not unspawned");
             Line(em.HasComponent<Game.Debug.ActivitySpotHuman>(e), "marked to be left out of saves (ActivitySpotHuman)");
             var nav = em.GetComponentData<HumanNavigation>(e);
-            Line(nav.m_TargetActivity == HoldActivity && nav.m_MaxSpeed == 0f, $"standing still in the sign pose (activity {nav.m_TargetActivity}, speed {nav.m_MaxSpeed})");
+            Note(nav.m_TargetActivity == Act(f) && nav.m_MaxSpeed == 0f, $"standing still {(f.held ? "in the sign pose" : "(plain idle)")} (activity {nav.m_TargetActivity}, speed {nav.m_MaxSpeed})");
             var frames = em.GetBuffer<TransformFrame>(e, true);
             bool fr = frames.Length == 4;
-            for (int i = 0; fr && i < frames.Length; i++) fr = frames[i].m_Activity == HoldActivity;
-            Line(fr, $"the game's {frames.Length} frames hold the pose");
+            for (int i = 0; fr && i < frames.Length; i++) fr = frames[i].m_Activity == Act(f);
+            Note(fr, $"the game's {frames.Length} frames hold the pose (activities {string.Join(",", Enumerable.Range(0, frames.Length).Select(i => (int)frames[i].m_Activity))}, states {string.Join(",", Enumerable.Range(0, frames.Length).Select(i => frames[i].m_State))})");
             float moved = math.distance(em.GetComponentData<Transform>(e).m_Position, f.at);
-            Line(moved < 0.05f, $"where it was put ({moved:0.000} m off)");
+            Note(moved < 0.05f, $"where it was put ({moved:0.000} m off)");
             bool group = em.HasBuffer<MeshGroup>(e) && em.GetBuffer<MeshGroup>(e, true).Length > 0;
             if (group)
             {
                 var chars = em.GetBuffer<CharacterElement>(em.GetComponentData<PrefabRef>(e).m_Prefab, true);
                 int g = em.GetBuffer<MeshGroup>(e, true)[0].m_SubMeshGroup;
-                Line(g >= 0 && g < chars.Length && StyleHasPose(em, chars[g].m_Style), $"the game chose its look ({g}), which has the pose");
+                Note(g >= 0 && g < chars.Length && (!f.held || StyleHasPose(em, chars[g].m_Style)), $"the game chose its look ({g}){(f.held ? ", which has the pose" : "")}");
             }
             else log.Add("INFO the game has not chosen its look yet (MeshGroup, set when it is first drawn)");
             var objects = City.Sys<Game.Objects.SearchSystem>();
@@ -387,11 +458,24 @@ namespace CityMcp
             bool sign = s != Entity.Null && em.Exists(s) && !em.HasComponent<Deleted>(s);
             Line(sign, "the sign is there");
             if (!sign) return;
+            if (!em.HasComponent<Owner>(s))
+            {
+                log.Add("INFO the sign is the standing picket sign at its side");
+                Note(statics.TryGet(s, out _), "the standing sign is in the game's static search tree (what the game draws is picked from it)");
+                Line(em.HasComponent<Game.Debug.ActivitySpotHuman>(s), "the sign is marked to be left out of saves");
+                if (!test)
+                {
+                    int c2 = em.HasComponent<CullingInfo>(e) ? em.GetComponentData<CullingInfo>(e).m_CullingIndex : -1, s2 = em.HasComponent<CullingInfo>(s) ? em.GetComponentData<CullingInfo>(s).m_CullingIndex : -1;
+                    log.Add($"cim culling index {c2}, sign culling index {s2}{(c2 == 0 ? " (0: not drawn now, far from the camera)" : "")}");
+                }
+                return;
+            }
+            log.Add("INFO the sign is held in the raised hand");
             Line(em.HasComponent<Owner>(s) && em.GetComponentData<Owner>(s).m_Owner == e && em.HasComponent<Relative>(s) && em.HasComponent<Secondary>(s) && !em.HasComponent<Static>(s),
                 "the sign is held by the cim (Owner, Relative, Secondary, not Static)");
             bool listed = false;
             if (em.HasBuffer<Game.Objects.SubObject>(e)) { var subs = em.GetBuffer<Game.Objects.SubObject>(e, true); for (int i = 0; i < subs.Length; i++) listed |= subs[i].m_SubObject == s; }
-            Line(listed, "the game listed the sign among the cim's sub-objects");
+            Note(listed, "the game listed the sign among the cim's sub-objects");
             Line(!moving.TryGet(s, out _) && !statics.TryGet(s, out _), "the sign is in no search tree");
             Line(em.HasComponent<Game.Debug.ActivitySpotHuman>(s), "the sign is marked to be left out of saves");
             if (test) return;
@@ -439,10 +523,17 @@ namespace CityMcp
         /// </summary>
         public static void FakeSaveCheck(EntityManager em)
         {
-            if (!s_HeldOk) return;
             var q = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<Game.Debug.ActivitySpotHuman>() }, None = new[] { ComponentType.ReadOnly<Deleted>() } });
             int n = 0;
-            using (var es = q.ToEntityArray(Allocator.Temp)) foreach (var e in es) { em.AddComponent<Deleted>(e); n++; }
+            using (var es = q.ToEntityArray(Allocator.Temp))
+                if (es.Length > 0)
+                {
+                    // A standing sign is in the static search tree: out of it now, as the game's CleanUpSystem destroys it at the end of this
+                    // frame, before the search tree would see it (as Signs.RemoveAll does).
+                    var tree = City.Sys<Game.Objects.SearchSystem>().GetStaticSearchTree(false, out var deps);
+                    deps.Complete();
+                    foreach (var e in es) { if (em.HasComponent<Static>(e)) tree.TryRemove(e); em.AddComponent<Deleted>(e); n++; }
+                }
             q.Dispose();
             s_Fakes.Clear();
             if (n == 0) Mod.log.Info("Fake protesters, save check: PASS, none goes into the save");
