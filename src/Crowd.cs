@@ -15,12 +15,10 @@ using Unity.Mathematics;
 namespace CityMcp
 {
     /// <summary>
-    /// Protesters at a working Subcontracting Office and at data centres: real cims of the city, 8 after the first prompt and one more per prompt, at
-    /// most 24 (Contract.Signs). The count is kept per city in ModsData, so a loaded city has its crowd again. They come while the agent works and
-    /// for one game hour after; while they are wanted they stay, and anyone who leaves is replaced.
-    /// They are sent the way the game sends a cim to a park: a leisure trip to the office, whose forecourt is a hangaround area (Office.Forecourt).
-    /// There they stand, held the way the game holds a cim on a ride (Hold), and they are made angry, so that the game plays its own agitated moods.
-    /// Only the game's own components are used, and the hold is taken off before every save, so a save without the mod has ordinary cims.
+    /// The protest at a working Subcontracting Office and at data centres: 8 protesters after the first prompt and one more per prompt, at most
+    /// 24 (Contract.Signs), while the agent works and for one game hour after. The count is kept per city in ModsData.
+    /// Since 2026-12-22 the protesters are fake (Signs, FakeCims): the game's own cims made by the mod, outside the simulation. This class says
+    /// where and how many (Signs.FakeWant). The code below for real citizens (sent on a leisure trip and held there) is kept but off (Citizens).
     /// </summary>
     public static class Crowd
     {
@@ -53,8 +51,8 @@ namespace CityMcp
             const float m = 3f;
             return l.x > r.xa - m && l.x < r.xb + m && l.z > r.z0 - m && l.z < r.z1 + m;
         }
-        /// <summary>Real citizens as protesters: off since the owner chose figures that are part of the buildings (Signs.Figures), 2026-12-22.</summary>
-        public const bool Citizens = false;
+        /// <summary>Real citizens as protesters: off since the owner chose fake protesters with the game's own cims (Signs, FakeCims), 2026-12-22.</summary>
+        public static readonly bool Citizens = false;
         private static EntityQuery s_Buildings;
         private static readonly Dictionary<Entity, string> s_LastAt = new Dictionary<Entity, string>();
 
@@ -92,6 +90,18 @@ namespace CityMcp
                     using (var es = s_Buildings.ToEntityArray(Allocator.Temp))
                         foreach (var e in es)
                             if (kinds.Contains(em.GetComponentData<PrefabRef>(e).m_Prefab)) sites.Add((e, em.GetComponentData<Game.Objects.Transform>(e).m_Position, "data centre " + e.Index));
+                }
+                if (!Citizens)
+                {
+                    // Fake protesters (Signs, FakeCims): made and taken away where the game makes objects, from this list.
+                    Signs.FakeWant(sites.Select(x => (x.e, want)).ToList());
+                    foreach (var (site, _, what) in sites)
+                    {
+                        string fl = $"Protest at {what}: want {want}, fake protesters there {Signs.FakeCount(site)}{(Signs.FakesOn ? "" : " (fake protesters are off)")}";
+                        lock (s_Now) s_Now[what] = new { place = what, wanted = want, sent = 0, held = 0, standing = Signs.FakeCount(site) };
+                        if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
+                    }
+                    return;
                 }
                 // Held cims whose place is gone (demolished, or no longer a protest site) are let go.
                 var places = new HashSet<Entity>(sites.Select(t => t.e));
@@ -256,7 +266,7 @@ namespace CityMcp
         public static void BeforeSave()
         {
             var em = City.EM;
-            try { Signs.SaveCheck(em); } catch (Exception e) { Mod.log.Warn("Held signs, save check failed to run: " + e.Message); }
+            try { Signs.FakeSaveCheck(em); } catch (Exception e) { Mod.log.Warn("Fake protesters, save check failed to run: " + e.Message); }
             int signs = Signs.RemoveAll(em);
             if (signs > 0) Mod.log.Info($"Protest: before the save {signs} signs were taken away; they come back after it");
             if (s_Held.Count == 0) return;

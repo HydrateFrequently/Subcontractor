@@ -23,17 +23,15 @@ namespace CityMcp
     /// animations, one per body animation, made to match. AnimatedPrefabSystem registers them (AnimatedSystem.AddPropClip).</item>
     /// <item>A cim's body animation is picked by its activity (TransformFrame.m_Activity, which HumanMoveSystem takes from
     /// HumanNavigation.m_TargetActivity). A body animation whose target is the prop's mesh carries that prop's id.</item>
-    /// <item>When a cim's activity changes, HumanMoveSystem asks SubObjectSystem to update its sub-objects; that picks the ActivityPropPrefab
-    /// whose prop id matches the body animation, among the variants of the human's prop placeholder (SpawnableObject), and puts it on the
-    /// cim (Relative). RelativeObjectSystem then plays the prop's animation of the same activity and state, in step with the body.</item>
+    /// <item>RelativeObjectSystem plays a held prop's own animation of the same activity and state as its owner's body, in step with it
+    /// (UpdateActivityPropAnimations). It needs no placeholder: the game picks props from placeholders, but any ActivityPropPrefab entity
+    /// owned by the cim (Owner, Relative) is animated this way.</item>
     /// </list>
     /// So the sign is an ActivityPropPrefab copied from the game's phone (Cell_Phone01: one bone, standing, a raised hand), with our
     /// sign as its mesh. The pose is the game's selfie animation held still at the frame where the phone is highest; the sign's handle
     /// sits exactly where the game's phone is in that frame (read from the game's own animation data). Both are given an activity of
-    /// their own (31; the game uses 1 to 29), which only this mod sets, on held protesters standing still: no other cim is touched.
-    /// Nothing of it is saved: before every save the activity is taken off and the held signs are removed (the game's own
-    /// SubObjectReferencesSystem then drops them from the cim), and a check in the save itself logs PASS or FAIL.
-    /// If any startup check fails, or the first protesters show no sign in the game, the standing signs are used instead.
+    /// their own (31; the game uses 1 to 29), which only this mod sets, and only on its fake protesters (FakeCims): no real cim is touched.
+    /// If any startup check fails, there are no fake protesters; the log says why.
     /// </summary>
     public static partial class Signs
     {
@@ -41,16 +39,10 @@ namespace CityMcp
         private const string PropName = "Subcontractor_ProtestSign";
         private const string SourceProp = "Cell_Phone01";
 
-        /// <summary>True while the held signs are in use: made at startup and not given up at run time.</summary>
-        public static bool HeldWorks => s_HeldOk && !s_HeldFailed;
-        private static bool s_HeldOk, s_HeldFailed;
+        /// <summary>True when the held signs and the pose were made at startup.</summary>
+        public static bool HeldWorks => s_HeldOk;
+        private static bool s_HeldOk;
         private static readonly List<ActivityPropPrefab> s_HeldProps = new List<ActivityPropPrefab>();
-        /// <summary>The cims in the sign pose: when it was given (simulation frame).</summary>
-        private static readonly Dictionary<Entity, uint> s_Posed = new Dictionary<Entity, uint>();
-        private static readonly List<Entity> s_PoseChecking = new List<Entity>();
-        private static readonly Dictionary<Entity, bool> s_StyleHas = new Dictionary<Entity, bool>();
-        private static int s_PoseChecked, s_PoseFails, s_HeldFrame;
-        private static bool s_HeldWasSaving;
 
         // Where the handle is held: the hand. The sign in the bone's own space: y up, the board facing +z (the protester's front).
         private const float HeldPoleBottom = -0.12f, HeldPoleLength = 0.80f, HeldBoardW = 0.50f, HeldBoardH = 0.36f;
@@ -68,9 +60,9 @@ namespace CityMcp
                 var phone = (src.m_Meshes ?? new ObjectMeshInfo[0]).Select(m => m.m_Mesh).OfType<RenderPrefab>().FirstOrDefault(r => r.TryGet<CharacterProperties>(out _))
                     ?? throw new Exception($"{SourceProp} has no prop mesh");
                 if (src.m_BoneCount != 1) throw new Exception($"{SourceProp} has {src.m_BoneCount} bones, not 1");
-                var placeholders = src.GetComponent<SpawnableObject>()?.m_Placeholders;
-                if (placeholders == null || placeholders.Length == 0) throw new Exception($"{SourceProp} belongs to no placeholder of the cims");
-                log.Add($"PASS source {SourceProp}: 1 bone, mesh {phone.name}, placeholders {string.Join(",", placeholders.Select(p => p?.name))}");
+                // No placeholder is needed: the fake protesters' signs are put on them by this mod (FakeCims), not picked by the game.
+                if (src.GetComponent<SpawnableObject>() != null) throw new Exception($"{SourceProp} is a variant of a placeholder now: a copy would be given to real cims");
+                log.Add($"PASS source {SourceProp}: 1 bone, mesh {phone.name}, in no placeholder (so no real cim is given a copy)");
 
                 // The phone's rest pose: the bind pose of its mesh.
                 int restIdx = Array.FindIndex(src.m_Animations, a => a != null && a.type == CAnim.AnimationType.RestPose);
@@ -192,7 +184,6 @@ namespace CityMcp
                     p.m_BoneCount = 1;
                     p.m_Meshes = new[] { new ObjectMeshInfo { m_Mesh = r, m_Position = float3.zero, m_Rotation = quaternion.identity } };
                     p.m_Animations = infos.ToArray();
-                    if (p.GetComponent<SpawnableObject>()?.m_Placeholders?.Length != placeholders.Length) throw new Exception("the copy lost the phone's placeholders");
                     made.Add((r, p));
                     first = first ?? r;
                 }
@@ -358,7 +349,7 @@ namespace CityMcp
                 throw new Exception($"{g.name}: its data stayed in memory after the check");
         }
 
-        // ---------- at run time ----------
+        // ---------- at run time: FakeCims.cs ----------
 
         private static HashSet<Entity> HeldPrefabEntities()
         {
@@ -366,198 +357,6 @@ namespace CityMcp
             var set = new HashSet<Entity>();
             foreach (var p in s_HeldProps) if (ps.TryGetEntity(p, out var e)) set.Add(e);
             return set;
-        }
-
-        private static void ForgetHeld() { s_Posed.Clear(); s_PoseChecking.Clear(); s_StyleHas.Clear(); }
-
-        /// <summary>Whether the cim's style of animations has the sign pose (only the styles with the game's selfie do).</summary>
-        private static bool HasPose(EntityManager em, Entity cim)
-        {
-            var prefab = em.GetComponentData<PrefabRef>(cim).m_Prefab;
-            if (!em.HasBuffer<CharacterElement>(prefab)) return false;
-            var chars = em.GetBuffer<CharacterElement>(prefab, true);
-            int group = em.HasBuffer<Game.Rendering.MeshGroup>(cim) && em.GetBuffer<Game.Rendering.MeshGroup>(cim, true).Length > 0 ? em.GetBuffer<Game.Rendering.MeshGroup>(cim, true)[0].m_SubMeshGroup : 0;
-            if (group < 0 || group >= chars.Length) return false;
-            var style = chars[group].m_Style;
-            if (s_StyleHas.TryGetValue(style, out var has)) return has;
-            has = em.HasBuffer<Game.Prefabs.AnimationClip>(style) && Enumerable.Range(0, em.GetBuffer<Game.Prefabs.AnimationClip>(style, true).Length).Any(i => em.GetBuffer<Game.Prefabs.AnimationClip>(style, true)[i].m_Activity == (ActivityType)HoldActivity);
-            s_StyleHas[style] = has;
-            return has;
-        }
-
-        /// <summary>SignSystem, Modification1, every frame: the held protesters who stand still get the sign pose; others lose it; before a save, all do.</summary>
-        private static void ApplyHeld(EntityManager em, bool saving)
-        {
-            if (saving)
-            {
-                if (!s_HeldWasSaving)
-                {
-                    var props = HeldPrefabEntities();
-                    int cims = 0, removed = 0;
-                    foreach (var cim in s_Posed.Keys) { cims++; removed += Unpose(em, cim, true, props); }
-                    if (cims > 0) Mod.log.Info($"Held signs: a save is coming, so {cims} protesters left the sign pose and {removed} held signs were removed first; they come back after it");
-                    s_Posed.Clear(); s_PoseChecking.Clear();
-                }
-                s_HeldWasSaving = true;
-                return;
-            }
-            s_HeldWasSaving = false;
-            if (++s_HeldFrame % 8 != 0) return;
-            uint frame = City.Sys<Game.Simulation.SimulationSystem>().frameIndex;
-            var wanted = new HashSet<Entity>(s_Want.Values);
-            HashSet<Entity> heldProps = null;
-            foreach (var cim in s_Posed.Keys.ToList())
-                if (!wanted.Contains(cim)) { Unpose(em, cim, false, heldProps ?? (heldProps = HeldPrefabEntities())); s_Posed.Remove(cim); }
-            foreach (var cim in wanted)
-            {
-                if (!em.Exists(cim) || !em.HasComponent<HumanNavigation>(cim) || !em.HasComponent<HumanCurrentLane>(cim)) continue;
-                var nav = em.GetComponentData<HumanNavigation>(cim);
-                if (nav.m_TargetActivity == HoldActivity || nav.m_TargetActivity != 0) continue;
-                // Standing where it was going: the end of its path, in the protest area.
-                if ((em.GetComponentData<HumanCurrentLane>(cim).m_Flags & CreatureLaneFlags.EndReached) == 0) continue;
-                if (!HasPose(em, cim)) continue;
-                nav.m_TargetActivity = HoldActivity;
-                if (s_Site.TryGetValue(cim, out var site) && em.Exists(site) && em.HasComponent<Transform>(site))
-                {
-                    var ahead = math.mul(em.GetComponentData<Transform>(site).m_Rotation, new float3(0, 0, 1));
-                    nav.m_TargetDirection = math.normalizesafe(ahead.xz); // away from the building, to the street
-                }
-                em.SetComponentData(cim, nav);
-                if (!s_Posed.ContainsKey(cim))
-                {
-                    s_Posed[cim] = frame;
-                    if (s_PoseChecked + s_PoseChecking.Count < 3) s_PoseChecking.Add(cim);
-                }
-            }
-            CheckHeld(em, frame);
-        }
-
-        /// <summary>Takes a cim out of the sign pose. Before a save also everything the save would hold of it: its frames and its held sign.</summary>
-        private static int Unpose(EntityManager em, Entity cim, bool forSave, HashSet<Entity> props)
-        {
-            if (!em.Exists(cim)) return 0;
-            int removed = 0;
-            if (em.HasComponent<HumanNavigation>(cim))
-            {
-                var nav = em.GetComponentData<HumanNavigation>(cim);
-                bool change = false;
-                if (nav.m_TargetActivity == HoldActivity) { nav.m_TargetActivity = 0; change = true; }
-                if (forSave && nav.m_LastActivity == HoldActivity) { nav.m_LastActivity = 0; change = true; }
-                if (change) em.SetComponentData(cim, nav);
-            }
-            if (!forSave) return 0; // otherwise the game takes the sign away itself when the activity ends
-            if (em.HasBuffer<Game.Objects.TransformFrame>(cim))
-            {
-                var frames = em.GetBuffer<Game.Objects.TransformFrame>(cim);
-                for (int i = 0; i < frames.Length; i++) if (frames[i].m_Activity == HoldActivity) { var f = frames[i]; f.m_Activity = 0; frames[i] = f; }
-            }
-            if (em.HasBuffer<Game.Objects.SubObject>(cim))
-            {
-                var subs = em.GetBuffer<Game.Objects.SubObject>(cim, true);
-                var ours = new List<Entity>();
-                for (int i = 0; i < subs.Length; i++)
-                {
-                    var s = subs[i].m_SubObject;
-                    if (em.Exists(s) && em.HasComponent<PrefabRef>(s) && props.Contains(em.GetComponentData<PrefabRef>(s).m_Prefab) && !em.HasComponent<Deleted>(s)) ours.Add(s);
-                }
-                foreach (var s in ours) { em.AddComponent<Deleted>(s); removed++; }
-            }
-            return removed;
-        }
-
-        /// <summary>
-        /// The first three protesters in the pose, about 4 seconds of game time later: PASS when the game gave them the pose (their frames),
-        /// the held sign (a sub-object of ours) and, when near the camera, the sign's own animation. Two FAILs: the standing signs are used.
-        /// </summary>
-        private static void CheckHeld(EntityManager em, uint frame)
-        {
-            for (int i = s_PoseChecking.Count - 1; i >= 0; i--)
-            {
-                var cim = s_PoseChecking[i];
-                if (!em.Exists(cim) || !s_Posed.TryGetValue(cim, out var since)) { s_PoseChecking.RemoveAt(i); Mod.log.Info("Held signs check: a protester left before it was checked"); continue; }
-                if (frame - since < 256) continue;
-                s_PoseChecking.RemoveAt(i);
-                s_PoseChecked++;
-                var nav = em.GetComponentData<HumanNavigation>(cim);
-                bool pose = nav.m_TargetActivity == HoldActivity;
-                bool frames = false;
-                if (em.HasBuffer<Game.Objects.TransformFrame>(cim)) { var b = em.GetBuffer<Game.Objects.TransformFrame>(cim, true); for (int k = 0; k < b.Length; k++) frames |= b[k].m_Activity == HoldActivity; }
-                var props = HeldPrefabEntities();
-                Entity sign = Entity.Null;
-                if (em.HasBuffer<Game.Objects.SubObject>(cim))
-                {
-                    var subs = em.GetBuffer<Game.Objects.SubObject>(cim, true);
-                    for (int k = 0; k < subs.Length; k++) { var s = subs[k].m_SubObject; if (em.Exists(s) && em.HasComponent<PrefabRef>(s) && props.Contains(em.GetComponentData<PrefabRef>(s).m_Prefab)) sign = s; }
-                }
-                string anim = "no sign";
-                int culling = -1;
-                if (sign != Entity.Null)
-                {
-                    culling = em.HasComponent<Game.Rendering.CullingInfo>(sign) ? em.GetComponentData<Game.Rendering.CullingInfo>(sign).m_CullingIndex : -1;
-                    anim = "not animated yet (not near the camera)";
-                    if (em.HasBuffer<Game.Rendering.Animated>(sign) && em.GetBuffer<Game.Rendering.Animated>(sign, true).Length > 0)
-                    {
-                        int ci = em.GetBuffer<Game.Rendering.Animated>(sign, true)[0].m_ClipIndexBody0;
-                        var pe = em.GetComponentData<PrefabRef>(sign).m_Prefab;
-                        if (ci >= 0 && em.HasBuffer<Game.Prefabs.AnimationClip>(pe) && ci < em.GetBuffer<Game.Prefabs.AnimationClip>(pe, true).Length)
-                        {
-                            var c = em.GetBuffer<Game.Prefabs.AnimationClip>(pe, true)[ci];
-                            anim = c.m_Activity == (ActivityType)HoldActivity ? "PASS, its held animation plays" : $"FAIL, it plays activity {(int)c.m_Activity}";
-                        }
-                    }
-                }
-                bool ok = pose && frames && sign != Entity.Null;
-                var lane = em.GetComponentData<HumanCurrentLane>(cim).m_Flags;
-                Mod.log.Info($"Held signs check {s_PoseChecked}: {(ok ? "PASS" : "FAIL")}: pose given {(pose ? "yes" : "NO")}, the game plays it {(frames ? "yes" : "NO")}, " +
-                    $"sign in hand {(sign != Entity.Null ? "yes" : "NO")}, sign animation: {anim}, culling index {culling}{(culling == 0 ? " (not drawn now: far from the camera)" : "")}, lane {lane}");
-                if (!ok && ++s_PoseFails >= 2) GiveUpHeld(em, "two of the first protesters got no sign in hand");
-            }
-        }
-
-        private static void GiveUpHeld(EntityManager em, string why)
-        {
-            if (s_HeldFailed) return;
-            s_HeldFailed = true;
-            var props = HeldPrefabEntities();
-            foreach (var cim in s_Posed.Keys) Unpose(em, cim, false, props);
-            s_Posed.Clear(); s_PoseChecking.Clear();
-            Mod.log.Warn($"Held signs: FAIL at run time ({why}), so from now on protesters get the standing signs instead");
-        }
-
-        private static EntityQuery s_SaveHumans, s_SaveProps;
-        private static World s_SaveWorld;
-
-        /// <summary>
-        /// In the save itself (first in the Serialize phase): no held sign of ours and no cim in the sign pose may be written. Should one
-        /// be there, it is taken out here, and the log says FAIL; otherwise PASS.
-        /// </summary>
-        public static void SaveCheck(EntityManager em)
-        {
-            if (!s_HeldOk) return;
-            if (s_SaveWorld != em.World)
-            {
-                s_SaveWorld = em.World;
-                s_SaveHumans = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadWrite<HumanNavigation>() }, None = new[] { ComponentType.ReadOnly<Deleted>() } });
-                s_SaveProps = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<ActivityProp>(), ComponentType.ReadOnly<PrefabRef>() }, None = new[] { ComponentType.ReadOnly<Deleted>() } });
-            }
-            var props = HeldPrefabEntities();
-            int posed = 0, signs = 0, humans = 0;
-            using (var es = s_SaveHumans.ToEntityArray(Allocator.Temp))
-                foreach (var e in es)
-                {
-                    humans++;
-                    var nav = em.GetComponentData<HumanNavigation>(e);
-                    bool bad = nav.m_TargetActivity == HoldActivity || nav.m_LastActivity == HoldActivity;
-                    if (!bad && em.HasBuffer<Game.Objects.TransformFrame>(e)) { var b = em.GetBuffer<Game.Objects.TransformFrame>(e, true); for (int k = 0; k < b.Length; k++) bad |= b[k].m_Activity == HoldActivity; }
-                    if (!bad) continue;
-                    posed++;
-                    Unpose(em, e, true, props);
-                }
-            using (var es = s_SaveProps.ToEntityArray(Allocator.Temp))
-                foreach (var e in es)
-                    if (props.Contains(em.GetComponentData<PrefabRef>(e).m_Prefab)) { em.AddComponent<Deleted>(e); signs++; }
-            if (posed == 0 && signs == 0) Mod.log.Info($"Held signs, save check: PASS, none of {humans} cims is in the sign pose and no held sign goes into the save");
-            else Mod.log.Warn($"Held signs, save check: FAIL, {posed} cims in the sign pose and {signs} held signs were still there; taken out now, before the save is written");
         }
     }
 }
