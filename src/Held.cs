@@ -49,20 +49,25 @@ namespace CityMcp
 
         private struct Grip { public int frame, frames, frameRate; public float3 at; public CAnim.AnimationType type; public CAnim.AnimationLayer layer; public int[] shapes; public ActivityPropPrefab.AnimationInfo info; }
 
-        /// <summary>At startup, after the standing signs: makes the held signs, or logs why not (then the standing signs are used).</summary>
+        /// <summary>At startup: makes the held signs and the pose, or logs every step that failed (then there are no fake protesters).</summary>
         private static void MakeHeld(PrefabSystem ps)
         {
             var log = new List<string>();
+            // A check that fails is logged and the check goes on, so that one start shows every step; nothing is given to the game then.
+            var fails = new List<string>();
+            void Fail(string why) { fails.Add(why); log.Add("FAIL " + why); }
             try
             {
                 var all = Office.AllPrefabs(ps);
                 var src = all.OfType<ActivityPropPrefab>().FirstOrDefault(p => p.name == SourceProp) ?? throw new Exception($"the game has no {SourceProp}");
                 var phone = (src.m_Meshes ?? new ObjectMeshInfo[0]).Select(m => m.m_Mesh).OfType<RenderPrefab>().FirstOrDefault(r => r.TryGet<CharacterProperties>(out _))
                     ?? throw new Exception($"{SourceProp} has no prop mesh");
-                if (src.m_BoneCount != 1) throw new Exception($"{SourceProp} has {src.m_BoneCount} bones, not 1");
+                if (src.m_BoneCount != 1) Fail($"{SourceProp} has {src.m_BoneCount} bones, not 1");
                 // No placeholder is needed: the fake protesters' signs are put on them by this mod (FakeCims), not picked by the game.
-                if (src.GetComponent<SpawnableObject>() != null) throw new Exception($"{SourceProp} is a variant of a placeholder now: a copy would be given to real cims");
-                log.Add($"PASS source {SourceProp}: 1 bone, mesh {phone.name}, in no placeholder (so no real cim is given a copy)");
+                // The phone has a SpawnableObject with an empty placeholder list (seen in the game, 2026-12-22): that is in no placeholder.
+                var srcPlaceholders = src.GetComponent<SpawnableObject>()?.m_Placeholders;
+                if (srcPlaceholders != null && srcPlaceholders.Any(x => x != null)) Fail($"{SourceProp} is a variant of a placeholder now ({string.Join(",", srcPlaceholders.Where(x => x != null).Select(x => x.name))}): a copy would be given to real cims");
+                else log.Add($"PASS source {SourceProp}: {src.m_BoneCount} bone(s), mesh {phone.name}, in no placeholder ({(srcPlaceholders == null ? "no SpawnableObject" : $"SpawnableObject with {srcPlaceholders.Length} placeholders")}), so no real cim is given a copy");
 
                 // The phone's rest pose: the bind pose of its mesh.
                 int restIdx = Array.FindIndex(src.m_Animations, a => a != null && a.type == CAnim.AnimationType.RestPose);
@@ -91,11 +96,11 @@ namespace CityMcp
                         if (best < 0 || at.y > bestAt.y) { best = f; bestAt = at; }
                     }
                     bool plausible = bestAt.y > 1.3f && bestAt.y < 2.3f && math.length(bestAt.xz) < 0.9f;
+                    if (!plausible) fails.Add($"the {a.gender} hand is not where a raised hand would be");
                     log.Add($"{(plausible ? "PASS" : "FAIL")} {a.gender} hand: highest at frame {best} of {an.frameCount}, at {bestAt.x:0.00}, {bestAt.y:0.00}, {bestAt.z:0.00} m (x right, y up, z ahead); path {string.Join("; ", path)}");
-                    if (!plausible) throw new Exception($"the {a.gender} hand is not where a raised hand would be");
                     grips[a.gender] = new Grip { frame = best, frames = an.frameCount, frameRate = a.frameRate, at = bestAt, type = an.type, layer = an.layer, shapes = an.shapeIndices ?? new int[0], info = a };
                 }
-                if (!grips.ContainsKey(GenderMask.Male) || !grips.ContainsKey(GenderMask.Female)) throw new Exception("the phone has no selfie for both men and women");
+                if (!grips.ContainsKey(GenderMask.Male) || !grips.ContainsKey(GenderMask.Female)) Fail($"the phone has a selfie only for {string.Join(", ", grips.Keys)}, not for both men and women");
 
                 // The prop's own animations: its rest pose (one bone, at the origin) and, per gender, the hand's place, held still.
                 var restInfo = (ActivityPropPrefab.AnimationInfo)Copy(src.m_Animations[restIdx]);
@@ -124,13 +129,13 @@ namespace CityMcp
                     if (style.m_Animations == null || !grips.TryGetValue(style.m_Gender, out var g)) continue;
                     int bi = Array.FindIndex(style.m_Animations, x => x != null && x.target == phone && x.activity == ActivityType.Selfies && x.layer == CAnim.AnimationLayer.BodyLayer);
                     if (bi < 0) continue;
-                    if (style.m_Animations.Any(x => x != null && x.activity == (ActivityType)HoldActivity)) throw new Exception($"{style.name} already has an animation of activity {HoldActivity}");
+                    if (style.m_Animations.Any(x => x != null && x.activity == (ActivityType)HoldActivity)) { Fail($"{style.name} already has an animation of activity {HoldActivity}"); continue; }
                     var src2 = style.m_Animations[bi];
                     var body = Load(style.GetAnimation(bi), $"{src2.name} of {style.name}");
                     var an = body.m_Animation;
                     int frame = an.frameCount == g.frames ? g.frame : (int)math.round(g.frame * (an.frameCount - 1f) / math.max(1, g.frames - 1));
                     int per = an.boneIndices.Length * math.max(1, an.shapeIndices?.Length ?? 0);
-                    if (an.elements == null || an.elements.Length != per * an.frameCount) throw new Exception($"{src2.name} of {style.name}: {an.elements?.Length} elements, not {per} x {an.frameCount}");
+                    if (an.elements == null || an.elements.Length != per * an.frameCount) { Fail($"{src2.name} of {style.name}: {an.elements?.Length} elements, not {per} x {an.frameCount}"); continue; }
                     var still = new CAnim.Animation.Element[per * 2];
                     Array.Copy(an.elements, frame * per, still, 0, per);
                     Array.Copy(an.elements, frame * per, still, per, per);
@@ -181,6 +186,7 @@ namespace CityMcp
                     r.bounds = new Bounds3(b.min, b.max); r.vertexCount = vertices; r.indexCount = indices; r.meshCount = 1; r.surfaceArea = area;
                     r.AddComponent<CharacterProperties>().m_AnimatedPropName = PropName;
                     var p = (ActivityPropPrefab)src.Clone("Subcontractor." + name + "Held");
+                    if (p.GetComponent<SpawnableObject>() != null) p.Remove<SpawnableObject>(); // never in any placeholder: only FakeCims puts it on a cim
                     p.m_BoneCount = 1;
                     p.m_Meshes = new[] { new ObjectMeshInfo { m_Mesh = r, m_Position = float3.zero, m_Rotation = quaternion.identity } };
                     p.m_Animations = infos.ToArray();
@@ -189,6 +195,7 @@ namespace CityMcp
                 }
                 log.Add($"PASS {made.Count} held sign meshes written, read back skinned to one bone ({Tris(SignMesh(0f, 0f, HeldPoleBottom, HeldPoleLength, HeldBoardW, HeldBoardH))} triangles each)");
 
+                if (fails.Count > 0) throw new Exception(fails.Count + " step(s) failed: " + string.Join("; ", fails));
                 // Only now the game is told: the props, then the body animations that point at them.
                 foreach (var (r, p) in made)
                 {
@@ -208,7 +215,7 @@ namespace CityMcp
             catch (Exception e)
             {
                 s_HeldOk = false;
-                Mod.log.Warn("Held signs, startup check: FAIL, so protesters get the standing signs instead: " + e.Message + "\n  " + string.Join("\n  ", log));
+                Mod.log.Warn("Held signs, startup check: FAIL, so there are no fake protesters (nothing was given to the game): " + e.Message + "\n  " + string.Join("\n  ", log));
             }
         }
 
