@@ -404,54 +404,146 @@ namespace CityMcp
         }
 
         // ---------- the signs at the protesters ----------
+        //
+        // The protest (Crowd, every 5 s in the UI phase) only says who holds a sign: Hold and Let fill s_Want. The sign objects are made,
+        // moved and taken away by SignSystem, in the game's Modification1 phase, where the game's own tools make objects: the game's
+        // Objects.SearchSystem (Modification5) then puts a new or Updated static object into its search tree, from which PreCullingSystem
+        // picks what to draw, and the game's CleanUpSystem takes the Created and Updated marks off at the end of the frame. Made in the UI
+        // phase, after Modification5, a sign lost its marks before the search tree saw it and was never drawn (seen in the game on 2026-12-22).
 
-        private static readonly Dictionary<Entity, (Entity sign, float3 at)> s_At = new Dictionary<Entity, (Entity, float3)>();
-        private static int s_Shown;
+        private static readonly Dictionary<Entity, Entity> s_Want = new Dictionary<Entity, Entity>();
+        private static readonly Dictionary<Entity, (Entity sign, float3 at, float made)> s_At = new Dictionary<Entity, (Entity, float3, float)>();
+        private static readonly List<Entity> s_Checking = new List<Entity>();
+        private static int s_Shown, s_Checked;
+        private static bool s_WasSaving;
 
-        /// <summary>A held protester (the citizen, and its cim in the street): give it a sign, or move its sign with it.</summary>
+        /// <summary>A held protester (the citizen, and its cim in the street) is to have a sign.</summary>
         public static void Hold(EntityManager em, Entity citizen, Entity cim)
         {
-            if (Protest.Count == 0 || !em.HasComponent<Transform>(cim)) return;
-            var t = em.GetComponentData<Transform>(cim);
-            if (s_At.TryGetValue(citizen, out var had))
-            {
-                if (em.Exists(had.sign) && !em.HasComponent<Deleted>(had.sign) && math.distance(had.at, t.m_Position) < 0.3f) return;
-                Remove(em, had.sign);
-            }
-            var prefab = Protest[(int)((uint)citizen.Index * 2654435761u % (uint)Protest.Count)];
-            if (!City.Sys<PrefabSystem>().TryGetEntity(prefab, out var pe) || !em.HasComponent<ObjectData>(pe)) return;
-            var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
-            if (!arch.Valid) return;
-            var e = em.CreateEntity(arch);
-            em.SetComponentData(e, new PrefabRef { m_Prefab = pe });
-            em.SetComponentData(e, new Transform(t.m_Position, t.m_Rotation));
-            s_At[citizen] = (e, t.m_Position);
-            if (s_Shown++ < 3) Mod.log.Info($"Signs: {prefab.name} at a protester, at {t.m_Position.x:0.0}, {t.m_Position.y:0.0}, {t.m_Position.z:0.0}, facing {math.degrees(math.atan2(math.mul(t.m_Rotation, new float3(0, 0, 1)).x, math.mul(t.m_Rotation, new float3(0, 0, 1)).z)):0} degrees");
+            if (Protest.Count > 0) s_Want[citizen] = cim;
         }
 
-        /// <summary>The protester goes: its sign goes too.</summary>
-        public static void Let(EntityManager em, Entity citizen)
+        /// <summary>The protester goes: its sign goes too, at the next frame's Modification1 phase.</summary>
+        public static void Let(EntityManager em, Entity citizen) => s_Want.Remove(citizen);
+
+        /// <summary>A city is unloaded: its signs went with it.</summary>
+        public static void Forget() { s_Want.Clear(); s_At.Clear(); s_Checking.Clear(); }
+
+        /// <summary>
+        /// SignSystem, every frame in Modification1. While a save is about to be written (SaveGameSystem is enabled for the frame whose
+        /// MainLoop writes it, after this phase) every sign is taken away, so the save holds none; they come back after it.
+        /// </summary>
+        public static void Apply(EntityManager em, bool saving)
         {
-            if (!s_At.TryGetValue(citizen, out var had)) return;
-            Remove(em, had.sign);
-            s_At.Remove(citizen);
+            if (saving)
+            {
+                if (!s_WasSaving && s_At.Count > 0) Mod.log.Info($"Signs: a save is coming, so {s_At.Count} signs are taken away first; they come back after it");
+                s_WasSaving = true;
+                foreach (var kv in s_At) Remove(em, kv.Value.sign);
+                s_At.Clear();
+                return;
+            }
+            s_WasSaving = false;
+            foreach (var c in s_At.Keys.ToList())
+                if (!s_Want.TryGetValue(c, out var cim) || !em.Exists(cim) || !em.HasComponent<Transform>(cim)) { Remove(em, s_At[c].sign); s_At.Remove(c); }
+            if (s_Want.Count == 0) return;
+            var ps = City.Sys<PrefabSystem>();
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            foreach (var kv in s_Want)
+            {
+                var (citizen, cim) = (kv.Key, kv.Value);
+                if (!em.Exists(cim) || !em.HasComponent<Transform>(cim)) continue;
+                var t = em.GetComponentData<Transform>(cim);
+                if (s_At.TryGetValue(citizen, out var had) && em.Exists(had.sign) && !em.HasComponent<Deleted>(had.sign))
+                {
+                    if (math.distance(had.at, t.m_Position) < 0.3f) continue;
+                    // The protester moved: the sign goes along, and Updated makes the search tree take its new place.
+                    em.SetComponentData(had.sign, new Transform(t.m_Position, t.m_Rotation));
+                    if (!em.HasComponent<Updated>(had.sign)) em.AddComponent<Updated>(had.sign);
+                    s_At[citizen] = (had.sign, t.m_Position, had.made);
+                    continue;
+                }
+                var prefab = Protest[(int)((uint)citizen.Index * 2654435761u % (uint)Protest.Count)];
+                if (!ps.TryGetEntity(prefab, out var pe) || !em.HasComponent<ObjectData>(pe)) continue;
+                var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
+                if (!arch.Valid) continue;
+                var e = em.CreateEntity(arch); // with Created and Updated, as the game's own GenerateObjectsSystem makes one
+                em.SetComponentData(e, new PrefabRef { m_Prefab = pe });
+                em.SetComponentData(e, new Transform(t.m_Position, t.m_Rotation));
+                s_At[citizen] = (e, t.m_Position, now);
+                if (s_Shown++ < 3)
+                {
+                    Mod.log.Info($"Signs: {prefab.name} made for a protester at {t.m_Position.x:0.0}, {t.m_Position.y:0.0}, {t.m_Position.z:0.0}, facing {math.degrees(math.atan2(math.mul(t.m_Rotation, new float3(0, 0, 1)).x, math.mul(t.m_Rotation, new float3(0, 0, 1)).z)):0} degrees");
+                    s_Checking.Add(e);
+                }
+            }
+            Check(em, now);
         }
 
-        /// <summary>Before a save, and when the protest ends: every sign goes. Deleted things are not saved.</summary>
+        /// <summary>
+        /// The first signs are checked a few seconds after they were made: PASS when the game's search tree holds the sign (what the game
+        /// draws is picked from it) and it is in the game's culling list (a culling index), else FAIL with what is missing.
+        /// </summary>
+        private static void Check(EntityManager em, float now)
+        {
+            for (int i = s_Checking.Count - 1; i >= 0; i--)
+            {
+                var e = s_Checking[i];
+                var entry = s_At.Values.FirstOrDefault(v => v.sign == e);
+                if (!em.Exists(e) || em.HasComponent<Deleted>(e) || entry.sign != e) { s_Checking.RemoveAt(i); Mod.log.Info("Signs check: a sign went before it was checked (its protester left)"); continue; }
+                if (now - entry.made < 3f) continue;
+                s_Checking.RemoveAt(i);
+                var tree = City.Sys<Game.Objects.SearchSystem>().GetStaticSearchTree(true, out var deps);
+                deps.Complete();
+                bool inTree = tree.TryGet(e, out var bounds);
+                int culling = em.HasComponent<Game.Rendering.CullingInfo>(e) ? em.GetComponentData<Game.Rendering.CullingInfo>(e).m_CullingIndex : -1;
+                bool ok = inTree && culling > 0;
+                Mod.log.Info($"Signs check {++s_Checked}: {(ok ? "PASS" : "FAIL")}: in the game's search tree {(inTree ? $"yes, bounds y {bounds.m_Bounds.min.y:0.0}..{bounds.m_Bounds.max.y:0.0}" : "NO")}, " +
+                    $"culling index {culling}{(culling == 0 ? " (none: not drawn, or far from the camera)" : "")}, position {em.GetComponentData<Transform>(e).m_Position}");
+            }
+        }
+
+        /// <summary>
+        /// Before a save, in the Serialize phase, should a sign still be there (the save came without the frame before it): it is marked
+        /// Deleted, which the save leaves out, and taken out of the search tree at once, as the game's CleanUpSystem destroys it at the end of
+        /// this frame before the search tree would see it.
+        /// </summary>
         public static int RemoveAll(EntityManager em)
         {
             int n = 0;
-            foreach (var kv in s_At) { Remove(em, kv.Value.sign); n++; }
+            if (s_At.Count > 0)
+            {
+                var tree = City.Sys<Game.Objects.SearchSystem>().GetStaticSearchTree(false, out var deps);
+                deps.Complete();
+                foreach (var kv in s_At) { tree.TryRemove(kv.Value.sign); Remove(em, kv.Value.sign); n++; }
+                Mod.log.Warn($"Signs: {n} signs were still there when the save began; taken away in the save itself");
+            }
             s_At.Clear();
             return n;
         }
 
-        /// <summary>A city is unloaded: its signs went with it.</summary>
-        public static void Forget() => s_At.Clear();
-
         private static void Remove(EntityManager em, Entity sign)
         {
             if (em.Exists(sign) && !em.HasComponent<Deleted>(sign)) em.AddComponent<Deleted>(sign);
+        }
+    }
+
+    /// <summary>Makes, moves and takes away the protesters' signs where the game makes objects (see Signs).</summary>
+    public partial class SignSystem : Game.GameSystemBase
+    {
+        private Game.Serialization.SaveGameSystem m_Save;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            m_Save = World.GetOrCreateSystemManaged<Game.Serialization.SaveGameSystem>();
+        }
+
+        protected override void OnUpdate()
+        {
+            if (!MainThreadSystem.InCity) return;
+            try { Signs.Apply(EntityManager, m_Save.Enabled); }
+            catch (Exception e) { Mod.log.Warn("Signs: " + e.Message); }
         }
     }
 }

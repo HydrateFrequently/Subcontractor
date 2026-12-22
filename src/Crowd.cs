@@ -39,6 +39,20 @@ namespace CityMcp
 
         /// <summary>The game's data centres that got a protest strip (Office.DataCentres).</summary>
         public static readonly List<PrefabBase> DataCentres = new List<PrefabBase>();
+
+        /// <summary>Each protest building's strip in its own space (x from, x to, z from, z to), by prefab name: who stands on it counts as there.</summary>
+        public static readonly Dictionary<string, (float xa, float xb, float z0, float z1)> Strips = new Dictionary<string, (float, float, float, float)>();
+
+        /// <summary>Whether a point is on the building's strip, with a margin of a few metres. Without a known strip, within 20 m of the building.</summary>
+        private static bool OnStrip(EntityManager em, Entity building, float3 p)
+        {
+            var t = em.GetComponentData<Game.Objects.Transform>(building);
+            var name = City.Sys<PrefabSystem>().GetPrefab<PrefabBase>(em.GetComponentData<PrefabRef>(building))?.name;
+            if (name == null || !Strips.TryGetValue(name, out var r)) return math.distance(p.xz, t.m_Position.xz) < 20f;
+            var l = math.mul(math.inverse(t.m_Rotation), p - t.m_Position);
+            const float m = 3f;
+            return l.x > r.xa - m && l.x < r.xb + m && l.z > r.z0 - m && l.z < r.z1 + m;
+        }
         private static EntityQuery s_Buildings;
         private static readonly Dictionary<Entity, string> s_LastAt = new Dictionary<Entity, string>();
 
@@ -92,7 +106,7 @@ namespace CityMcp
                     int added = add > 0 ? Send(em, site, pos, add) : 0;
                     var (held, inside, freed) = Hold(em, site, active);
                     int there = Anger(em, site, pos, Reach(em, site) + 15f);
-                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), held there {held}, went inside and let go {inside}, let go {freed}, standing there {there}; {fps:0} fps, this tick {tickWatch.Elapsed.TotalMilliseconds:0.0} ms";
+                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), held there {held}, went inside and let go {inside}, let go {freed}, standing on the strip {there}; {fps:0} fps, this tick {tickWatch.Elapsed.TotalMilliseconds:0.0} ms";
                     lock (s_Now) s_Now[what] = new { place = what, wanted = want, sent = sent + added, held, standing = there };
                     if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
                 }
@@ -143,6 +157,7 @@ namespace CityMcp
 
         /// <summary>The cims this mod holds at a protest (EngagedInActivity), so that they can be let go before a save and when the protest ends.</summary>
         private static readonly HashSet<Entity> s_Held = new HashSet<Entity>();
+        private static readonly Dictionary<Entity, float> s_Sampled = new Dictionary<Entity, float>();
 
         /// <summary>
         /// Keeps the protesters there while they are wanted, the way the game keeps a cim on an amusement ride: EngagedInActivity.
@@ -157,6 +172,8 @@ namespace CityMcp
         private static (int held, int inside, int freed) Hold(EntityManager em, Entity site, bool active)
         {
             int held = 0, inside = 0, freed = 0;
+            // Once a minute, where the first three held protesters really are, against the strip.
+            int sample = s_Sampled.TryGetValue(site, out var last) && UnityEngine.Time.realtimeSinceStartup - last < 60f ? 3 : 0;
             using (var es = s_Sent.ToEntityArray(Allocator.Temp))
                 foreach (var e in es)
                 {
@@ -182,7 +199,15 @@ namespace CityMcp
                         if ((r.m_Flags & ResidentFlags.CannotIgnore) == 0) { r.m_Flags |= ResidentFlags.CannotIgnore; em.SetComponentData(cim, r); }
                     }
                     Signs.Hold(em, e, cim);
+                    if (sample < 3 && em.HasComponent<Game.Objects.Transform>(cim))
+                    {
+                        var p = em.GetComponentData<Game.Objects.Transform>(cim).m_Position;
+                        var bt = em.GetComponentData<Game.Objects.Transform>(site);
+                        var l = math.mul(math.inverse(bt.m_Rotation), p - bt.m_Position);
+                        Mod.log.Info($"Protest check at {site.Index}: held protester {++sample}: {(OnStrip(em, site, p) ? "PASS, on the strip" : "FAIL, not on the strip")} at {l.x:0.0}, {l.z:0.0} m in the building's own space ({p.x:0.0}, {p.z:0.0} in the city)");
+                    }
                 }
+            if (sample > 0) s_Sampled[site] = UnityEngine.Time.realtimeSinceStartup;
             return (held, inside, freed);
         }
 
@@ -200,7 +225,7 @@ namespace CityMcp
         /// save never holds a cim that only this mod would release. They keep their visit; the next tick, seconds later, holds them again.
         /// </summary>
         /// <summary>A city is unloaded: its cims are gone. A city never comes back held, as the hold is not saved.</summary>
-        public static void Forget() { s_Held.Clear(); Signs.Forget(); lock (s_Now) s_Now.Clear(); }
+        public static void Forget() { s_Held.Clear(); s_Sampled.Clear(); Signs.Forget(); lock (s_Now) s_Now.Clear(); }
 
         public static void BeforeSave()
         {
@@ -305,6 +330,7 @@ namespace CityMcp
                 {
                     if (em.GetComponentData<Target>(e).m_Target != office) continue;
                     if (math.distance(em.GetComponentData<Game.Objects.Transform>(e).m_Position.xz, at.xz) > reach) continue;
+                    if (!OnStrip(em, office, em.GetComponentData<Game.Objects.Transform>(e).m_Position)) continue; // on the way: not counted
                     there++;
                     var h = em.GetComponentData<Human>(e);
                     if ((h.m_Flags & HumanFlags.Angry) == 0) { h.m_Flags |= HumanFlags.Angry; em.SetComponentData(e, h); }

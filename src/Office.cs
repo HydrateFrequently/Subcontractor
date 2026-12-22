@@ -147,6 +147,7 @@ namespace CityMcp
                 else full = x;
                 if (!Paths(copy, z0, z1, 0f, full)) { Mod.log.Warn("Subcontracting Office forecourt: no footpath found, so no protesters"); return; }
                 Crowd.Spots = (z0, z1, full);
+                Crowd.Strips[copy.name] = (-full, full, z0, z1);
                 Mod.log.Info($"Subcontracting Office forecourt: inside its {w}x{d} lot at the front, z {z0:0.0}..{z1:0.0} m, the middle x ±{x:0.0} m{(full > x ? $" and the sides out to ±{full:0.0} m" : "")}");
             }
             catch (Exception e) { Mod.log.Warn("Subcontracting Office forecourt not made, so no protesters: " + e.Message); }
@@ -180,6 +181,7 @@ namespace CityMcp
                     Mod.log.Info($"Data centre {b.name}: its {before.Length - keep.Length} standing areas make way for one strip {where}, x {cx - x:0.0}..{cx + x:0.0} m, z {z0:0.0}..{z1:0.0} m of a {w}x{d} lot");
                     ps.UpdatePrefab(b);
                     Crowd.DataCentres.Add(b);
+                    Crowd.Strips[b.name] = (cx - half, cx + half, z0, z1);
                 }
             }
             catch (Exception e) { Mod.log.Warn("Data centre protest strip not made: " + e.Message); }
