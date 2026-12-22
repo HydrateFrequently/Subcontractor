@@ -135,6 +135,35 @@ try:
         r = t("set_district", id=did, remove=True); ok("a district is removed", r["ok"] and did not in dist(), r); r = t("undo_last"); time.sleep(2); back = [i for i, v in dist().items() if i not in d0]; ok("undo brings it back with name and policy", len(back) == 1 and dist()[back[0]]["untrusted_name"] == "Test district" and (not pol or pol in dist()[back[0]]["active_policies"]), (r, dist()))
         r = t("undo_last", count=3 if pol else 2); ok("older steps still find it, and it goes away", r["ok"] and dist().keys() == d0.keys(), (r, dist()))
         r = t("set_district", points=box(-50, L(e) / 2 - 40, 100, 100)); ok("a district over the border is refused", refused(r), r)
+    # Lanes, with the Traffic and Traffic Manager mods
+    lanes = lambda i: t("get_lanes", id=i); mods = lanes(straight).get("mods", {}); print("     mods:", mods)
+    ends = [n for r in roads().values() for n in (r["start_node"], r["end_node"])]; cross = max(set(ends), key=ends.count); arm = lambda x, seg: next(r for r in x["roads"] if r["segment"] == seg)
+    clean = lambda x: json.dumps({k: v for k, v in x.items() if k != "traffic_lights"}, sort_keys=True)
+    x0 = lanes(cross); src = next(((r["segment"], l) for r in x0["roads"] for l in r["lanes"] if len([w for w in l["leads_to"] if "segment" in w and not w.get("track")]) > 1), None)
+    if mods.get("traffic") == "on" and src:
+        seg, l = src; to = next(w for w in l["leads_to"] if "segment" in w and w["segment"] != seg); one = [{"segment": seg, "lane": l["lane"], "to": [{"segment": to["segment"], "lane": to["lane"]}]}]
+        mine_now = lambda: next(m for m in arm(lanes(cross), seg)["lanes"] if m["lane"] == l["lane"])
+        r = t("set_lane_connections", node_id=cross, lanes=one, dry_run=True); ok("dry run of lane connections changes nothing", r["ok"] and clean(lanes(cross)) == clean(x0), r)
+        r = t("set_lane_connections", node_id=cross, lanes=one); time.sleep(2); m = mine_now(); ok("a lane leads to one place only", r["ok"] and len(m["leads_to"]) == 1 and m["leads_to"][0]["segment"] == to["segment"] and m.get("connections_set_by_traffic"), (r, m))
+        r = t("undo_last"); time.sleep(2); ok("undo of the lane connections", r["ok"] and clean(lanes(cross)) == clean(x0), (r, lanes(cross)))
+        if not x0.get("traffic_lights") and len(x0["roads"]) > 2:
+            r = t("set_lane_priority", node_id=cross, segments=[seg], priority="stop"); time.sleep(2); m = arm(lanes(cross), seg)["lanes"]; ok("a road gets stop signs", r["ok"] and all(q.get("priority_set_by_traffic") == "Stop" for q in m), (r, m))
+            r = t("undo_last"); time.sleep(2); ok("undo of the priority", r["ok"] and clean(lanes(cross)) == clean(x0), (r, lanes(cross)))
+    else: print("     Traffic is off, or no junction with a choice; lane connections and priorities not tested")
+    if mods.get("traffic_manager") == "on":
+        s0 = lanes(straight); r = t("set_lane_rules", ids=[straight], speed_limit=30, vehicles={"DeliveryTruck": "forbidden"}); time.sleep(2); m = lanes(straight); ok("speed limit and vehicle rule", r["ok"] and all(q["speed_limit"] == 30 for a in m["roads"] for q in a["lanes"] if "speed_limit" in q) and "DeliveryTruck" in json.dumps(m), (r, m))
+        r = t("undo_last"); time.sleep(2); ok("undo of the lane rules", r["ok"] and clean(lanes(straight)) == clean(s0), (r, lanes(straight)))
+        had = bool(x0.get("traffic_lights")); lamp = next((q for q in svc if "light" in q.lower() and "traffic" in q.lower()), None)
+        if not had and lamp and len(x0["roads"]) > 2: t("set_road_service", service=lamp, ids=[x0["roads"][0]["segment"]], at_node=cross); time.sleep(2)
+        x1 = lanes(cross); segs = [q["segment"] for q in x1["roads"]]
+        if x1.get("traffic_lights"):
+            prog = [{"name": f"Arm {i + 1}", "green": [{"segment": q}], "max": 20} for i, q in enumerate(segs)] + [{"name": "Walk", "all_crossings": True}]
+            r = t("set_light_phases", node_ids=[cross], phases=prog, dry_run=True); ok("dry run of light phases", r["ok"] and lanes(cross)["traffic_lights"]["phases"] == x1["traffic_lights"]["phases"] and not r.get("never_green"), r)
+            r = t("set_light_phases", node_ids=[cross], phases=prog); time.sleep(3); m = lanes(cross); ok("one phase for each road and one for walkers", r["ok"] and m["traffic_lights"]["phases"] == len(prog) and all(w.get("green_in") == [i + 1] for i, q in enumerate(segs) for n in arm(m, q)["lanes"] for w in n["leads_to"]), (r, m))
+            r = t("undo_last"); time.sleep(3); m = lanes(cross); ok("undo of the light phases", r["ok"] and m["traffic_lights"]["phases"] == x1["traffic_lights"]["phases"] and "phases_set_by_traffic_manager" not in m["traffic_lights"], (r, m))
+            if not had: t("undo_last")
+        else: print("     no junction with traffic lights; light phases not tested")
+    else: print("     Traffic Manager is off; lane rules and light phases not tested")
     # Stops and a line
     stop = next((x["prefab"] for x in rows(t("search_prefabs", category="stop", query="bus", limit=20))), None); line = next((x["prefab"] for x in rows(t("search_prefabs", category="line", query="bus", limit=20)) if "Bus" in x["prefab"]), None)
     if stop and line:

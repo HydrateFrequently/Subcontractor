@@ -131,7 +131,7 @@ namespace CityMcp
             ["output_config"] = new JObject { ["effort"] = "medium" },
             ["cache_control"] = new JObject { ["type"] = "ephemeral" }, // moves along with the end of the chat
             ["tools"] = Mcp.ApiTools(),
-            ["system"] = new JArray(new JObject { ["type"] = "text", ["text"] = Direct.Rules, ["cache_control"] = new JObject { ["type"] = "ephemeral" } }),
+            ["system"] = new JArray(new JObject { ["type"] = "text", ["text"] = Direct.Brief, ["cache_control"] = new JObject { ["type"] = "ephemeral" } }),
             ["messages"] = messages
         };
 
@@ -247,7 +247,7 @@ namespace CityMcp
             ["max_tokens"] = Of(m)?.context > 0 ? Math.Min(16000, Of(m).context / 4) : 16000,
             ["stream"] = true,
             ["tools"] = Mcp.ApiTools(),
-            ["system"] = Direct.Rules,
+            ["system"] = Direct.Brief,
             ["messages"] = messages
         };
 
@@ -324,7 +324,7 @@ namespace CityMcp
                 var run = ((await Ask("/api/ps", null, stop).ConfigureAwait(false))?["models"] as JArray)?.FirstOrDefault(x => Json.Str(x["model"]) == m.id || Json.Str(x["name"]) == m.id);
                 s.context = Number(run?["context_length"]) ?? 0; // a cloud model is not in this list
             }
-            long need = (Direct.Rules.Length + Mcp.ApiTools().ToString(Formatting.None).Length) / 3 + Spare;
+            long need = (Direct.Brief.Length + Mcp.ApiTools().ToString(Formatting.None).Length) / 3 + Spare;
             if (s.context > 0 && s.context < need)
             {
                 string why = $"{m.name} has room for {s.context:N0} tokens, but the city tools and a short chat need about {need:N0}. ";
@@ -351,7 +351,7 @@ namespace CityMcp
         public override JObject Body(Models.Model m, JArray messages)
         {
             // As the first message and not as "instructions": those are not cached with the newest models.
-            var input = new JArray(new JObject { ["role"] = "developer", ["content"] = new JArray(new JObject { ["type"] = "input_text", ["text"] = Direct.Rules }) });
+            var input = new JArray(new JObject { ["role"] = "developer", ["content"] = new JArray(new JObject { ["type"] = "input_text", ["text"] = Direct.Brief }) });
             foreach (var x in messages) input.Add(x);
             return new JObject
             {

@@ -5,13 +5,16 @@ here="$(cd "$(dirname "$0")/.." && pwd)"; out="$(mktemp -d)"; cd "$out"
 game="${CS2_MANAGED:-$HOME/.local/share/Steam/steamapps/common/Cities Skylines II/Cities2_Data/Managed}"
 cp "$game"/{Newtonsoft.Json,Unity.Mathematics,Unity.Entities,Unity.Collections,Unity.Burst,Colossal.Mathematics,netstandard,UnityEngine.CoreModule}.dll . 2>/dev/null
 s="$here/src"; t="$here/tests"; build() { mcs -langversion:latest -unsafe -nowarn:0649,1701,1702 "$@" || echo "FAIL compile $*"; }
-build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Models}.cs &
+build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Agents,Models,Rules}.cs &
 build -out:shape.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/ShapeTest.cs" "$s/Shape.cs" &
 build -out:canvas.exe -r:Unity.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/CanvasTest.cs" "$s/Canvas.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} } public static class Mod { public static L log = new L(); } }' > mod.cs
 build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Entities.dll -r:Unity.Collections.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FmtTest.cs" mod.cs "$s"/{Fmt,Work,Contract}.cs &
+build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
 bad=0; for x in shape canvas fmt; do echo "== $x"; mono $x.exe || bad=1; done
+echo "== other mods"; mapfile -d '' mods < <(find "${CS2_MODS:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/pdx_mods}" \( -name Traffic.dll -o -name TrafficManager.dll \) -print0 2>/dev/null)
+mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1
 echo "== agent with an API key"; python3 "$t/test_direct.py" "$out/stub.exe" || bad=1
 echo "== OpenAI and local models"; python3 "$t/test_providers.py" "$out/stub.exe" || bad=1

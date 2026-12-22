@@ -11,6 +11,7 @@ const { bindValue, useValue, trigger } = window["cs2/api"];
 const h = React.createElement;
 const G = "cityMcp";
 const state$ = bindValue(G, "state", '{"messages":[]}');
+const rules$ = bindValue(G, "rules", '{"files":[],"error":"","saved":0,"max":8000}'); // the .md files with standing instructions
 
 const { Scrollable, FloatingButton } = window["cs2/ui"] || {}; // the game's own: the scroll bar, and the round buttons at the top left
 
@@ -89,6 +90,71 @@ function useDrag(box) {
   return [at ? { left: at.x + "px", top: at.y + "px" } : null, down, reset];
 }
 
+// The player's standing instructions: a list of .md files, and one of them open to write in. The mod keeps them in one folder and gives them to the agent.
+// Kept here, so that closing the window does not lose the text: { name, text, was }, was null for a new file.
+let writing = null, savedSeen = 0;
+function Rules({ act }) {
+  const raw = useValue(rules$);
+  const r = React.useMemo(() => JSON.parse(raw), [raw]);
+  const [file, setFile] = React.useState(writing);
+  const [sure, setSure] = React.useState(""); // the file that the player was asked about
+  const edit = (f) => { writing = f; setFile(f); setSure(""); };
+  const open = (f) => { trigger(G, "openRules"); edit(f); }; // reads the folder again, and clears an old error
+  React.useEffect(() => { trigger(G, "openRules"); }, []);
+  React.useEffect(() => { if (r.saved !== savedSeen) { savedSeen = r.saved; edit(null); } }, [r.saved]);
+  const error = r.error ? h("div", { className: "citymcp-row citymcp-sel citymcp-office" }, say(r.error)) : null;
+  const quiet = (e) => e.stopPropagation(); // typing must not press the game's keys
+  if (file) return h("div", { className: "citymcp-rules" },
+    file.was === null
+      ? h("input", { className: "citymcp-input citymcp-name", type: "text", value: file.name, maxLength: 60, placeholder: "Name, such as CLAUDE.md", onChange: (e) => edit({ ...file, name: e.target.value }), onKeyDown: quiet })
+      : h("div", { className: "citymcp-row citymcp-sel" }, say(file.name)),
+    h("textarea", { className: "citymcp-input citymcp-page", value: file.text, maxLength: r.max, placeholder: "For example: Use roundabouts, not traffic lights. Name new roads after trees. Ask me before you demolish a house.", onChange: (e) => edit({ ...file, text: e.target.value }), onKeyDown: quiet }),
+    error,
+    h("div", { className: "citymcp-row citymcp-sel" }, say(file.text.length + " of " + r.max),
+      h("div", { className: "citymcp-row" },
+        act("Save", () => trigger(G, "saveRule", JSON.stringify({ name: file.name, text: file.text, was: file.was }))),
+        act("Cancel", () => open(null)))));
+  const first = !r.files.some((f) => f.name.toLowerCase() === "claude.md");
+  return h("div", { className: "citymcp-rules" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say("Standing instructions for the agent, in every city. It gets all of these files. A change counts from the next prompt."), act("New file", () => open({ name: first ? "CLAUDE.md" : "", text: "", was: null }))),
+    error,
+    h(Scrollable || "div", Scrollable ? { className: "citymcp-files", trackVisibility: "always" } : { className: "citymcp-files citymcp-plain" },
+      r.files.length ? r.files.map((f) => h("div", { key: f.name, className: "citymcp-row citymcp-next citymcp-file" },
+        say(sure === f.name ? "Remove " + f.name + "?" : f.name + (f.why ? " \u2013 " + f.why : "")),
+        h("div", { className: "citymcp-row" },
+          sure === f.name ? act("Yes, remove", () => { setSure(""); trigger(G, "removeRule", f.name); }) : f.text !== null ? act("Edit", () => open({ name: f.name, text: f.text, was: f.text })) : null,
+          sure === f.name ? act("No", () => setSure("")) : act("Remove", () => setSure(f.name)))))
+        : h("div", { className: "citymcp-msg citymcp-old" }, "No files yet. Click New file to write a CLAUDE.md.")));
+}
+let pageOpen = ""; // what the window shows in place of the chat: "rules" for the files, "agents" for the choice of agent
+
+// Who answers in the chat: a new agent, a copy of an earlier Claude Code conversation, or a session that is open and joins.
+const day = (s) => { const d = new Date(s * 1000), now = new Date(); return (d.toDateString() === now.toDateString() ? "today" : d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === now.getFullYear() ? "" : " " + d.getFullYear())) + " " + two(d.getHours()) + ":" + two(d.getMinutes()); };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function Agents({ a, act, busy, onDone }) {
+  const [how, setHow] = React.useState(false), [copied, setCopied] = React.useState(false);
+  React.useEffect(() => { trigger(G, "openAgents"); }, []);
+  const choose = (id) => { trigger(G, "agent", id); onDone(); };
+  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === a.now ? " citymcp-on" : "") },
+    h("div", { className: "citymcp-text" }, name, h("div", { className: "citymcp-old" }, more)),
+    id === a.now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
+  if (how) return h("div", { className: "citymcp-rules" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say("A Claude Code session that is open now can answer here, with all that it knows, its files and its tools.")),
+    ["1. Exit the Subcontractor app: right-click its tray icon.", "2. Send this to Claude in that session:"].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
+    h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-text citymcp-quote" }, a.join), act(copied ? "Copied" : "Copy", () => { trigger(G, "copyJoin"); setCopied(true); })),
+    ["3. Go back to the chat here, click Connect app, compare the digits and click Allow.", "Stop then ends its work in the city, but cannot interrupt its thinking. To get the usual agent back, close that session or ask it to leave, and open the app again."].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
+    h("div", { className: "citymcp-row citymcp-sel" }, say(""), act("Back", () => setHow(false))));
+  return h("div", { className: "citymcp-rules" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say("Who answers in this chat?" + (busy ? " A change counts from the next prompt." : ""))),
+    h(Scrollable || "div", Scrollable ? { className: "citymcp-files", trackVisibility: "always" } : { className: "citymcp-files citymcp-plain" },
+      row("", "New agent", "Knows this chat and your instructions."),
+      a.now && !a.list.some((t) => t.id === a.now) ? row(a.now, a.name, "") : null,
+      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier Claude Code conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
+      a.list.length ? a.list.map((t) => row(t.id, t.title, (t.folder ? t.folder + ", " : "") + day(t.at)))
+        : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
+    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code session that is open now."), act("How", () => setHow(true))) : null);
+}
+
 // Not in the window's state: closing the window or opening a menu must not lose the text.
 let draft = "", pending = null, sentBefore = null;
 const MAX = 4000; // characters in a prompt
@@ -100,6 +166,9 @@ function Window({ onClose }) {
   const write = (t) => { draft = t = t.slice(0, MAX); setText(t); };
   const [sure, setSure] = React.useState(""); // the backup that the player was asked about
   React.useEffect(() => { setSure(""); }, [s.backup, s.busy]);
+  const [page, setPage] = React.useState(pageOpen);
+  const turn = (p) => { pageOpen = p; setPage(p); };
+  const files = s.digits ? "" : page; // the digits must always be seen
   const log = React.useRef(null);
   const rows = Math.min(6, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 54)), 0));
   // New text scrolls the log only when the player is at its end.
@@ -119,7 +188,7 @@ function Window({ onClose }) {
     const again = () => { settle(); if (++n < 4) f = requestAnimationFrame(again); }; // the new text gets its height some frames later
     f = requestAnimationFrame(again);
     return () => cancelAnimationFrame(f);
-  }, [raw, rows]);
+  }, [raw, rows, files]);
   // The text goes away only when the game has taken it as a prompt.
   React.useEffect(() => {
     if (pending !== null && sentBefore !== null && s.sent > sentBefore) {
@@ -159,7 +228,8 @@ function Window({ onClose }) {
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
   const api = s.api || {};
-  const model = s.connected ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
+  const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
+  const model = s.connected && agent.who !== "session" ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   const [url, setUrl] = React.useState(null); // the address of a local model server while it is typed
   React.useEffect(() => { if (s.connected) { setKey(null); setUrl(null); } }, [s.connected]);
@@ -172,9 +242,11 @@ function Window({ onClose }) {
     h("div", { className: "citymcp-head", onMouseDown: drag, onDoubleClick: unplace, title: "Drag to move" },
       h("div", { className: "citymcp-text" }, "Subcontractor"),
       h("div", { className: "citymcp-row" },
+        act(files ? "Chat" : "Instructions", () => turn(files ? "" : "rules")),
         s.clients ? act("Disconnect", () => trigger(G, "disconnect")) : null,
         s.busy ? act("Stop", () => trigger(G, "stop")) : act("Clear", () => trigger(G, "clear")),
         act("Close", onClose))),
+    files === "rules" ? h(Rules, { act }) : files ? h(Agents, { a: agent, act, busy: s.busy, onDone: () => turn("") }) : h(React.Fragment, null,
     h(Scrollable || "div", Scrollable ? { className: "citymcp-log", ref: log, trackVisibility: "always", onScroll: scrolled } : { className: "citymcp-log citymcp-plain", ref: log, onScroll: scrolled },
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
       (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.role === "agent" ? md(m.text) : m.text))),
@@ -184,6 +256,8 @@ function Window({ onClose }) {
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
       model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
     model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
+    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (agent.who === "session" ? "your open Claude Code session" : agent.now ? agent.name : "New agent")),
+      agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
     s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },
         act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),
@@ -225,7 +299,7 @@ function Window({ onClose }) {
         sure ? act("No", () => setSure("")) : null)) : null,
     s.connected ? h(Usage, { u: s.usage, plan: !api.on }) : null,
     status ? h("div", { className: "citymcp-status" }, status) : null,
-    h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem" }, value: text, maxLength: MAX, placeholder: s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key }));
+    h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem" }, value: text, maxLength: MAX, placeholder: s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key })));
 }
 
 function Chat() {

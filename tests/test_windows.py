@@ -4,7 +4,7 @@ import json, os, pathlib, shutil, socket, subprocess, sys, time
 here = pathlib.Path(__file__).resolve().parent; py = pathlib.Path(sys.argv[2]).resolve(); shots = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
 home = next(p for p in (pathlib.Path(os.environ["WINEPREFIX"]) / "drive_c/users").iterdir() if p.name != "Public"); bad = 0
 data = home / "AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/CityMcp"; shutil.rmtree(data, ignore_errors=True); app = data / "app"; app.mkdir(parents=True)
-for f in ("citymcp_bridge.py", "window.py", "Subcontractor.pyw", "subcontractor.svg"): shutil.copy(here.parent / "bridge" / f, app)
+for f in ("citymcp_bridge.py", "conversations.py", "join.py", "window.py", "Subcontractor.pyw", "subcontractor.svg"): shutil.copy(here.parent / "bridge" / f, app)
 h = socket.socket(); h.bind(("127.0.0.1", 0)); port = h.getsockname()[1]; h.close(); (data / "config.json").write_text(json.dumps({"port": port}))
 npm = home / "AppData/Roaming/npm"; npm.mkdir(parents=True, exist_ok=True); log = npm / "log"; log.unlink(missing_ok=True); beat = npm / "beat"
 win = lambda p: "Z:" + str(p).replace("/", "\\")

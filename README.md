@@ -22,6 +22,10 @@ Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
    The app needs Python 3.10 or newer. The window needs Tkinter (on some Linux systems a separate package; the one from python.org has it), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
 5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. With the app there is also **Default**: what Claude Code uses by itself, or the bridge's `--model`. Which models work depends on your plan or key.
 6. To use the city tools in normal Claude Code (Linux), run `python3 citymcp_bridge.py --terminal` in the `app` folder instead. Read [SECURITY.md](SECURITY.md) first.
+7. With the app, the **Agent** line in the window says who answers. **Change** lets you choose:
+   - **New agent**, the default.
+   - **A copy of an earlier Claude Code conversation** on this computer. It knows what was said there, but has only the city tools. The original stays unchanged and does not learn what happened in the game. The list shows your last 40 conversations; the app reads it only when you open it. A long conversation uses more of your plan, and it needs a model that can hold it.
+   - **A Claude Code session that is open now** (Linux). Click **How** for the steps: exit the app, send Claude the line that is shown, then **Connect app** and **Allow**. That Claude keeps its knowledge, files and tools. Each message takes a little longer to start, text appears in whole pieces, **Stop** ends its city work but cannot interrupt its thinking, and the **Model** button, tokens and plan limits do not apply. It ends when that session closes. Read [SECURITY.md](SECURITY.md) first.
 
 Login details are in [SECURITY.md](SECURITY.md).
 
@@ -89,6 +93,14 @@ Demolished things, terrain and money do not come back, and refunds follow the ga
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
 - Each finished tool call is one grey line.
 
+## Standing instructions
+Click **Instructions** in the chat window, then **New file**, to write a `CLAUDE.md` or other `.md` files with what the agent should always do, such as "Use roundabouts, not traffic lights".
+- The agent gets all files, in every city, with the app and with an API key. A change counts from the next prompt. Your prompt counts more than the files.
+- They are plain files in `ModsData/CityMcp/instructions`, so you can also edit them there. Folders inside it are not read.
+- At most 20 files, 8,000 characters each and 24,000 together. The list says when a file is not used. Claude reads them once per chat, so long files cost tokens.
+- **Remove** renames a file to `.md.old`, which the agent does not read.
+- They cannot lift the game's checks or give the agent more tools. `--terminal` does not use them: there your own Claude Code reads its own `CLAUDE.md`.
+
 ## Chat log
 Every chat is written to `ModsData/CityMcp/chats` while it happens, so it survives a crash. After a game start or **Clear**, **Load** brings back the last chat.
 The agent then continues it. When the Subcontractor app was restarted too, the agent gets only the end of the chat as text (up to 12,000 characters), without the old tool results, which costs fewer tokens. Without **Load**, the agent starts fresh.
@@ -102,13 +114,20 @@ Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent an
 ## Overlaps and Anarchy
 The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.
 Anarchy lifts more checks for your own tools, such as city limits and steep slopes. Subcontractor keeps those on for the agent.
+The agent can also use Anarchy to protect objects from being hidden, or to lock them in place.
+
+## Traffic and Traffic Manager
+The agent can look at the lanes of a junction: where each lane leads, who gives way, the light phases and the speed limits. This works without any other mod.
+With the Traffic mod, it can also choose which lane leads where, including connections that the mod marks as unsafe, and set who gives way.
+With the Traffic Manager mod, it can set light phases, link the lights of several junctions, set speed limits and vehicle rules per lane, and let several buses board at once. That last setting counts for all your cities.
+These changes are free and can be undone. If an update of one of these mods changes how it works, Subcontractor leaves it alone and says so.
 
 ## Hardmode
 The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData/CityMcp/config.json` and restart the game.
 - Flat rate: `hardmodeRate` is the city money per US cent, 10000 by default. The cost is the one Claude Code reports, also when you have a subscription.
 - The fee is taken after each prompt, also after a stopped one, and shown in the chat. With no money left, new prompts are refused.
 - If Claude Code has to be killed, its last prompt may be free. Cities with unlimited money pay nothing.
-- It covers the in-game chat, not `--terminal`.
+- It covers the in-game chat with the app or an API key, not `--terminal` and not `--join`: an open session does not report what a message cost.
 
 ## Safety
 - The server listens on 127.0.0.1 only, needs a paired session and refuses browser requests.

@@ -10,7 +10,7 @@ namespace CityMcp
     /// </summary>
     public static class AppFiles
     {
-        private static readonly string[] s_Files = { "citymcp_bridge.py", "window.py", "Subcontractor.pyw", "subcontractor.svg" };
+        private static readonly string[] s_Files = { "citymcp_bridge.py", "conversations.py", "join.py", "window.py", "Subcontractor.pyw", "subcontractor.svg" };
 
         /// <summary>Returns the number of files that were new or different.</summary>
         public static int Copy(string from, string to)

@@ -7,8 +7,8 @@ namespace CityMcp
     /// <summary>Pushes chat state to the UI only when it changed, at most 10 times per second.</summary>
     public partial class ChatUISystem : UISystemBase
     {
-        private ValueBinding<string> m_State;
-        private int m_Seen;
+        private ValueBinding<string> m_State, m_Rules; // m_Rules apart, so that its files are not sent again with every piece of a reply
+        private int m_Seen, m_RulesSeen;
         private bool m_Connected;
         private float m_Next;
 
@@ -17,6 +17,10 @@ namespace CityMcp
             base.OnCreate();
             Chat.Catalog = () => MainThreadSystem.InCity ? City.Catalog() : null;
             AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false)));
+            AddBinding(m_Rules = new ValueBinding<string>("cityMcp", "rules", Rules.Snapshot()));
+            AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
+            AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
+            AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
             AddBinding(new TriggerBinding<string>("cityMcp", "send", Send));
             AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
             AddBinding(new TriggerBinding("cityMcp", "clear", Chat.Clear));
@@ -33,6 +37,9 @@ namespace CityMcp
             AddBinding(new TriggerBinding<string>("cityMcp", "forget", Direct.Forget));
             AddBinding(new TriggerBinding<string>("cityMcp", "local", Direct.Local));
             AddBinding(new TriggerBinding<string>("cityMcp", "model", Models.Choose));
+            AddBinding(new TriggerBinding("cityMcp", "openAgents", Agents.Look));
+            AddBinding(new TriggerBinding<string>("cityMcp", "agent", Agents.Choose));
+            AddBinding(new TriggerBinding("cityMcp", "copyJoin", () => UnityEngine.GUIUtility.systemCopyBuffer = Agents.JoinText));
             AddBinding(new TriggerBinding("cityMcp", "more", Direct.More));
             AddBinding(new TriggerBinding("cityMcp", "deselect", () => Selection.Set(null)));
             AddBinding(new TriggerBinding("cityMcp", "stay", Selection.ToggleStay));
@@ -77,6 +84,7 @@ namespace CityMcp
             if (Chat.Connected && MainThreadSystem.InCity) City.Warm(); // so that the first prompt can have the prefab list
             string next = Chat.NextQueued();
             if (next != null && !TrySend(next)) Chat.Requeue(next);
+            if (Rules.Version != m_RulesSeen) { m_RulesSeen = Rules.Version; m_Rules.Update(Rules.Snapshot()); }
             int v = Chat.Version;
             bool c = Chat.Connected;
             if (v == m_Seen && c == m_Connected) return;

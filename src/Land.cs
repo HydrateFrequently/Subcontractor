@@ -29,7 +29,7 @@ namespace CityMcp
         private static EntityManager EM => City.EM;
         private const float kStep = 2f; // metres of height per step
 
-        private static void Inside(float2 c, float r) { var l = Selection.Limit; if (l != null) Inside(l, c, r); }
+        internal static void Inside(float2 c, float r) { var l = Selection.Limit; if (l != null) Inside(l, c, r); }
 
         private static void Inside(List<float2> limit, float2 c, float r)
         {

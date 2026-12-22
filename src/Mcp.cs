@@ -38,6 +38,8 @@ namespace CityMcp
             "Buildings take water, sewage and power from the pipes and cables along the road they face, so lay these along roads and never into a building or its lot. " +
             "After building water, sewage or power, check that it works before you call it fixed: the building has power (get_entity), it delivers (its output, or the city's supply and use), and nothing it needs is missing. Warning icons lag behind, so their absence alone proves nothing; say what you could not check. " +
             "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
+            "Lanes, priorities, light phases, speed limits and vehicle rules need the player's Traffic or Traffic Manager mod: get_lanes says whether they are on. " +
+            "Unsafe connections, linked junctions and bus boarding: only when the player asks for them. " +
             "Changes of the terrain cannot be undone, and water can flood the city: do these only when the player asks for them. " +
             "When the player selected an area, changes outside it are refused with OutsideSelectedArea, unless they switch Stay inside off. " +
             "OverlapExisting means that something is in the way. Only the player can allow overlaps, by turning on the Anarchy mod; no other check is lifted by it. " +
