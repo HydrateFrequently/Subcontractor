@@ -74,7 +74,7 @@ class Desk:
         self.calls = 0  # city tools running now
         self.number, self.pictures, self.last = 0, 0, ""
         self.mail = threading.Lock()
-        self.chats, self.prefabs = set(), None
+        self.chats, self.prefabs, self.rules = set(), None, ""
 
     # ---- to the game
     def post(self, kind, text):
@@ -167,6 +167,15 @@ class Desk:
             self.chats.add(chat)
             if type(past) is str and past:
                 text += f"[Earlier in this chat, as background:]\n{past}\n"
+        rules = m["rules"] if type(m.get("rules")) is str else ""
+        f = Path(self.home.name, "standing-instructions.md")
+        if rules != self.rules:
+            f.write_text(rules, encoding="utf-8")
+            new = self.b.standing(self.rules, rules)
+            text += new if len(new) < 8000 else f"[The player's standing instructions are new or changed. Read them first, all of them: {f}]\n"  # Claude Code cuts long output
+            self.rules = rules
+        elif rules:
+            text += f"[The player's standing instructions are as before: {f}]\n"  # Claude may have forgotten them in a long session
         now = self.b.prefab_lists(m.get("prefabs"))
         if now and now != self.prefabs:
             f = Path(self.home.name, "can-be-built.txt")
