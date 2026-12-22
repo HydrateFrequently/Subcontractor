@@ -12,24 +12,44 @@ Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
    Developers: `./build.sh` builds `dist/CityMcp`, and `./publish.sh` uploads it. `./build.sh --install` copies it to the local `Mods` folder instead; do not use that together with the subscribed mod, or the game loads two copies.
 2. Choose how the agent connects:
    - **API key:** nothing to install. Make a key for the Claude API in the Claude Console, in a workspace of its own with a monthly spend limit. In the game, click **Agent**, then **Use API key**, and paste it. You pay for the use. The window shows the cost, and the agent stops at 2 dollars per game start until you allow more (`spendLimitUsd` in `ModsData/CityMcp/config.json`, 0 is no limit). An answer that is already running is finished, so the cost can go a little over. The shown cost is calculated from list prices; the Claude Console has the real one. The mod knows the prices of the models in its list.
-   - **Subcontractor app:** uses your Claude plan through Claude Code. Go on with step 3.
+     An OpenAI key works too (**experimental**, see [Other AIs than Claude](#other-ais-than-claude)).
+   - **A model on your own computer:** free, and nothing leaves your computer. See [Other AIs than Claude](#other-ais-than-claude).
+   - **Subcontractor app:** uses your Claude plan through Claude Code, or your ChatGPT plan through Codex (**experimental**). Go on with step 3.
 3. Linux: in that `app` folder, run `python3 citymcp_bridge.py --install` once. With Steam's Proton, the game's user data is usually in `~/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II`. It puts a **Subcontractor** icon in your application menu; add `--autostart` to start it at every login. Open the icon.
    Windows: install Python from python.org, then double-click `Subcontractor.pyw` in that folder. Tested with Python for Windows in Wine, not yet on a real Windows PC.
 4. In the game, click **Agent**, then **Connect app**. The game and the Subcontractor app show the same six digits. Compare them and click **Allow**. You do this once per game start. On Windows, confirm the digits in the app too.
-   The app uses your own Claude Code. Claude gets only the city tools: no shell, no files.
+   The app uses your own Claude Code or Codex. The agent gets only the city tools: no shell, no files.
    The app is a small window with its status, the digits, the current prompt and **Stop**. Closing it leaves the app running in the tray.
    To end the app, right-click the tray icon and choose **Exit**, or run the bridge with `--quit`. On a desktop without tray icons, the window has an **Exit** button and closing only minimizes it.
    The app needs Python 3.10 or newer. The window needs Tkinter (on some Linux systems a separate package; the one from python.org has it), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
-5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. With the app there is also **Default**: what Claude Code uses by itself, or the bridge's `--model`. Which models work depends on your plan or key.
+5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. With the app there is also **Default**: what Claude Code uses by itself, or the bridge's `--model`. Which models work depends on your plan or key. With OpenAI or a local model the button shows those models instead.
 6. To use the city tools in normal Claude Code (Linux), run `python3 citymcp_bridge.py --terminal` in the `app` folder instead. Read [SECURITY.md](SECURITY.md) first.
 7. With the app, the **Agent** line in the window says who answers. **Change** lets you choose:
    - **New agent**, the default. When OpenAI's Codex is installed too, you choose between Claude Code and Codex.
    - **A copy of an earlier Claude Code or Codex conversation** on this computer. It knows what was said there, but has only the city tools. The original stays unchanged and does not learn what happened in the game. The list shows your last 40 conversations, and with both programs each has a place in it; the app reads it only when you open it. A long conversation uses more of your plan, and it needs a model that can hold it. From Codex the copy gets only what you and Codex wrote, not its commands and their results, and of a very long one only the newest part.
    - **A Claude Code or Codex session that is open now** (Linux). Click **How** for the steps: exit the app, send the agent the line that is shown, then **Connect app** and **Allow**. That agent keeps its knowledge, files and tools. Each message takes a little longer to start, text appears in whole pieces, **Stop** ends its city work but cannot interrupt its thinking, and the **Model** button, tokens and plan limits do not apply. It ends when that session closes. Codex asks you to let the join commands run outside its sandbox, because the sandbox blocks the connection to the game. Read [SECURITY.md](SECURITY.md) first.
 
-   Everything with Codex is **experimental**. It was tried with the real Codex program, but never with OpenAI's own service. Please report problems at github.com/HydrateFrequently/Subcontractor/issues.
-
 Login details are in [SECURITY.md](SECURITY.md).
+
+## Other AIs than Claude
+### OpenAI (experimental)
+**Never tested with OpenAI's real service**: only with the real Codex program, a stand-in for OpenAI, and a local model. If something does not work, please [report it](https://github.com/HydrateFrequently/Subcontractor/issues) with the message from the chat window.
+- **ChatGPT plan:** install OpenAI's Codex, run `codex login` in a terminal, and open the Subcontractor app. If Claude Code is installed too, choose Codex under **Agent**, **Change**. The app finds `codex` by itself, or give its path with `--codex`.
+- **OpenAI API key:** paste it under **Use API key**. You pay OpenAI for the use. The cost and the spending limit work as with a Claude key. The **Model** button offers the models that your key can use and whose price the mod knows. It starts with GPT-6.2 Sol.
+
+With a ChatGPT plan you get what Claude subscribers get: the city tools only, the choice of model in the middle of a chat, tokens, plan limits, **Stop**, standing instructions, and a chat that goes on. These things are different:
+- Codex forgets its side of the chat when the app closes. The chat then goes on from its text, without the old tool results.
+- Plan limits are shown only for windows of 5 hours and 7 days.
+- Codex reports no cost, so hardmode uses OpenAI's price list.
+- A copy of an earlier conversation, a session that is open now, and `--terminal` work with Claude Code only.
+
+### A model on your own computer
+Start one of these servers with a model that can use tools, then click **Local model** in the game. Leave the address empty to search this computer, or enter one.
+- **[Colibri](https://github.com/JustVugg/colibri):** `./coli serve --model <folder>`
+- **llama.cpp:** `llama-server -m <file.gguf> -c 65536`, with `--mmproj <file>` for a model that can see
+- **Ollama:** set its context length to 64000 (`OLLAMA_CONTEXT_LENGTH=64000`). The default is often too small for the city tools; the mod says so.
+
+All three were tested with Qwen4 35B, outside the game. The tools and rules alone take about 7,000 tokens, so use a context of 32,000 or more. A small model makes more mistakes: keep **Stay inside** on. The chat shows no thinking, and hardmode takes no fee.
 
 ## Procurement Office
 A prompt is a contract, and only a **Procurement Office** signs new ones. Build one before the first prompt. It is a plain grey office block that the mod makes from one of the game's own buildings, in the Police & Administration menu, Administration tab, next to the City Hall. It unlocks with that tab (milestone 3 in the current game). Until then there are no AI contracts: prompts wait, and the agent can only look. Cheap to build, with an upkeep and power use that a small town notices. One per city.
@@ -45,7 +65,8 @@ This is new and not tested in the game yet.
 ## Tokens and plan limits
 Above the status line the chat window shows the tokens of the running prompt and of the whole game session, for example "Prompt 12.3k in · 1.1k out · session 240k". Input counts cache reads and writes too, so it is larger than the new text you send.
 - With your Claude plan (through Claude Code) a thin bar follows for each limit Claude Code reports, such as the 5-hour session and the weekly limit, with the percentage used and when it resets, in your own time. Claude Code reports them by itself during a prompt; when it has not, no bar is shown.
-- With your own API key there are no plan limits: only the tokens are shown, next to the money spent.
+- With a ChatGPT plan (through Codex) it works the same.
+- With your own API key or a local model there are no plan limits: only the tokens are shown, next to the money spent.
 
 This is new and not tested in the game yet.
 
