@@ -11,7 +11,7 @@ const { bindValue, useValue, trigger } = window["cs2/api"];
 const h = React.createElement;
 const G = "cityMcp";
 const state$ = bindValue(G, "state", '{"messages":[]}');
-const rules$ = bindValue(G, "rules", '{"files":[],"error":"","saved":0,"max":8000}'); // the .md files with standing instructions
+const rules$ = bindValue(G, "rules", '{"files":[],"city":"","cityName":"","error":"","saved":0,"max":8000}'); // the .md files with standing instructions
 
 const { Scrollable, FloatingButton } = window["cs2/ui"] || {}; // the game's own: the scroll bar, and the round buttons at the top left
 
@@ -91,7 +91,8 @@ function useDrag(box) {
 }
 
 // The player's standing instructions: a list of .md files, and one of them open to write in. The mod keeps them in one folder and gives them to the agent.
-// Kept here, so that closing the window does not lose the text: { name, text, was }, was null for a new file.
+// One set is for all cities, one only for the loaded city.
+// Kept here, so that closing the window does not lose the text: { name, text, was, city }, was null for a new file, city "" for all cities.
 let writing = null, savedSeen = 0;
 function Rules({ act }) {
   const raw = useValue(rules$);
@@ -110,21 +111,28 @@ function Rules({ act }) {
       : h("div", { className: "citymcp-row citymcp-sel" }, say(file.name)),
     h("textarea", { className: "citymcp-input citymcp-page", value: file.text, maxLength: r.max, placeholder: "For example: Use roundabouts, not traffic lights. Name new roads after trees. Ask me before you demolish a house.", onChange: (e) => edit({ ...file, text: e.target.value }), onKeyDown: quiet }),
     error,
-    h("div", { className: "citymcp-row citymcp-sel" }, say(file.text.length + " of " + r.max),
+    h("div", { className: "citymcp-row citymcp-sel" }, say((file.city ? "Only this city" : "All cities") + " \u00b7 " + file.text.length + " of " + r.max),
       h("div", { className: "citymcp-row" },
-        act("Save", () => trigger(G, "saveRule", JSON.stringify({ name: file.name, text: file.text, was: file.was }))),
+        act("Save", () => trigger(G, "saveRule", JSON.stringify({ name: file.name, text: file.text, was: file.was, city: file.city }))),
         act("Cancel", () => open(null)))));
-  const first = !r.files.some((f) => f.name.toLowerCase() === "claude.md");
+  const id = (f) => f.city + "/" + f.name;
+  const set = (city, title) => {
+    const own = r.files.filter((f) => f.city === city), first = !own.some((f) => f.name.toLowerCase() === "claude.md");
+    return h(React.Fragment, { key: city || "all" },
+      h("div", { className: "citymcp-row citymcp-next citymcp-file citymcp-set" }, say(title), act("New file", () => open({ name: first ? "CLAUDE.md" : "", text: "", was: null, city }))),
+      own.length ? own.map((f) => h("div", { key: f.name, className: "citymcp-row citymcp-next citymcp-file" },
+        say(sure === id(f) ? "Remove " + f.name + "?" : f.name + (f.why ? " \u2013 " + f.why : "")),
+        h("div", { className: "citymcp-row" },
+          sure === id(f) ? act("Yes, remove", () => { setSure(""); trigger(G, "removeRule", JSON.stringify({ name: f.name, city })); }) : f.text !== null ? act("Edit", () => open({ name: f.name, text: f.text, was: f.text, city })) : null,
+          sure === id(f) ? act("No", () => setSure("")) : act("Remove", () => setSure(id(f))))))
+        : h("div", { className: "citymcp-msg citymcp-old" }, "No files yet."));
+  };
   return h("div", { className: "citymcp-rules" },
-    h("div", { className: "citymcp-row citymcp-sel" }, say("Standing instructions for the agent, in every city. It gets all of these files. A change counts from the next prompt."), act("New file", () => open({ name: first ? "CLAUDE.md" : "", text: "", was: null }))),
+    h("div", { className: "citymcp-row citymcp-sel" }, say("Standing instructions for the agent. It gets all files for all cities, and those for the loaded city. A change counts from the next prompt.")),
     error,
     h(Scrollable || "div", Scrollable ? { className: "citymcp-files", trackVisibility: "always" } : { className: "citymcp-files citymcp-plain" },
-      r.files.length ? r.files.map((f) => h("div", { key: f.name, className: "citymcp-row citymcp-next citymcp-file" },
-        say(sure === f.name ? "Remove " + f.name + "?" : f.name + (f.why ? " \u2013 " + f.why : "")),
-        h("div", { className: "citymcp-row" },
-          sure === f.name ? act("Yes, remove", () => { setSure(""); trigger(G, "removeRule", f.name); }) : f.text !== null ? act("Edit", () => open({ name: f.name, text: f.text, was: f.text })) : null,
-          sure === f.name ? act("No", () => setSure("")) : act("Remove", () => setSure(f.name)))))
-        : h("div", { className: "citymcp-msg citymcp-old" }, "No files yet. Click New file to write a CLAUDE.md.")));
+      set("", "All cities"),
+      r.city ? set(r.city, "Only this city" + (r.cityName ? ": " + r.cityName : "")) : h("div", { className: "citymcp-msg citymcp-old" }, "Load a city to write files only for that city.")));
 }
 let pageOpen = ""; // what the window shows in place of the chat: "rules" for the files, "agents" for the choice of agent
 

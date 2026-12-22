@@ -63,7 +63,7 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - `--join` (Linux) is run by a Claude Code session that is already open. The pairing is the same, and the token stays in the memory of that one command. The session's other commands reach it through a socket in your private runtime folder, which only your user can open, and which answers only programs started by the same Claude Code session. City pictures and the list of what can be built are written to a private temporary folder and deleted at the end.
 
 ## Standing instructions
-The `.md` files in `ModsData/CityMcp/instructions` go to the agent, and so to Anthropic, as your own instructions. The window can only write plain `.md` files directly in that folder: a name with a path is refused.
+The `.md` files in `ModsData/CityMcp/instructions` go to the agent, and so to Anthropic, as your own instructions. The window can only write plain `.md` files directly in that folder or in the loaded city's folder below it: a name with a path is refused.
 Programs and mods of your own user can change these files too. The window lists all of them, so look there when the agent does something odd. They give the agent no more tools: it can still only change the city. Read a file from someone else before you put it there.
 A file that holds an API key is not saved from the window and not used.
 

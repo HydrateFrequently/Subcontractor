@@ -47,9 +47,17 @@ namespace CityMcp
 
         private static void Send(string text) => TrySend(text);
 
+        /// <summary>Each city can have its own instructions. The game keeps this id in all saves of a city.</summary>
+        private static void TellCity()
+        {
+            bool city = MainThreadSystem.InCity;
+            Rules.City(city ? Game.PSI.Telemetry.GetCurrentSession() : default, city ? City.Sys<Game.City.CityConfigurationSystem>().cityName : "");
+        }
+
         private static bool TrySend(string text)
         {
             PayFee();
+            TellCity();
             Chat.CityName = MainThreadSystem.InCity ? City.Sys<Game.City.CityConfigurationSystem>().cityName ?? "" : "";
             if (Mod.config.hardmode && MainThreadSystem.InCity && City.EM.GetComponentData<PlayerMoney>(City.CityEntity).money <= 0)
             {
@@ -83,6 +91,7 @@ namespace CityMcp
             if (Chat.Connected && MainThreadSystem.InCity) City.Warm(); // so that the first prompt can have the prefab list
             string next = Chat.NextQueued();
             if (next != null && !TrySend(next)) Chat.Requeue(next);
+            TellCity();
             if (Rules.Version != m_RulesSeen) { m_RulesSeen = Rules.Version; m_Rules.Update(Rules.Snapshot()); }
             int v = Chat.Version;
             bool c = Chat.Connected;

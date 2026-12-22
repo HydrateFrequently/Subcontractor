@@ -95,9 +95,11 @@ Demolished things, terrain and money do not come back, and refunds follow the ga
 
 ## Standing instructions
 Click **Instructions** in the chat window, then **New file**, to write a `CLAUDE.md` or other `.md` files with what the agent should always do, such as "Use roundabouts, not traffic lights".
-- The agent gets all files, in every city, with the app and with an API key. A change counts from the next prompt. Your prompt counts more than the files.
-- They are plain files in `ModsData/CityMcp/instructions`, so you can also edit them there. Folders inside it are not read.
-- At most 20 files, 8,000 characters each and 24,000 together. The list says when a file is not used. Claude reads them once per chat, so long files cost tokens.
+- There is one set for all cities, and each city can have its own. The agent gets both, and the city's own files count more. This works with the app and with an API key.
+- A city is known by the id that the game keeps in its saves, so its files stay with it when you rename it, and two cities with one name stay apart. All saves of one city share them, also when you play on from an old one.
+- A change counts from the next prompt. Your prompt counts more than the files.
+- They are plain files in `ModsData/CityMcp/instructions`, so you can also edit them there. The files of a city are in `cities`, in a folder with its name and id: rename that folder if you like, but keep the id at the end. Other folders are not read.
+- At most 20 files, 8,000 characters each and 24,000 together; when there is too much, the city's own files are kept first. The list says when a file is not used. Claude reads them once per chat, so long files cost tokens.
 - **Remove** renames a file to `.md.old`, which the agent does not read.
 - They cannot lift the game's checks or give the agent more tools. `--terminal` does not use them: there your own Claude Code reads its own `CLAUDE.md`.
 
