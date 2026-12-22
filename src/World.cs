@@ -284,6 +284,7 @@ namespace CityMcp
             if (entity != null)
             {
                 var e = Live(entity);
+                if (em.HasComponent<Owner>(e) && (em.HasComponent<Node>(e) || em.HasComponent<Edge>(e))) throw new ToolError($"{entity} is part of a building. Connect to the road it faces instead: buildings take pipes and cables from there.");
                 if (em.HasComponent<Node>(e)) return AtNode(e);
                 if (em.HasComponent<Edge>(e)) return AtEdge(e, math.saturate(t));
                 throw new ToolError($"{entity} is not a road segment or node.");
@@ -298,7 +299,9 @@ namespace CityMcp
                 var near = Nets(new Bounds2(xz - snap, xz + snap));
                 foreach (var e in near)
                 {
-                    if (!em.HasComponent<Edge>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
+                    // Not the pipes and cables inside a building: the game links a building through its road. A pipe ending on one of
+                    // those, 10 m down in the building, reshaped the ground beside it (seen in the game on 2026-12-22).
+                    if (!em.HasComponent<Edge>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e) || em.HasComponent<Owner>(e)) continue;
                     var other = em.GetComponentData<PrefabRef>(e).m_Prefab;
                     if (!em.HasComponent<NetData>(other) || !NetUtils.CanConnect(net, em.GetComponentData<NetData>(other))) continue;
                     var curve = em.GetComponentData<Curve>(e).m_Bezier;

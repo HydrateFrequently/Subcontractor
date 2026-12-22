@@ -124,6 +124,29 @@ try:
         ok("  and undo moves it back", r.get("ok") and L(pos(t("get_entity", id=tree)), spot) < 0.2, r)
         r = t("undo_last"); mine -= bool(r.get("ok")); ok("  and the tree is gone again", r.get("ok"), r)
 
+    # Pipes and cables leave the ground as it is (2026-12-22: a pipe to a pump raised the ground beside it, a cable dammed a river).
+    def ground_along(a, b, n=9):
+        hs = []
+        for i in range(n):
+            x, z = a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)
+            g = t("get_terrain", x=x, z=z, radius=4, steps=3); hs.append((g.get("heights") or [[0, 0, 0]] * 3)[1][1])
+        return hs
+    for kind in ("Combined Small Pipe", "Small Power Line", "Underground Power Cable"):
+        found = rows(t("search_prefabs", query=kind, limit=3)); pf = next((f["prefab"] for f in found if f["prefab"] == kind), found[0]["prefab"] if found else None)
+        if not pf: ok(f"{kind}: in the game", False); continue
+        h = houses[min(1, len(houses) - 1)] if houses else None
+        if not h: break
+        a, b = (h["x"] - 30, h["z"] + 25), (h["x"] + 50, h["z"] + 25)
+        before = ground_along(a, b)
+        r = t("build_road", prefab=pf, points=[{"x": a[0], "z": a[1]}, {"x": b[0], "z": b[1]}], snap=0)
+        if not ok(f"{pf}: built across the box", r.get("ok"), r): continue
+        mine += 1; t("run_simulation", minutes=1)
+        after = ground_along(a, b); worst = max(abs(x - y) for x, y in zip(before, after))
+        ok(f"  the ground under it stays (moved at most {worst:.2f} m)", worst < 0.3, list(zip(before, after)))
+        r = t("undo_last"); mine -= bool(r.get("ok")); t("run_simulation", minutes=1)
+        worst = max(abs(x - y) for x, y in zip(before, ground_along(a, b)))
+        ok(f"  and after undo too ({worst:.2f} m)", r.get("ok") and worst < 0.3, r)
+
     # The office as a gate. Only the player can switch it.
     if "--no-office" not in sys.argv:
         r = write_probe(); ok("with a working office the agent may change the city", r.get("ok"), r)

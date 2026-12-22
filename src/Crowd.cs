@@ -211,6 +211,14 @@ namespace CityMcp
                 foreach (var b in all.OfType<BuildingPrefab>().Where(b => b.name.IndexOf("ServerFarm", StringComparison.OrdinalIgnoreCase) >= 0 || b.name.IndexOf("DataCent", StringComparison.OrdinalIgnoreCase) >= 0))
                     props.Add($"Data centre {b.name}: lot {b.m_LotWidth}x{b.m_LotDepth}, components {string.Join(",", b.components.Select(c => c.GetType().Name))}" +
                         (b.TryGet<ObjectSubAreas>(out var sa) && sa.m_SubAreas != null ? ", sub-areas " + string.Join(",", sa.m_SubAreas.Select(a => a?.m_AreaPrefab?.name)) : ""));
+                // Pipes and cables: how high the game places them, for the ground they reshape.
+                foreach (var np in all.OfType<NetPrefab>().Where(n => n is PipelinePrefab || n is PowerLinePrefab))
+                    if (ps.TryGetEntity(np, out var ne) && City.EM.HasComponent<PlaceableNetData>(ne))
+                    {
+                        var pd = City.EM.GetComponentData<PlaceableNetData>(ne);
+                        var gd = City.EM.HasComponent<NetGeometryData>(ne) ? City.EM.GetComponentData<NetGeometryData>(ne) : default;
+                        props.Add($"Net {np.name}: elevation {pd.m_ElevationRange.min}..{pd.m_ElevationRange.max}, placement {pd.m_PlacementFlags}, geometry {gd.m_Flags}, edge length {gd.m_EdgeLengthRange.min}..{gd.m_EdgeLengthRange.max}");
+                    }
                 Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(400)));
             }
             catch (Exception e) { Mod.log.Warn("Probe: " + e); }
