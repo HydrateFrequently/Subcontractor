@@ -102,6 +102,10 @@ Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent an
 The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.
 Anarchy lifts more checks for your own tools, such as city limits and steep slopes. Subcontractor keeps those on for the agent.
 
+## Traffic and Traffic Manager
+The agent can look at the lanes of a junction: where each lane leads, who gives way, the light phases and the speed limits. This works without any other mod.
+With the Traffic mod or the Traffic Manager mod, it also sees what you have set there. It cannot change those settings.
+
 ## Hardmode
 The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData/CityMcp/config.json` and restart the game.
 - Flat rate: `hardmodeRate` is the city money per US cent, 10000 by default. The cost is the one Claude Code reports, also when you have a subscription.
