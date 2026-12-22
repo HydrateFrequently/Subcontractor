@@ -54,7 +54,7 @@ namespace CityMcp
                 if (!Template(ps)) return false;
                 s_Db = Db();
                 s_Normal = Texture("Normal", Path.Combine(Folder, "Normal.png"), true);
-                s_Mask = Solid("Mask", new Color32(0, 255, 0, 40));   // not metal, no ambient shade, rough
+                s_Mask = Solid("Mask", new Color32(0, 0, 0, 40));     // game wiki: R metal, G coat, B blend, A gloss; so no metal, no coat, rough
                 s_Black = Solid("None", new Color32(0, 0, 0, 0));
                 s_Flat = Solid("Flat", new Color32(128, 128, 255, 255));
                 foreach (var file in Directory.GetFiles(Folder, "ProtestSign*_BaseColor.png").OrderBy(f => f))
