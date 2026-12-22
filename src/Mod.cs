@@ -78,6 +78,7 @@ namespace CityMcp
         {
             config = Config.Load();
             updateSystem.UpdateAt<MainThreadSystem>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateBefore<ProtestSaveSystem>(SystemUpdatePhase.Serialize); // before the game's own: takes the protest hold off
             updateSystem.UpdateAt<ChatUISystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateAt<TakeTurnSystem>(SystemUpdatePhase.PreTool);
             updateSystem.UpdateAt<AgentToolSystem>(SystemUpdatePhase.ToolUpdate);

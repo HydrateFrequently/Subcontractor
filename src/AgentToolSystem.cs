@@ -218,6 +218,7 @@ namespace CityMcp
             Undo.Clear();
             Reborn.Clear();
             Saves.Forget();
+            Crowd.Forget();
             m_Joiner.Enabled = true;
             Chat.SetBackup(""); // offered again after the next change, which makes a new one
             FailAll("The city was unloaded.");

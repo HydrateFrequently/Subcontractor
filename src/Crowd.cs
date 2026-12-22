@@ -19,8 +19,8 @@ namespace CityMcp
     /// most 24 (Contract.Signs). The count is kept per city in ModsData, so a loaded city has its crowd again. They come while the agent works and
     /// for one game hour after; while they are wanted they stay, and anyone who leaves is replaced.
     /// They are sent the way the game sends a cim to a park: a leisure trip to the office, whose forecourt is a hangaround area (Office.Forecourt).
-    /// There they stand, and they are made angry, so that the game plays its own agitated moods. They go home when the game's leisure code says so.
-    /// Only the game's own components are used, so a save without the mod has ordinary cims.
+    /// There they stand, held the way the game holds a cim on a ride (Hold), and they are made angry, so that the game plays its own agitated moods.
+    /// Only the game's own components are used, and the hold is taken off before every save, so a save without the mod has ordinary cims.
     /// </summary>
     public static class Crowd
     {
@@ -64,7 +64,7 @@ namespace CityMcp
                 int want = active ? Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed)) : 0;
                 var sites = new List<(Entity e, float3 at, string what)>();
                 if (Spots != null && office != Entity.Null) sites.Add((office, at, "the office"));
-                if (DataCentres.Count > 0 && want > 0)
+                if (DataCentres.Count > 0 && (want > 0 || s_Held.Count > 0))
                 {
                     var ps = City.Sys<PrefabSystem>();
                     var kinds = new HashSet<Entity>(DataCentres.Select(p => ps.TryGetEntity(p, out var pe) ? pe : Entity.Null).Where(pe => pe != Entity.Null));
@@ -72,6 +72,10 @@ namespace CityMcp
                         foreach (var e in es)
                             if (kinds.Contains(em.GetComponentData<PrefabRef>(e).m_Prefab)) sites.Add((e, em.GetComponentData<Game.Objects.Transform>(e).m_Position, "data centre " + e.Index));
                 }
+                // Held cims whose place is gone (demolished, or no longer a protest site) are let go.
+                var places = new HashSet<Entity>(sites.Select(t => t.e));
+                foreach (var h in s_Held.ToList())
+                    if (!em.Exists(h) || !em.HasComponent<Leisure>(h) || !places.Contains(em.GetComponentData<Leisure>(h).m_TargetAgent)) Let(em, h, true);
                 if (sites.Count == 0) return;
                 var sentTo = new Dictionary<Entity, int>();
                 using (var es = s_Sent.ToEntityArray(Allocator.Temp))
@@ -81,10 +85,9 @@ namespace CityMcp
                     int sent = sentTo.TryGetValue(site, out var n) ? n : 0;
                     int add = Contract.Recruit(want, sent, PerTick);
                     int added = add > 0 ? Send(em, site, pos, add) : 0;
-                    if (active) Stay(em, site, frame);
+                    var (held, inside, freed) = Hold(em, site, active);
                     int there = Anger(em, site, pos, Reach(em, site) + 15f);
-                    int arrived = Arrived(em, site);
-                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), arrived {arrived}, standing there {there}";
+                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), held there {held}, went inside and let go {inside}, let go {freed}, standing there {there}";
                     if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
                 }
             }
@@ -125,22 +128,72 @@ namespace CityMcp
             catch (Exception e) { s_Saved = System.Threading.Volatile.Read(ref Contract.Signed); Mod.log.Warn("Protest count not kept: " + e.Message); }
         }
 
+        /// <summary>The cims this mod holds at a protest (EngagedInActivity), so that they can be let go before a save and when the protest ends.</summary>
+        private static readonly HashSet<Entity> s_Held = new HashSet<Entity>();
+
         /// <summary>
-        /// Keeps the protesters there while they are wanted: the game's leisure code sends a cim home when its leisure is full or by chance,
-        /// after seconds at a place of the lowest kind. An empty leisure need and a later end keep them; the game's own code still ends it.
+        /// Keeps the protesters there while they are wanted, the way the game keeps a cim on an amusement ride: EngagedInActivity.
+        /// Without it the game sends an arrived visitor away within seconds to minutes: LeisureSystem.SpendLeisure rolls "lost interest"
+        /// (high at a place of the lowest kind), and CitizenBehaviorSystem sends it home to sleep, to work, to school or shopping. Both skip a
+        /// citizen with EngagedInActivity (CitizenBehaviorSystem, TripNeededSystem, WorkerSystem and StudentSystem leave it out of their queries;
+        /// SpendLeisure returns "stay" for it). Its cim gets the game's CannotIgnore, so that it does not wander from the standing area into
+        /// the building (ResidentAISystem.ReachTarget, GetIgnoreFlags). A cim who went inside anyway is let go, and a new one comes.
+        /// When the protest ends, or the cim falls ill or moves away, it is let go: without Leisure the game sends it home.
+        /// The component is taken off again before every save (BeforeSave), so no save holds a cim that only this mod would let go.
         /// </summary>
-        private static void Stay(EntityManager em, Entity site, uint frame)
+        private static (int held, int inside, int freed) Hold(EntityManager em, Entity site, bool active)
         {
+            int held = 0, inside = 0, freed = 0;
             using (var es = s_Sent.ToEntityArray(Allocator.Temp))
                 foreach (var e in es)
                 {
-                    var l = em.GetComponentData<Leisure>(e);
-                    if (l.m_TargetAgent != site) continue;
-                    uint until = frame + HourFrames;
-                    if (l.m_LastPossibleFrame < until) { l.m_LastPossibleFrame = l.m_LastPossibleFrameSkippingWork = until; em.SetComponentData(e, l); }
-                    var c = em.GetComponentData<Citizen>(e);
-                    if (c.GetLeisureCounter() > 0) { c.SetLeisureCounter(0); em.SetComponentData(e, c); }
+                    if (em.GetComponentData<Leisure>(e).m_TargetAgent != site) continue;
+                    bool here = em.HasComponent<CurrentBuilding>(e) && em.GetComponentData<CurrentBuilding>(e).m_CurrentBuilding == site;
+                    if (!here) continue; // still on the way
+                    var hh = em.HasComponent<HouseholdMember>(e) ? em.GetComponentData<HouseholdMember>(e).m_Household : Entity.Null;
+                    bool visible = em.HasComponent<CurrentTransport>(e) && em.Exists(em.GetComponentData<CurrentTransport>(e).m_CurrentTransport);
+                    bool leave = !active || em.HasComponent<HealthProblem>(e) || (hh != Entity.Null && em.HasComponent<Game.Agents.MovingAway>(hh));
+                    if (leave || !visible)
+                    {
+                        Let(em, e, true);
+                        if (leave) freed++; else inside++;
+                        continue;
+                    }
+                    if (!em.HasComponent<EngagedInActivity>(e)) em.AddComponent<EngagedInActivity>(e);
+                    s_Held.Add(e);
+                    held++;
+                    var cim = em.GetComponentData<CurrentTransport>(e).m_CurrentTransport;
+                    if (em.HasComponent<Game.Creatures.Resident>(cim))
+                    {
+                        var r = em.GetComponentData<Game.Creatures.Resident>(cim);
+                        if ((r.m_Flags & ResidentFlags.CannotIgnore) == 0) { r.m_Flags |= ResidentFlags.CannotIgnore; em.SetComponentData(cim, r); }
+                    }
                 }
+            return (held, inside, freed);
+        }
+
+        /// <summary>Lets a held cim go: without EngagedInActivity, and with its Leisure too when it should go home.</summary>
+        private static void Let(EntityManager em, Entity e, bool home)
+        {
+            if (!em.Exists(e)) { s_Held.Remove(e); return; }
+            if (s_Held.Remove(e) && em.HasComponent<EngagedInActivity>(e)) em.RemoveComponent<EngagedInActivity>(e);
+            if (home && em.HasComponent<Leisure>(e)) em.RemoveComponent<Leisure>(e);
+        }
+
+        /// <summary>
+        /// Before each save (ProtestSaveSystem, first in the game's Serialize phase): the held cims are let go of EngagedInActivity, so that a
+        /// save never holds a cim that only this mod would release. They keep their visit; the next tick, seconds later, holds them again.
+        /// </summary>
+        /// <summary>A city is unloaded: its cims are gone. A city never comes back held, as the hold is not saved.</summary>
+        public static void Forget() => s_Held.Clear();
+
+        public static void BeforeSave()
+        {
+            if (s_Held.Count == 0) return;
+            var em = City.EM;
+            int n = 0;
+            foreach (var e in s_Held.ToList()) { Let(em, e, false); n++; }
+            Mod.log.Info($"Protest: before the save {n} protesters were let go of the hold; they are held again after it");
         }
 
         /// <summary>
@@ -171,16 +224,6 @@ namespace CityMcp
                 Mod.log.Info(styles > 0 ? $"Signs, first try: angry standing cims of {styles} styles hold a prop, from {used}" : "Signs, first try: no standing clip with a prop found");
             }
             catch (Exception e) { Mod.log.Warn("Signs, first try failed: " + e); }
-        }
-
-        /// <summary>For the log: the cims sent there who are at the place now (the game counts them as in the building).</summary>
-        private static int Arrived(EntityManager em, Entity site)
-        {
-            int n = 0;
-            using (var es = s_Sent.ToEntityArray(Allocator.Temp))
-                foreach (var e in es)
-                    if (em.GetComponentData<Leisure>(e).m_TargetAgent == site && em.HasComponent<CurrentBuilding>(e) && em.GetComponentData<CurrentBuilding>(e).m_CurrentBuilding == site) n++;
-            return n;
         }
 
         /// <summary>Half the diagonal of a building's lot, in metres.</summary>
@@ -342,6 +385,15 @@ namespace CityMcp
                 Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(400)));
             }
             catch (Exception e) { Mod.log.Warn("Probe: " + e); }
+        }
+    }
+
+    /// <summary>First in the game's Serialize phase, so before the save is written: takes the protest hold off (Crowd.BeforeSave).</summary>
+    public partial class ProtestSaveSystem : Game.GameSystemBase
+    {
+        protected override void OnUpdate()
+        {
+            try { Crowd.BeforeSave(); } catch (Exception e) { Mod.log.Warn("Protest before save: " + e.Message); }
         }
     }
 }

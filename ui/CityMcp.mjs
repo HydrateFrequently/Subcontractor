@@ -47,7 +47,9 @@ const md = (text) => text.replace(/^\s*\n|\s+$/g, "").replace(/\n[ \t]*(\n[ \t]*
   const head = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
   const item = /^(\s*)[-*+]\s+(.*)$/.exec(line);
   const body = head ? h("span", { className: "citymcp-b" }, inline(head[1], n)) : item ? [item[1] + "\u2022 ", inline(item[2], n)] : /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) ? "" : inline(line, n);
-  return h(React.Fragment, { key: n }, n ? "\n" : null, body);
+  // A div per line and a small gap for a blank line: the game's browser drew the newlines of pre-wrap text as tall empty
+  // lines, so a paragraph break became a big gap in the chat (seen in the game on 2026-12-22).
+  return line.trim() === "" ? h("div", { key: n, className: "citymcp-gap" }) : h("div", { key: n, className: "citymcp-line-md" }, body);
 });
 
 // Token counts and the Claude plan's windows. 12345 -> "12.3k".

@@ -142,8 +142,10 @@ namespace CityMcp
         }
 
         /// <summary>
-        /// The game's own data centre (ServerFarm01) gets protesters too, as the owner chose. They stand in its own standing areas, which
-        /// lie on its footpaths; it only gets the game's leisure component. A data centre without such areas gets no protest.
+        /// The game's own data centre (ServerFarm01) gets protesters too, as the owner chose. Its own ten standing areas lie all over its
+        /// 192 x 144 m lot, and the game sends each visitor to any of them, so the crowd was spread thin. The owner wants one tight crowd:
+        /// so the data centre's standing areas make way for one small strip at the front with its own footpaths, as at the office.
+        /// This changes data centres that are built from now on; one that stands already keeps its areas until it is rebuilt.
         /// </summary>
         public static void DataCentres(PrefabSystem ps)
         {
@@ -152,20 +154,18 @@ namespace CityMcp
                 foreach (var b in AllPrefabs(ps).OfType<BuildingPrefab>().Where(b => Contract.IsDataCentre(b.name)))
                 {
                     int d = b.m_LotDepth, w = b.m_LotWidth;
-                    int own = b.TryGet<ObjectSubAreas>(out var sa) && sa.m_SubAreas != null ? sa.m_SubAreas.Count(a => a?.m_AreaPrefab != null && a.m_AreaPrefab.TryGet<HangaroundArea>(out _)) : 0;
-                    if (own > 0)
+                    float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f);
+                    var sa = b.GetComponent<ObjectSubAreas>();
+                    var before = sa?.m_SubAreas ?? new ObjectSubAreaInfo[0];
+                    var keep = before.Where(a => a?.m_AreaPrefab == null || !a.m_AreaPrefab.TryGet<HangaroundArea>(out _)).ToArray();
+                    if (sa != null) sa.m_SubAreas = keep; // a new array
+                    if (!Strip(ps, b, z0, z1, x) || !Paths(b, z0, z1, x))
                     {
-                        // The game's own one already has places where cims stand: only let it take a visit. Nothing new goes into saves but
-                        // the game's own leisure component.
-                        if (!b.TryGet<Game.Prefabs.LeisureProvider>(out _)) { var l = b.AddComponent<Game.Prefabs.LeisureProvider>(); l.m_Efficiency = 1; l.m_LeisureType = LeisureType.Relaxation; l.m_Resources = ResourceInEditor.NoResource; }
-                        Mod.log.Info($"Data centre {b.name}: protesters use its own {own} standing areas");
-                    }
-                    else
-                    {
-                        // A strip of our own would be cut off from the paths, as at the office: no protest here.
-                        Mod.log.Info($"Data centre {b.name}: no standing areas of its own, so no protesters there");
+                        if (sa != null) sa.m_SubAreas = before; // as it was
+                        Mod.log.Info($"Data centre {b.name}: no strip of our own, so no protesters there");
                         continue;
                     }
+                    Mod.log.Info($"Data centre {b.name}: its {before.Length - keep.Length} standing areas make way for one strip at the front, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m of a {w}x{d} lot");
                     ps.UpdatePrefab(b);
                     Crowd.DataCentres.Add(b);
                 }
