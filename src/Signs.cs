@@ -71,7 +71,7 @@ namespace CityMcp
                 s_Ok = Protest.Count > 0;
                 if (!s_Ok) Protest.Clear();
                 Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
-                if (s_Ok) MakeHeld(ps);
+                if (s_Ok) MakeFigures(ps); // the held signs (MakeHeld) are given up: protesters are figures now, part of the buildings
                 return s_Ok;
             }
             catch (Exception e) { Protest.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }

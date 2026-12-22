@@ -248,6 +248,18 @@ namespace CityMcp
                     list.Add(new ObjectSubObjectInfo { m_Object = p, m_Position = i.m_Position + math.mul(i.m_Rotation, box.Value.centre), m_Rotation = i.m_Rotation, m_ParentMesh = i.m_ParentMesh, m_GroupIndex = i.m_GroupIndex, m_Probability = 100 });
                     swapped++;
                 }
+                // The protest figures (Signs.Figures), for now one of each kind side by side on the strip at the front, facing the street.
+                if (Crowd.Spots is (float z0, float z1, float half))
+                {
+                    int k = 0;
+                    foreach (var (fig, what) in Signs.Figures)
+                    {
+                        float fx = Signs.Figures.Count == 1 ? 0f : -1.2f + 2.4f * k / (Signs.Figures.Count - 1);
+                        list.Add(new ObjectSubObjectInfo { m_Object = fig, m_Position = new float3(fx, 0f, (z0 + z1) * 0.5f), m_Rotation = quaternion.identity, m_ParentMesh = -1, m_Probability = 100 });
+                        Mod.log.Info($"Figures: {fig.name} ({what}) stands on the office's strip at x {fx:0.0}, z {(z0 + z1) * 0.5f:0.0} m");
+                        k++;
+                    }
+                }
                 so.m_SubObjects = list.ToArray();
                 Mod.log.Info($"Subcontracting Office signs: {swapped} of the game's brand boards became ours. Its sub-objects: {string.Join("; ", seen)}");
             }
@@ -453,7 +465,7 @@ namespace CityMcp
             if (required && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
             Where = state == "ok" ? where : null;
             if (Where != null && City.EM.HasComponent<BuildingData>(PrefabEntity)) Reach = math.length((float2)City.EM.GetComponentData<BuildingData>(PrefabEntity).m_LotSize) * 4f;
-            if (MainThreadSystem.InCity) Crowd.Tick(Where != null ? building : Entity.Null, Where ?? default);
+            if (MainThreadSystem.InCity && Crowd.Citizens) Crowd.Tick(Where != null ? building : Entity.Null, Where ?? default);
             if (required == Contract.Required && state == Contract.Office) return;
             Contract.Required = required;
             Contract.Office = state;

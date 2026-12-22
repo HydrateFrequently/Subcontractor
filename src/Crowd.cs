@@ -53,6 +53,8 @@ namespace CityMcp
             const float m = 3f;
             return l.x > r.xa - m && l.x < r.xb + m && l.z > r.z0 - m && l.z < r.z1 + m;
         }
+        /// <summary>Real citizens as protesters: off since the owner chose figures that are part of the buildings (Signs.Figures), 2026-12-22.</summary>
+        public const bool Citizens = false;
         private static EntityQuery s_Buildings;
         private static readonly Dictionary<Entity, string> s_LastAt = new Dictionary<Entity, string>();
 
