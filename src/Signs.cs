@@ -19,7 +19,7 @@ namespace CityMcp
     /// The game has no way to load a model at run time other than its asset database, so the meshes, textures and materials are
     /// written as the game's own asset files to a database of the mod's own (ModsData/CityMcp/assets, made anew at each start) and
     /// the game draws them like its own props. The material is the one of a plain prop of the game (the log names it), with our textures.
-    /// Few polygons: a protest sign is 24 triangles, a roof board 12, the round sign 80; the detail is in the textures.
+    /// Few polygons: a protest sign is 24 triangles, a roof board 12, the round sign 48; the detail is in the textures.
     /// A protest sign stands with each held protester (Crowd.Hold), at the pole in front of them with the board over their head; it is
     /// removed when they go and before every save, so a save never holds one.
     /// </summary>
@@ -296,13 +296,13 @@ namespace CityMcp
             return mb.Build();
         }
 
-        /// <summary>A round sign: a disc of 20 sides, the picture on both faces, and a rim. 80 triangles.</summary>
+        /// <summary>A round sign: a disc of 12 sides, the picture on both faces, and a rim. 48 triangles.</summary>
         private static Mesh DiscMesh(float3 size)
         {
             var mb = new MeshBuilder();
             bool thinX = size.x < size.z;
             float d = math.min(thinX ? size.z : size.x, size.y), t = math.max(thinX ? size.x : size.z, 0.03f);
-            const int n = 20;
+            const int n = 12;
             Vector3 A(float a, float y, float k) => Axes(thinX, a, y, k);
             var front = new Vector3[n]; var back = new Vector3[n]; var uf = new Vector2[n]; var ub = new Vector2[n];
             for (int i = 0; i < n; i++)
