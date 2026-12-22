@@ -89,16 +89,19 @@ namespace CityMcp
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
             Chat.FindOld();
+            try
+            {
+                if (Game.SceneFlow.GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
+                {
+                    Signs.Folder = Path.Combine(Path.GetDirectoryName(asset.path), "signs");
+                    if (AppFiles.Copy(Path.Combine(Path.GetDirectoryName(asset.path), "app"), Path.Combine(Config.Dir, "app")) > 0) log.Info("The Subcontractor app was put in ModsData/CityMcp/app");
+                }
+            }
+            catch (Exception e) { log.Warn("The Subcontractor app was not copied: " + e.Message); }
             var gm = Game.SceneFlow.GameManager.instance;
             if (gm.state >= Game.SceneFlow.GameManager.State.WorldReady && gm.state != Game.SceneFlow.GameManager.State.Quitting) Office.Install();
             else gm.onWorldReady += Office.Install; // the game's own buildings are loaded then, and no city yet
             Direct.Load();
-            try
-            {
-                if (Game.SceneFlow.GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
-                    if (AppFiles.Copy(Path.Combine(Path.GetDirectoryName(asset.path), "app"), Path.Combine(Config.Dir, "app")) > 0) log.Info("The Subcontractor app was put in ModsData/CityMcp/app");
-            }
-            catch (Exception e) { log.Warn("The Subcontractor app was not copied: " + e.Message); }
             m_Server = new HttpServer(config);
             m_Server.Start();
             log.Info("Subcontractor (CityMcp) 0.3.0 loaded");

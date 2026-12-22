@@ -1,0 +1,388 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Colossal.IO.AssetDatabase;
+using Colossal.Mathematics;
+using Game.Common;
+using Game.Prefabs;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine;
+using Transform = Game.Objects.Transform;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// The mod's own 3D signs, made when the game starts from the pictures in the mod's folder (signs/, drawn by art/make_signs.py and
+    /// art/make_office_signs.py): the protest signs and the Subcontracting Office's own roof boards and round sign.
+    /// The game has no way to load a model at run time other than its asset database, so the meshes, textures and materials are
+    /// written as the game's own asset files to a database of the mod's own (ModsData/CityMcp/assets, made anew at each start) and
+    /// the game draws them like its own props. The material is the one of a plain prop of the game (the log names it), with our textures.
+    /// Few polygons: a protest sign is 24 triangles, a roof board 12, the round sign 80; the detail is in the textures.
+    /// A protest sign stands with each held protester (Crowd.Hold), at the pole in front of them with the board over their head; it is
+    /// removed when they go and before every save, so a save never holds one.
+    /// </summary>
+    public static class Signs
+    {
+        /// <summary>The mod's folder with the pictures; set at load. Null: no signs.</summary>
+        public static string Folder;
+        public static readonly List<StaticObjectPrefab> Protest = new List<StaticObjectPrefab>();
+        public static StaticObjectPrefab RoofBoardFor(float3 size) => Board(size, false);
+        public static StaticObjectPrefab RoundSignFor(float3 size) => Board(size, true);
+
+        private static ILocalAssetDatabase s_Db;
+        private static SurfaceAsset s_Template;
+        private static string s_TemplateName;
+        private static TextureAsset s_Normal, s_Mask, s_Black, s_Flat, s_RoofTex, s_RoundTex;
+        private static bool s_Tried, s_Ok;
+        private static readonly Dictionary<string, StaticObjectPrefab> s_Boards = new Dictionary<string, StaticObjectPrefab>();
+
+        // Where the sign is, in the protester's own space (y up, z forward): the pole stands at their right hand, a little in front,
+        // from hip height up; the board is over the head, facing forward. A cim is about 1.75 m tall.
+        private const float PoleX = 0.22f, PoleZ = 0.28f, PoleBottom = 0.95f, PoleLength = 1.2f, PoleR = 0.017f;
+        private const float BoardW = 0.6f, BoardH = 0.45f, BoardT = 0.01f;
+
+        /// <summary>Main thread, at Office.Install: once, before the office is made. False when the signs could not be made; the log says why.</summary>
+        public static bool Make(PrefabSystem ps)
+        {
+            if (s_Tried) return s_Ok;
+            s_Tried = true;
+            try
+            {
+                if (Folder == null || !Directory.Exists(Folder)) { Mod.log.Warn("Signs: no folder with the pictures, so no signs"); return false; }
+                if (!Template(ps)) return false;
+                s_Db = Db();
+                s_Normal = Texture("Normal", Path.Combine(Folder, "Normal.png"), true);
+                s_Mask = Solid("Mask", new Color32(0, 255, 0, 40));   // not metal, no ambient shade, rough
+                s_Black = Solid("None", new Color32(0, 0, 0, 0));
+                s_Flat = Solid("Flat", new Color32(128, 128, 255, 255));
+                foreach (var file in Directory.GetFiles(Folder, "ProtestSign*_BaseColor.png").OrderBy(f => f))
+                {
+                    string name = Path.GetFileName(file).Replace("_BaseColor.png", "");
+                    var surface = Surface(name, Texture(name, file, false), s_Normal);
+                    Protest.Add(Prop(ps, "Subcontractor." + name, ProtestMesh(), surface));
+                }
+                s_RoofTex = Texture("RoofBoard", Path.Combine(Folder, "RoofBoard.png"), false);
+                s_RoundTex = Texture("RoundSign", Path.Combine(Folder, "RoundSign.png"), false);
+                s_Ok = Protest.Count > 0;
+                Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
+                return s_Ok;
+            }
+            catch (Exception e) { Mod.log.Warn("Signs could not be made, so the protesters hold none: " + e); return false; }
+        }
+
+        private static ILocalAssetDatabase Db()
+        {
+            string root = Path.Combine(Config.Dir, "assets");
+            if (Directory.Exists(root)) Directory.Delete(root, true); // only ours, made anew each start
+            Directory.CreateDirectory(root);
+            var db = AssetDatabase.GetTransient(0L, root);
+            AssetDatabase.global.RegisterDatabase(db).GetAwaiter().GetResult(); // so that the renderer finds our assets by their id
+            return db;
+        }
+
+        /// <summary>A plain prop of the game whose material takes a colour, a normal and a mask texture: its material is the model for ours.</summary>
+        private static bool Template(PrefabSystem ps)
+        {
+            RenderPrefab best = null;
+            int bestScore = -1, looked = 0;
+            foreach (var o in Office.AllPrefabs(ps).OfType<StaticObjectPrefab>())
+            {
+                if (looked > 3000) break; // each look reads a file header: enough to find a plain one
+
+                if (o.m_Meshes == null || o.m_Meshes.Length != 1 || !(o.m_Meshes[0].m_Mesh is RenderPrefab r) || r.materialCount != 1) continue;
+                if (r.TryGet<CharacterProperties>(out _)) continue;
+                SurfaceAsset s;
+                try { s = r.GetSurfaceAsset(0); } catch { continue; }
+                if (s == null) continue;
+                Material m;
+                try { m = s.GetTemplateMaterial(); } catch { continue; }
+                if (m == null || m.shader == null) continue;
+                looked++;
+                string shader = m.shader.name;
+                if (shader.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0 || shader.IndexOf("Glass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    shader.IndexOf("Vegetation", StringComparison.OrdinalIgnoreCase) >= 0 || shader.IndexOf("Emissive", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                // Best a material that is not virtual-textured (ours cannot be), then the game's plain lit one.
+                int score = (s.isVTMaterial ? 0 : 4) + (shader.IndexOf("Default", StringComparison.OrdinalIgnoreCase) >= 0 ? 2 : 0) + (shader.IndexOf("Lit", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0);
+                if (score <= bestScore) continue;
+                bestScore = score; best = r; s_Template = s; s_TemplateName = $"{o.name} (shader {shader}, VT {s.isVTMaterial})";
+                if (score == 7) break;
+            }
+            if (s_Template == null) { Mod.log.Warn("Signs: no plain prop of the game to take the material from, so no signs"); return false; }
+            s_Template.LoadProperties(false);
+            Mod.log.Info($"Signs: material from {s_TemplateName}; textures {string.Join(",", s_Template.textures.Keys)}; keywords {string.Join(",", s_Template.keywords)}");
+            return true;
+        }
+
+        private static TextureAsset Texture(string name, string file, bool linear)
+        {
+            var t = new Texture2D(2, 2, TextureFormat.RGBA32, true, linear) { name = name };
+            if (!ImageConversion.LoadImage(t, File.ReadAllBytes(file), false)) throw new Exception("not a picture: " + file);
+            t.wrapMode = TextureWrapMode.Clamp;
+            var a = s_Db.AddAsset("Subcontractor", t);
+            a.Save();
+            return a;
+        }
+
+        private static TextureAsset Solid(string name, Color32 c)
+        {
+            var t = new Texture2D(4, 4, TextureFormat.RGBA32, false, true) { name = name };
+            t.SetPixels32(Enumerable.Repeat(c, 16).ToArray());
+            t.Apply();
+            var a = s_Db.AddAsset("Subcontractor", t);
+            a.Save();
+            return a;
+        }
+
+        /// <summary>The template's material with our textures in it, not virtual-textured.</summary>
+        private static SurfaceAsset Surface(string name, TextureAsset colour, TextureAsset normal)
+        {
+            var s = s_Db.AddAsset<SurfaceAsset>(AssetDataPath.Create("Subcontractor", name + "_Surface"));
+            s.CopyFrom(s_Template);
+            s.ClearVT();
+            var tex = new Dictionary<string, TextureAsset>();
+            foreach (var key in s_Template.textures.Keys)
+            {
+                string k = key.ToLowerInvariant();
+                tex[key] = k.Contains("basecolor") || k.Contains("albedo") || k.Contains("maintex") ? colour
+                    : k.Contains("normal") ? normal
+                    : k.Contains("mask") && !k.Contains("control") ? s_Mask
+                    : s_Black;
+            }
+            if (!tex.Values.Contains(colour)) tex["_BaseColorMap"] = colour;
+            s.UpdateTextures(tex);
+            s.Save(0, true, true, false);
+            return s;
+        }
+
+        private static int s_Meshes;
+
+        private static StaticObjectPrefab Prop(PrefabSystem ps, string name, Mesh mesh, SurfaceAsset surface)
+        {
+            mesh.name = name.Replace("Subcontractor.", "") + "_Mesh" + (s_Meshes++);
+            var g = s_Db.AddAsset(AssetDataPath.Create("Subcontractor", mesh.name), new[] { mesh });
+            g.Save();
+            var r = PrefabBase.Create<RenderPrefab>(name + " Mesh");
+            r.geometryAsset = g;
+            r.surfaceAssets = new[] { surface };
+            var b = mesh.bounds;
+            r.bounds = new Bounds3(b.min, b.max);
+            r.vertexCount = mesh.vertexCount;
+            r.indexCount = (int)mesh.GetIndexCount(0);
+            r.meshCount = 1;
+            r.surfaceArea = Area(mesh);
+            var o = PrefabBase.Create<StaticObjectPrefab>(name);
+            o.m_Meshes = new[] { new ObjectMeshInfo { m_Mesh = r, m_Position = float3.zero, m_Rotation = quaternion.identity } };
+            if (!ps.AddPrefab(r) || !ps.AddPrefab(o)) throw new Exception("the game did not take " + name);
+            return o;
+        }
+
+        /// <summary>A board or round sign of the given size (x wide, y high, z thin, or x thin), for the office: the size of the game's sign it replaces.</summary>
+        private static StaticObjectPrefab Board(float3 size, bool round)
+        {
+            if (!s_Ok) return null;
+            string key = $"{(round ? "Round" : "Roof")}{size.x:0.00}x{size.y:0.00}x{size.z:0.00}";
+            if (s_Boards.TryGetValue(key, out var had)) return had;
+            var ps = City.Sys<PrefabSystem>();
+            var tex = round ? s_RoundTex : s_RoofTex;
+            var surface = Surface("Office" + key, tex, s_Flat);
+            var made = Prop(ps, "Subcontractor.Office" + key, round ? DiscMesh(size) : PlateMesh(size), surface);
+            s_Boards[key] = made;
+            Mod.log.Info($"Signs: office {(round ? "round sign" : "board")} {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m");
+            return made;
+        }
+
+        // ---------- meshes ----------
+
+        private sealed class MeshBuilder
+        {
+            public readonly List<Vector3> V = new List<Vector3>();
+            public readonly List<Vector3> N = new List<Vector3>();
+            public readonly List<Vector2> U = new List<Vector2>();
+            public readonly List<int> T = new List<int>();
+
+            /// <summary>One triangle, wound so that its face looks along n (Unity: the face's normal is Cross(p1 - p0, p2 - p0)).</summary>
+            private void Tri(int i, int j, int k, Vector3 n)
+            {
+                if (Vector3.Dot(Vector3.Cross(V[j] - V[i], V[k] - V[i]), n) >= 0) T.AddRange(new[] { i, j, k });
+                else T.AddRange(new[] { i, k, j });
+            }
+
+            /// <summary>A quad a-b-c-d (around its edge, either way) whose face looks along n.</summary>
+            public void Quad(Vector3 n, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector2 ua, Vector2 ub, Vector2 uc, Vector2 ud)
+            {
+                n = n.normalized;
+                int i = V.Count;
+                V.AddRange(new[] { a, b, c, d });
+                N.AddRange(new[] { n, n, n, n });
+                U.AddRange(new[] { ua, ub, uc, ud });
+                Tri(i, i + 1, i + 2, n);
+                Tri(i, i + 2, i + 3, n);
+            }
+
+            /// <summary>A flat fan from the centre to a ring, looking along n.</summary>
+            public void Fan(Vector3 n, Vector3 centre, Vector3[] ring, Vector2 uc, Vector2[] uring)
+            {
+                n = n.normalized;
+                int c = V.Count;
+                V.Add(centre); N.Add(n); U.Add(uc);
+                for (int k = 0; k < ring.Length; k++) { V.Add(ring[k]); N.Add(n); U.Add(uring[k]); }
+                for (int k = 0; k < ring.Length; k++) Tri(c, c + 1 + k, c + 1 + (k + 1) % ring.Length, n);
+            }
+
+            public Mesh Build()
+            {
+                var m = new Mesh();
+                m.SetVertices(V);
+                m.SetNormals(N);
+                m.SetUVs(0, U);
+                m.SetTriangles(T, 0);
+                m.RecalculateTangents();
+                m.RecalculateBounds();
+                return m;
+            }
+        }
+
+        /// <summary>The picket sign: a board (a box, 12 triangles) on a six-sided pole (12). UVs as art/make_signs.py lays out the texture.</summary>
+        private static Mesh ProtestMesh()
+        {
+            var mb = new MeshBuilder();
+            float x0 = PoleX - BoardW / 2, x1 = PoleX + BoardW / 2;
+            float y1 = PoleBottom + PoleLength + 0.04f, y0 = y1 - BoardH;
+            float zb = PoleZ + PoleR, zf = zb + BoardT; // the board in front of the pole
+            // Seen from the front (+z, looking back at the protester), +x is on the viewer's left.
+            Vector2 F(float x, float y) => new Vector2(0.5f - (x - PoleX) / BoardW, 0.5f + 0.5f * (y - y0) / BoardH);   // the slogan
+            Vector2 B(float x, float y) => new Vector2(0.5f + (x - PoleX) / BoardW, 0.25f + 0.25f * (y - y0) / BoardH); // the back
+            Vector2 E(float a, float b) => new Vector2(a, 0.25f + 0.02f * b);                                             // the edge
+            Vector3 P(float x, float y, float z) => new Vector3(x, y, z);
+            mb.Quad(Vector3.forward, P(x1, y0, zf), P(x0, y0, zf), P(x0, y1, zf), P(x1, y1, zf), F(x1, y0), F(x0, y0), F(x0, y1), F(x1, y1));
+            mb.Quad(Vector3.back, P(x0, y0, zb), P(x1, y0, zb), P(x1, y1, zb), P(x0, y1, zb), B(x0, y0), B(x1, y0), B(x1, y1), B(x0, y1));
+            mb.Quad(Vector3.up, P(x0, y1, zb), P(x1, y1, zb), P(x1, y1, zf), P(x0, y1, zf), E(0, 0), E(1, 0), E(1, 1), E(0, 1));
+            mb.Quad(Vector3.down, P(x0, y0, zf), P(x1, y0, zf), P(x1, y0, zb), P(x0, y0, zb), E(0, 0), E(1, 0), E(1, 1), E(0, 1));
+            mb.Quad(Vector3.left, P(x0, y0, zb), P(x0, y1, zb), P(x0, y1, zf), P(x0, y0, zf), E(0, 0), E(1, 0), E(1, 1), E(0, 1));
+            mb.Quad(Vector3.right, P(x1, y0, zf), P(x1, y1, zf), P(x1, y1, zb), P(x1, y0, zb), E(0, 0), E(1, 0), E(1, 1), E(0, 1));
+            var c = new Vector3(PoleX, PoleBottom, PoleZ);
+            var up = new Vector3(0, PoleLength, 0);
+            for (int k = 0; k < 6; k++) // the pole, open at both ends
+            {
+                float a0 = k * Mathf.PI / 3, a1 = (k + 1) * Mathf.PI / 3, am = (a0 + a1) / 2;
+                Vector3 r0 = new Vector3(Mathf.Cos(a0) * PoleR, 0, Mathf.Sin(a0) * PoleR), r1 = new Vector3(Mathf.Cos(a1) * PoleR, 0, Mathf.Sin(a1) * PoleR);
+                mb.Quad(new Vector3(Mathf.Cos(am), 0, Mathf.Sin(am)), c + r0, c + r1, c + r1 + up, c + r0 + up,
+                    new Vector2(k / 6f, 0), new Vector2((k + 1) / 6f, 0), new Vector2((k + 1) / 6f, 0.25f), new Vector2(k / 6f, 0.25f));
+            }
+            return mb.Build();
+        }
+
+        /// <summary>Turns a shape made facing z into the prefab's own axes: unchanged when the sign is thin along z, a quarter turn about y when along x.</summary>
+        private static Vector3 Axes(bool thinX, float a, float y, float n) => thinX ? new Vector3(n, y, -a) : new Vector3(a, y, n);
+
+        /// <summary>A board of the given size, the picture on both big faces (each readable from its own side), 12 triangles.</summary>
+        private static Mesh PlateMesh(float3 size)
+        {
+            var mb = new MeshBuilder();
+            bool thinX = size.x < size.z;
+            float w = thinX ? size.z : size.x, t = math.max(thinX ? size.x : size.z, 0.02f), h = size.y;
+            Vector3 A(float a, float y, float n) => Axes(thinX, a, y, n);
+            float a0 = -w / 2, a1 = w / 2, y0 = -h / 2, y1 = h / 2, n0 = -t / 2, n1 = t / 2;
+            var edge = new Vector2(0.004f, 0.5f);
+            // From +n the viewer has +a on the left; from -n on the right.
+            mb.Quad(A(0, 0, 1), A(a1, y0, n1), A(a0, y0, n1), A(a0, y1, n1), A(a1, y1, n1), new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1));
+            mb.Quad(A(0, 0, -1), A(a0, y0, n0), A(a1, y0, n0), A(a1, y1, n0), A(a0, y1, n0), new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1));
+            mb.Quad(A(0, 1, 0), A(a0, y1, n0), A(a1, y1, n0), A(a1, y1, n1), A(a0, y1, n1), edge, edge, edge, edge);
+            mb.Quad(A(0, -1, 0), A(a0, y0, n1), A(a1, y0, n1), A(a1, y0, n0), A(a0, y0, n0), edge, edge, edge, edge);
+            mb.Quad(A(-1, 0, 0), A(a0, y0, n0), A(a0, y1, n0), A(a0, y1, n1), A(a0, y0, n1), edge, edge, edge, edge);
+            mb.Quad(A(1, 0, 0), A(a1, y0, n1), A(a1, y1, n1), A(a1, y1, n0), A(a1, y0, n0), edge, edge, edge, edge);
+            return mb.Build();
+        }
+
+        /// <summary>A round sign: a disc of 20 sides, the picture on both faces, and a rim. 80 triangles.</summary>
+        private static Mesh DiscMesh(float3 size)
+        {
+            var mb = new MeshBuilder();
+            bool thinX = size.x < size.z;
+            float d = math.min(thinX ? size.z : size.x, size.y), t = math.max(thinX ? size.x : size.z, 0.03f);
+            const int n = 20;
+            Vector3 A(float a, float y, float k) => Axes(thinX, a, y, k);
+            var front = new Vector3[n]; var back = new Vector3[n]; var uf = new Vector2[n]; var ub = new Vector2[n];
+            for (int i = 0; i < n; i++)
+            {
+                float ang = i * 2 * Mathf.PI / n, ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
+                front[i] = A(ca * d / 2, sa * d / 2, t / 2);
+                uf[i] = new Vector2(0.5f - 0.5f * ca, 0.5f + 0.5f * sa); // from the front, +a is on the left
+                back[i] = A(ca * d / 2, sa * d / 2, -t / 2);
+                ub[i] = new Vector2(0.5f + 0.5f * ca, 0.5f + 0.5f * sa);
+            }
+            mb.Fan(A(0, 0, 1), A(0, 0, t / 2), front, new Vector2(0.5f, 0.5f), uf);
+            mb.Fan(A(0, 0, -1), A(0, 0, -t / 2), back, new Vector2(0.5f, 0.5f), ub);
+            var rim = new Vector2(0.5f, 0.02f); // the navy ring of the picture
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                float am = (i + 0.5f) * 2 * Mathf.PI / n;
+                mb.Quad(A(Mathf.Cos(am), Mathf.Sin(am), 0), back[i], back[j], front[j], front[i], rim, rim, rim, rim);
+            }
+            return mb.Build();
+        }
+
+        private static int Tris(Mesh m) => (int)m.GetIndexCount(0) / 3;
+
+        private static float Area(Mesh m)
+        {
+            var v = m.vertices; var t = m.triangles; float a = 0;
+            for (int i = 0; i < t.Length; i += 3) a += Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]).magnitude / 2;
+            return a;
+        }
+
+        // ---------- the signs at the protesters ----------
+
+        private static readonly Dictionary<Entity, (Entity sign, float3 at)> s_At = new Dictionary<Entity, (Entity, float3)>();
+        private static int s_Shown;
+
+        /// <summary>A held protester (the citizen, and its cim in the street): give it a sign, or move its sign with it.</summary>
+        public static void Hold(EntityManager em, Entity citizen, Entity cim)
+        {
+            if (Protest.Count == 0 || !em.HasComponent<Transform>(cim)) return;
+            var t = em.GetComponentData<Transform>(cim);
+            if (s_At.TryGetValue(citizen, out var had))
+            {
+                if (em.Exists(had.sign) && !em.HasComponent<Deleted>(had.sign) && math.distance(had.at, t.m_Position) < 0.3f) return;
+                Remove(em, had.sign);
+            }
+            var prefab = Protest[(int)((uint)citizen.Index * 2654435761u % (uint)Protest.Count)];
+            if (!City.Sys<PrefabSystem>().TryGetEntity(prefab, out var pe) || !em.HasComponent<ObjectData>(pe)) return;
+            var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
+            if (!arch.Valid) return;
+            var e = em.CreateEntity(arch);
+            em.SetComponentData(e, new PrefabRef { m_Prefab = pe });
+            em.SetComponentData(e, new Transform(t.m_Position, t.m_Rotation));
+            s_At[citizen] = (e, t.m_Position);
+            if (s_Shown++ < 3) Mod.log.Info($"Signs: {prefab.name} at a protester, at {t.m_Position.x:0.0}, {t.m_Position.y:0.0}, {t.m_Position.z:0.0}, facing {math.degrees(math.atan2(math.mul(t.m_Rotation, new float3(0, 0, 1)).x, math.mul(t.m_Rotation, new float3(0, 0, 1)).z)):0} degrees");
+        }
+
+        /// <summary>The protester goes: its sign goes too.</summary>
+        public static void Let(EntityManager em, Entity citizen)
+        {
+            if (!s_At.TryGetValue(citizen, out var had)) return;
+            Remove(em, had.sign);
+            s_At.Remove(citizen);
+        }
+
+        /// <summary>Before a save, and when the protest ends: every sign goes. Deleted things are not saved.</summary>
+        public static int RemoveAll(EntityManager em)
+        {
+            int n = 0;
+            foreach (var kv in s_At) { Remove(em, kv.Value.sign); n++; }
+            s_At.Clear();
+            return n;
+        }
+
+        /// <summary>A city is unloaded: its signs went with it.</summary>
+        public static void Forget() => s_At.Clear();
+
+        private static void Remove(EntityManager em, Entity sign)
+        {
+            if (em.Exists(sign) && !em.HasComponent<Deleted>(sign)) em.AddComponent<Deleted>(sign);
+        }
+    }
+}

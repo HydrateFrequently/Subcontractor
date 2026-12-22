@@ -124,17 +124,28 @@ def board(slogan):
     folder = os.path.join(SIGNS, slogan)
     me.materials.append(mat("Slogan " + slogan, image=os.path.join(folder, slogan + "_BaseColor.png"),
                             normal=os.path.join(folder, slogan + "_Normal.png"), rough=0.85))
-    me.materials.append(mat("Cardboard", color=(0.55, 0.40, 0.24), rough=0.9, bump=("noise", 60, 0.15)))
-    me.materials.append(mat("Corrugated edge", color=(0.62, 0.47, 0.30), rough=0.95, bump=("wave", 220, 0.6)))
+    for part in ("back", "edge"):  # the same texture: back of the board and its edges are drawn in it (make_signs.py)
+        me.materials.append(mat(part + " " + slogan, image=os.path.join(folder, slogan + "_BaseColor.png"),
+                                normal=os.path.join(folder, slogan + "_Normal.png"), rough=0.9))
+    me["texture"] = folder
     return o
 
 
-def pole():
-    """A six-sided pole, 1.2 m, 3 cm across, open at the ends (no one sees them): 12 triangles. The grain is a texture."""
+def pole(folder):
+    """A six-sided pole, 1.2 m, 3 cm across, open at the ends (no one sees them): 12 triangles.
+    Its UVs lie in the wood rows of the sign's texture (v 0..0.25), with the grain along the pole."""
     bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.017, depth=1.2, end_fill_type="NOTHING")
     o = bpy.context.object
     o.name = "Pole"
-    o.data.materials.append(mat("Wood", color=(0.62, 0.46, 0.28), rough=0.7, bump=("wave", 9, 0.3)))
+    uv = o.data.uv_layers.active.data
+    for poly in o.data.polygons:
+        for li in poly.loop_indices:
+            v = o.data.vertices[o.data.loops[li].vertex_index].co
+            ang = (math.atan2(v.y, v.x) / (2 * math.pi)) % 1.0
+            uv[li].uv = (ang if ang > 1e-4 or poly.center.x < 0 else 1.0, 0.25 * (v.z / 1.2 + 0.5))
+    name = os.path.basename(folder)
+    o.data.materials.append(mat("Wood " + name, image=os.path.join(folder, name + "_BaseColor.png"),
+                                normal=os.path.join(folder, name + "_Normal.png"), rough=0.7))
     return o
 
 
@@ -149,7 +160,7 @@ def sign(slogan, at=(0, 0, 0), turn=0.0, tilt=0.0):
     """A whole sign; `at` is the lower end of the pole."""
     root = bpy.data.objects.new("Sign " + slogan, None)
     bpy.context.collection.objects.link(root)
-    p = pole()
+    p = pole(os.path.join(SIGNS, slogan))
     p.location = (0, 0.022, 0.6)  # behind the board
     b = board(slogan)
     b.location = (0, 0.0, 1.2 - 0.225 + 0.04)
@@ -240,7 +251,7 @@ def held():
     ground()
     lights()
     figure((0, 0, 0))
-    sign(SLOGANS[2], at=(0.0, -0.35, 0.55))
+    sign(SLOGANS[2], at=(0.0, -0.3, 0.95), tilt=math.radians(-8))
     camera((1.6, -3.2, 1.7), (0, -0.2, 1.3), lens=40)
     render("sign_held.png")
 
@@ -255,7 +266,7 @@ def picket():
         y = random.uniform(-0.35, 0.35)
         turn = math.radians(random.uniform(-15, 15))
         figure((x, y, 0), turn, shirts[i % len(shirts)])
-        sign(SLOGANS[(i * 4) % len(SLOGANS)], at=(x, y - 0.35, 0.55), turn=turn, tilt=math.radians(random.uniform(-4, 4)))
+        sign(SLOGANS[(i * 4) % len(SLOGANS)], at=(x + 0.3 * math.sin(-turn), y - 0.3 * math.cos(turn), 0.95), turn=turn, tilt=math.radians(-8 + random.uniform(-4, 4)))
     camera((3.5, -16, 9.5), (0, 0, 1.0), lens=50)
     render("picket_line.png")
 

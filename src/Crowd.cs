@@ -181,6 +181,7 @@ namespace CityMcp
                         var r = em.GetComponentData<Game.Creatures.Resident>(cim);
                         if ((r.m_Flags & ResidentFlags.CannotIgnore) == 0) { r.m_Flags |= ResidentFlags.CannotIgnore; em.SetComponentData(cim, r); }
                     }
+                    Signs.Hold(em, e, cim);
                 }
             return (held, inside, freed);
         }
@@ -188,6 +189,7 @@ namespace CityMcp
         /// <summary>Lets a held cim go: without EngagedInActivity, and with its Leisure too when it should go home.</summary>
         private static void Let(EntityManager em, Entity e, bool home)
         {
+            Signs.Let(em, e);
             if (!em.Exists(e)) { s_Held.Remove(e); return; }
             if (s_Held.Remove(e) && em.HasComponent<EngagedInActivity>(e)) em.RemoveComponent<EngagedInActivity>(e);
             if (home && em.HasComponent<Leisure>(e)) em.RemoveComponent<Leisure>(e);
@@ -198,12 +200,14 @@ namespace CityMcp
         /// save never holds a cim that only this mod would release. They keep their visit; the next tick, seconds later, holds them again.
         /// </summary>
         /// <summary>A city is unloaded: its cims are gone. A city never comes back held, as the hold is not saved.</summary>
-        public static void Forget() { s_Held.Clear(); lock (s_Now) s_Now.Clear(); }
+        public static void Forget() { s_Held.Clear(); Signs.Forget(); lock (s_Now) s_Now.Clear(); }
 
         public static void BeforeSave()
         {
-            if (s_Held.Count == 0) return;
             var em = City.EM;
+            int signs = Signs.RemoveAll(em);
+            if (signs > 0) Mod.log.Info($"Protest: before the save {signs} signs were taken away; they come back after it");
+            if (s_Held.Count == 0) return;
             int n = 0;
             foreach (var e in s_Held.ToList()) { Let(em, e, false); n++; }
             Mod.log.Info($"Protest: before the save {n} protesters were let go of the hold; they are held again after it");

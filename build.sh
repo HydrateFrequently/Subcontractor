@@ -8,6 +8,10 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=800
 out="$here/dist/CityMcp"
 mkdir -p "$out"
 cp "$here/bin/Release/CityMcp.dll" "$here/ui/CityMcp.mjs" "$here/ui/CityMcp.css" "$here/ui/SubcontractorOffice.svg" "$here/ui/CityMcpMono.ttf" "$here/ui/CityMcpMono-LICENSE.txt" "$here/LICENSE" "$out/"
+# The pictures of the mod's own signs (Signs.cs): one colour picture per protest sign, one normal map for all, the office's boards.
+rm -rf "$out/signs"; mkdir -p "$out/signs"
+cp "$here"/art/ProtestSign/*/*_BaseColor.png "$here/art/OfficeSigns/RoofBoard.png" "$here/art/OfficeSigns/RoundSign.png" "$out/signs/"
+cp "$here/art/ProtestSign/ProtestSign01a/ProtestSign01a_Normal.png" "$out/signs/Normal.png"
 mkdir -p "$out/app"
 cp "$here"/bridge/{citymcp_bridge.py,codex.py,conversations.py,join.py,window.py,Subcontractor.pyw,subcontractor.svg} "$out/app/"
 if [ "${1:-}" = --install ]; then

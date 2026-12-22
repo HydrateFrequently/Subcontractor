@@ -55,6 +55,7 @@ namespace CityMcp
         {
             if (s_Tried) return;
             s_Tried = true;
+            try { Signs.Make(City.Sys<PrefabSystem>()); } catch (Exception e) { Mod.log.Warn("Signs: " + e.Message); }
             try { DataCentres(City.Sys<PrefabSystem>()); } catch (Exception e) { Mod.log.Warn("Data centres: " + e.Message); }
             try
             {
@@ -101,6 +102,7 @@ namespace CityMcp
                 // A standing area is cut off unless footpaths cross it: alone, every lane end of the strip showed "No Pedestrian Access"
                 // (18 of them, seen in the game on 2026-12-22). So the forecourt comes with its footpaths.
                 if (ForecourtWithPaths) Forecourt(ps, copy);
+                OwnSigns(ps, copy);
                 if (!ps.AddPrefab(copy)) throw new Exception("the game did not take the new building");
                 s_Prefab = copy;
                 s_Gate = atHall;
@@ -136,12 +138,16 @@ namespace CityMcp
                 // Inside the lot as it is: a deeper lot left the building's own paths 8 m short of the road, so the game
                 // warned of no pedestrian access (seen in the game on 2026-12-22).
                 int d = copy.m_LotDepth, w = copy.m_LotWidth;
-                // Small and right at the front, so that the protesters stand close together and read as one crowd (the owner's wish).
-                float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f);
-                if (!Strip(ps, copy, z0, z1, x)) return;
-                if (!Paths(copy, z0, z1, x)) { Mod.log.Warn("Subcontracting Office forecourt: no footpath found, so no protesters"); return; }
-                Crowd.Spots = (z0, z1, x);
-                Mod.log.Info($"Subcontracting Office forecourt: inside its {w}x{d} lot at the front, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                // The paved strip at the front, between the entrance's bushes and the pavement, the full width of the lot (marked by the
+                // owner on 2026-12-22). In three parts, the middle one in front of the entrance with the footpath to the pavement, so that
+                // the crowd gathers there first and spreads to the sides as it grows.
+                float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f), full = w * 4f - 1.5f;
+                if (!Strip(ps, copy, z0, z1, -x, x)) return;
+                if (full > x + 1.5f) { Strip(ps, copy, z0, z1, -full, -x); Strip(ps, copy, z0, z1, x, full); }
+                else full = x;
+                if (!Paths(copy, z0, z1, 0f, full)) { Mod.log.Warn("Subcontracting Office forecourt: no footpath found, so no protesters"); return; }
+                Crowd.Spots = (z0, z1, full);
+                Mod.log.Info($"Subcontracting Office forecourt: inside its {w}x{d} lot at the front, z {z0:0.0}..{z1:0.0} m, the middle x ±{x:0.0} m{(full > x ? $" and the sides out to ±{full:0.0} m" : "")}");
             }
             catch (Exception e) { Mod.log.Warn("Subcontracting Office forecourt not made, so no protesters: " + e.Message); }
         }
@@ -159,18 +165,19 @@ namespace CityMcp
                 foreach (var b in AllPrefabs(ps).OfType<BuildingPrefab>().Where(b => Contract.IsDataCentre(b.name)))
                 {
                     int d = b.m_LotDepth, w = b.m_LotWidth;
-                    float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f);
                     var sa = b.GetComponent<ObjectSubAreas>();
                     var before = sa?.m_SubAreas ?? new ObjectSubAreaInfo[0];
+                    var (cx, half, z0, z1, where) = Plaza(b, before);
                     var keep = before.Where(a => a?.m_AreaPrefab == null || !a.m_AreaPrefab.TryGet<HangaroundArea>(out _)).ToArray();
                     if (sa != null) sa.m_SubAreas = keep; // a new array
-                    if (!Strip(ps, b, z0, z1, x) || !Paths(b, z0, z1, x))
+                    if (!Strip(ps, b, z0, z1, cx - half, cx + half) || !Paths(b, z0, z1, cx, half))
                     {
                         if (sa != null) sa.m_SubAreas = before; // as it was
                         Mod.log.Info($"Data centre {b.name}: no strip of our own, so no protesters there");
                         continue;
                     }
-                    Mod.log.Info($"Data centre {b.name}: its {before.Length - keep.Length} standing areas make way for one strip at the front, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m of a {w}x{d} lot");
+                    float x = half;
+                    Mod.log.Info($"Data centre {b.name}: its {before.Length - keep.Length} standing areas make way for one strip {where}, x {cx - x:0.0}..{cx + x:0.0} m, z {z0:0.0}..{z1:0.0} m of a {w}x{d} lot");
                     ps.UpdatePrefab(b);
                     Crowd.DataCentres.Add(b);
                 }
@@ -178,11 +185,86 @@ namespace CityMcp
             catch (Exception e) { Mod.log.Warn("Data centre protest strip not made: " + e.Message); }
         }
 
+        /// <summary>
+        /// Where the data centre's crowd stands: the paved plaza at its entrance that the owner marked (2026-12-22), the one of its own paved
+        /// areas that reaches furthest to the front of the lot. The strip lies at the front of that plaza, at most 8 m wide and 3 m deep.
+        /// Falls back to the middle of the lot's front. The log lists the paved areas, so that a wrong choice shows.
+        /// </summary>
+        private static (float cx, float half, float z0, float z1, string where) Plaza(BuildingPrefab b, ObjectSubAreaInfo[] areas)
+        {
+            int d = b.m_LotDepth, w = b.m_LotWidth;
+            float front = d * 4f;
+            var paved = areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_NodePositions.Length >= 3 &&
+                a.m_AreaPrefab.name.IndexOf("Pavement", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            Mod.log.Info($"Data centre {b.name}: its paved areas " + string.Join("; ", paved.Select(a =>
+                $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")) +
+                "; standing areas " + string.Join("; ", areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_AreaPrefab.TryGet<HangaroundArea>(out _)).Select(a =>
+                $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")));
+            var best = paved.OrderByDescending(a => a.m_NodePositions.Max(p => p.z)).FirstOrDefault();
+            if (best != null && best.m_NodePositions.Max(p => p.z) > front - 6f)
+            {
+                float minX = best.m_NodePositions.Min(p => p.x), maxX = best.m_NodePositions.Max(p => p.x);
+                float minZ = best.m_NodePositions.Min(p => p.z), maxZ = math.min(best.m_NodePositions.Max(p => p.z), front);
+                float cx = (minX + maxX) / 2, half = math.min(4f, (maxX - minX) / 2 - 1f);
+                float z1 = maxZ - 0.7f, z0 = math.max(minZ + 0.5f, z1 - 3f);
+                if (half >= 1.5f && z1 - z0 >= 1.5f) return (cx, half, z0, z1, $"on its entrance plaza (x {minX:0.0}..{maxX:0.0}, z {minZ:0.0}..{maxZ:0.0})");
+            }
+            float zf = front - 0.7f;
+            return (0f, math.min(w * 4f - 1.5f, 4f), zf - 3f, zf, "at the middle of the front (no paved plaza at the front found)");
+        }
+
+        /// <summary>
+        /// The office's own signs in place of the game's "Advertise Here" boards: the boards that a company's brand would fill (the sub-objects
+        /// with a brand, or a placeholder for one) become our boards of the same size, at the same place (Signs). The log lists them all.
+        /// </summary>
+        private static void OwnSigns(PrefabSystem ps, BuildingPrefab copy)
+        {
+            try
+            {
+                var so = copy.GetComponent<ObjectSubObjects>();
+                if (so?.m_SubObjects == null) { Mod.log.Info("Subcontracting Office signs: the building has no sub-objects"); return; }
+                var all = AllPrefabs(ps);
+                var list = new List<ObjectSubObjectInfo>();
+                var seen = new List<string>();
+                int swapped = 0;
+                foreach (var i in so.m_SubObjects)
+                {
+                    var o = i?.m_Object;
+                    var brand = o == null ? null : o.TryGet<BrandObject>(out _) ? o
+                        : o.TryGet<PlaceholderObject>(out _) ? all.OfType<ObjectGeometryPrefab>().FirstOrDefault(v => v.TryGet<BrandObject>(out _) && v.TryGet<SpawnableObject>(out var sp) && sp.m_Placeholders != null && sp.m_Placeholders.Contains(o)) : null;
+                    var box = brand is ObjectGeometryPrefab g ? Box(g) : null;
+                    seen.Add($"{o?.name} at {i?.m_Position.x:0.0},{i?.m_Position.y:0.0},{i?.m_Position.z:0.0}" + (brand != null ? $" (a brand sign{(box != null ? $", {box.Value.size.x:0.00}x{box.Value.size.y:0.00}x{box.Value.size.z:0.00} m" : "")})" : ""));
+                    if (box == null) { list.Add(i); continue; }
+                    var size = box.Value.size;
+                    float wide = math.max(size.x, size.z);
+                    bool round = math.abs(wide - size.y) < 0.2f * math.max(wide, size.y);
+                    var p = round ? Signs.RoundSignFor(size) : Signs.RoofBoardFor(size);
+                    if (p == null) { list.Add(i); continue; }
+                    list.Add(new ObjectSubObjectInfo { m_Object = p, m_Position = i.m_Position + math.mul(i.m_Rotation, box.Value.centre), m_Rotation = i.m_Rotation, m_ParentMesh = i.m_ParentMesh, m_GroupIndex = i.m_GroupIndex, m_Probability = 100 });
+                    swapped++;
+                }
+                so.m_SubObjects = list.ToArray();
+                Mod.log.Info($"Subcontracting Office signs: {swapped} of the game's brand boards became ours. Its sub-objects: {string.Join("; ", seen)}");
+            }
+            catch (Exception e) { Mod.log.Warn("Subcontracting Office signs: the game's boards stay: " + e.Message); }
+        }
+
+        /// <summary>The size and middle of what a prop draws, from its meshes. Null when it has none.</summary>
+        private static (float3 size, float3 centre)? Box(ObjectGeometryPrefab g)
+        {
+            if (g.m_Meshes == null) return null;
+            float3 lo = float.MaxValue, hi = float.MinValue;
+            foreach (var m in g.m_Meshes)
+                if (m?.m_Mesh is RenderPrefab r) { lo = math.min(lo, r.bounds.min + m.m_Position); hi = math.max(hi, r.bounds.max + m.m_Position); }
+            if (lo.x > hi.x) return null;
+            return (hi - lo, (hi + lo) / 2);
+        }
+
         private static AreaPrefab s_Hang;
         private static float3[] s_HangSample;
 
-        /// <summary>Adds a hangaround strip (z0..z1 in front, ±x) and, when it has none, a leisure provider of the lowest kind. False when the game has no such area.</summary>
-        private static bool Strip(PrefabSystem ps, BuildingPrefab b, float z0, float z1, float x)
+        /// <summary>Adds a hangaround strip (z0..z1 in front, x from xa to xb) and, when it has none, a leisure provider of the lowest kind. False when the game has no such area.</summary>
+        private static bool Strip(PrefabSystem ps, BuildingPrefab b, float z0, float z1, float xa, float xb)
         {
             if (s_Hang == null)
                 foreach (var p in AllPrefabs(ps).OfType<BuildingPrefab>())
@@ -197,7 +279,7 @@ namespace CityMcp
                     break;
                 }
             if (s_Hang == null) { Mod.log.Warn("Protest strips: no hangaround area found, so no protesters."); return false; }
-            var ring = new[] { new float3(-x, 0, z0), new float3(x, 0, z0), new float3(x, 0, z1), new float3(-x, 0, z1) };
+            var ring = new[] { new float3(xa, 0, z0), new float3(xb, 0, z0), new float3(xb, 0, z1), new float3(xa, 0, z1) };
             if (Contract.Winding(s_HangSample.Select(p => new[] { p.x, p.z }).ToArray()) != Contract.Winding(ring.Select(p => new[] { p.x, p.z }).ToArray())) Array.Reverse(ring);
             var subAreas = b.GetComponent<ObjectSubAreas>() ?? b.AddComponent<ObjectSubAreas>();
             var list = (subAreas.m_SubAreas ?? new ObjectSubAreaInfo[0]).ToList(); // a new array: a building it was copied from keeps its own
@@ -219,7 +301,7 @@ namespace CityMcp
         /// A standing area only joins the footpaths that cross it. So the forecourt gets a footpath along it and one to the front of the
         /// lot, where the game joins a building's paths to the pavement, as in parks. The path is the kind that parks use.
         /// </summary>
-        private static bool Paths(BuildingPrefab b, float z0, float z1, float x)
+        private static bool Paths(BuildingPrefab b, float z0, float z1, float cx, float x)
         {
             if (s_Path == null)
                 foreach (var p in AllPrefabs(City.Sys<PrefabSystem>()).OfType<BuildingPrefab>())
@@ -233,13 +315,13 @@ namespace CityMcp
             if (s_Path == null) return false;
             float zm = (z0 + z1) * 0.5f, front = z1 + 0.7f;
             ObjectSubNetInfo Line(float3 a, float3 d, int i, int j) => new ObjectSubNetInfo { m_NetPrefab = s_Path, m_BezierCurve = new Bezier4x3(a, math.lerp(a, d, 1f / 3f), math.lerp(a, d, 2f / 3f), d), m_NodeIndex = new int2(i, j) };
-            var mid = new float3(0, 0, zm);
+            var mid = new float3(cx, 0, zm);
             var nets2 = b.GetComponent<ObjectSubNets>() ?? b.AddComponent<ObjectSubNets>();
             var list = (nets2.m_SubNets ?? new ObjectSubNetInfo[0]).ToList(); // a new array: the building it was copied from keeps its own
             int k = list.Count == 0 ? 0 : list.Max(i => math.cmax(i.m_NodeIndex)) + 1;
-            list.Add(Line(new float3(-x + 1f, 0, zm), mid, k, k + 1));
-            list.Add(Line(mid, new float3(x - 1f, 0, zm), k + 1, k + 2));
-            list.Add(Line(mid, new float3(0, 0, front), k + 1, k + 3));
+            list.Add(Line(new float3(cx - x + 1f, 0, zm), mid, k, k + 1));
+            list.Add(Line(mid, new float3(cx + x - 1f, 0, zm), k + 1, k + 2));
+            list.Add(Line(mid, new float3(cx, 0, front), k + 1, k + 3));
             nets2.m_SubNets = list.ToArray();
             return true;
         }

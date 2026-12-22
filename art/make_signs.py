@@ -139,6 +139,81 @@ def face(text, scheme, rnd):
     return cell
 
 
+CARD = (176, 136, 88)  # the back and edges: plain brown corrugated cardboard, whatever the front is painted
+
+
+def worn(cell, rnd):
+    """The face, worn: darker and dirtier towards the edges, scuffed lighter at the corners, a few dents."""
+    a = np.asarray(cell, dtype=np.float32)
+    h, w = a.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    dist = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy)).astype(np.float32)
+    rough = smooth_noise(w, h, 12, rnd) * 5  # the dirt does not follow a ruler
+    dirt = np.clip(1 - (dist + rough) / 22, 0, 1) ** 1.5 * 0.45
+    a = a * (1 - dirt[..., None]) + np.array((70, 52, 34), np.float32) * dirt[..., None]
+    for cx, cy in ((0, 0), (w, 0), (0, h), (w, h)):  # corners rubbed through to the cardboard
+        r = rnd.uniform(10, 18)
+        d = np.hypot(xx - cx, yy - cy) + smooth_noise(w, h, 6, rnd) * 4
+        m = np.clip((r - d) / 4, 0, 1)[..., None]
+        a = a * (1 - m) + np.array(CARD, np.float32) * m
+    for _ in range(3):  # small dents and scratches
+        x0, y0 = rnd.uniform(30, w - 30), rnd.uniform(20, h - 20)
+        ImageDraw.Draw(cell)
+        d = np.hypot((xx - x0) / rnd.uniform(1, 4), yy - y0)
+        m = np.clip(1 - d / rnd.uniform(3, 6), 0, 1)[..., None] * 0.25
+        a = a * (1 - m)
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)), dirt
+
+
+def texture(cell, rnd):
+    """The whole 512 x 512 texture and a height map for the normal map.
+    Rows 0..255: the face. 256..383: the back of the board, plain cardboard, with the tape and staples where the pole is
+    (u = 0.5); the last rows of it (374..383) are the edges, where the corrugation shows. 384..511: the wood of the pole."""
+    tex = Image.new("RGB", (512, 512))
+    height = np.zeros((512, 512), np.float32)
+    face_img, dirt = worn(cell, rnd)
+    tex.paste(face_img, (0, 0))
+    height[0:256] = -dirt * 0.5
+    back = np.asarray(board((512, 128), CARD, 10, rnd), dtype=np.float32)
+    xx = np.arange(512)[None, :]
+    flutes = (np.sin(xx * 2 * np.pi / 7) * 0.5 + 0.5)  # the waves inside the cardboard, a flute every 7 px (about 8 mm)
+    back[118:128] = back[118:128] * (0.7 + 0.3 * flutes[..., None])  # the edge: light and dark lines
+    back[116:118] *= 0.6  # the paper layers at the edge
+    back *= (1 - 0.06 * flutes[0][None, :, None])  # the flutes show through the back faintly
+    height[256:384] = flutes * 0.15
+    height[374:384] = flutes * 1.0
+    b = Image.fromarray(np.clip(back, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(b)
+    # brown packing tape across the pole, near the lower edge and near the top
+    for y0 in (8, 92):
+        d.rectangle([226, y0, 286, y0 + 22], fill=(190, 150, 90))
+        d.line([226, y0, 286, y0], fill=(150, 110, 60), width=2)
+        d.line([226, y0 + 22, 286, y0 + 22], fill=(150, 110, 60), width=2)
+        height[256 + y0:256 + y0 + 23, 226:287] += 0.3
+    for y in (46, 62, 70):  # staples through the board into the pole
+        d.rectangle([248, y, 264, y + 2], fill=(205, 208, 212))
+        d.rectangle([248, y + 3, 264, y + 3], fill=(80, 70, 60))  # its shadow
+        height[256 + y:256 + y + 3, 248:265] += 0.8
+    tex.paste(b, (0, 256))
+    # wood: grain along the pole. The pole's UVs run along v, so the grain runs down the image.
+    g = smooth_noise(64, 128, 2, rnd)  # thin streaks across, stretched along
+    g = np.asarray(Image.fromarray(((g + 1) * 127.5).astype(np.uint8)).resize((512, 128), Image.BICUBIC), np.float32) / 127.5 - 1
+    rings = np.sin((np.arange(512)[None, :] * 0.35 + g * 6)) * 0.5 + 0.5
+    knot = rnd.randrange(60, 450)
+    wood = np.stack([150 - 40 * rings, 112 - 32 * rings, 70 - 22 * rings], -1)
+    wood[40:60, knot - 8:knot + 8] *= 0.7  # a small knot
+    tex.paste(Image.fromarray(np.clip(wood, 0, 255).astype(np.uint8)), (0, 384))
+    height[384:512] = rings * 0.4
+    return tex, height
+
+
+def normal_map(height, strength=3.0):
+    gy, gx = np.gradient(height)
+    n = np.stack([-gx * strength, gy * strength, np.ones_like(height)], -1)  # OpenGL style, green up
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8))
+
+
 def main():
     rnd = random.Random(7)
     out_dir = os.path.join(here, "ProtestSign")
@@ -153,18 +228,10 @@ def main():
             name = f"ProtestSign{i + 1:02d}{'abcdefgh'[v]}"
             folder = os.path.join(out_dir, name)
             os.makedirs(folder)
-            tex = Image.new("RGB", (512, 512))
-            tex.paste(cell, (0, 0))
-            tex.paste(board((512, 128), scheme[1], scheme[2], rnd), (0, 256))
-            wood = Image.new("RGB", (512, 128))
-            for y in range(128):
-                for x in range(512):
-                    g = 120 + int(18 * ((x * 7 + (y * 3) % 11) % 23) / 23)
-                    wood.putpixel((x, y), (g, int(g * 0.72), int(g * 0.45)))
-            tex.paste(wood, (0, 384))
+            tex, height = texture(cell, rnd)
             tex.save(os.path.join(folder, name + "_BaseColor.png"))
             Image.new("RGBA", (512, 512), (0, 255, 0, 40)).save(os.path.join(folder, name + "_MaskMap.png"))  # not metal, rough
-            Image.new("RGB", (512, 512), (128, 128, 255)).save(os.path.join(folder, name + "_Normal.png"))  # flat
+            normal_map(height).save(os.path.join(folder, name + "_Normal.png"))
             Image.new("RGBA", (512, 512), (0, 0, 0, 0)).save(os.path.join(folder, name + "_ControlMask.png"))  # no tinting
     cols = VARIANTS
     sheet = Image.new("RGB", (W * cols, H * len(slogans)), (60, 60, 60))
