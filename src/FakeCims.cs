@@ -56,9 +56,9 @@ namespace CityMcp
         private static readonly int[] CheckAt = { 600, 3600, 10800 }; // frames after the first fake was made: about 10 s, 1 min, 3 min
 
         /// <summary>Fake protesters are on: built at startup, allowed in config.json, and the self-test did not fail.</summary>
-        public static bool FakesOn => (s_HeldOk || Protest.Count > 0) && Mod.config.fakeProtesters && !s_FakesFailed;
+        public static bool FakesOn => (s_HeldOk || Hand.Count > 0) && Mod.config.fakeProtesters && !s_FakesFailed;
 
-        /// <summary>The activity a fake protester stands in: the sign pose when the held signs were made, else the game's plain idle.</summary>
+        /// <summary>The activity a fake protester stands in: the sign pose when it was given to the game at startup, else the game's plain idle.</summary>
         private static int Act(Fake f) => f.held ? HoldActivity : 0;
         private static int s_HeldSigns, s_StandingSigns, s_NoSign;
 
@@ -177,6 +177,12 @@ namespace CityMcp
             uint h = (uint)(slot * 2654435761u + (uint)site.Index * 40503u);
             float jx = ((h >> 4) % 100 / 100f - 0.5f) * 0.24f, jz = ((h >> 12) % 100 / 100f - 0.5f) * 0.24f;
             var at = t.m_Position + math.mul(t.m_Rotation, new float3(p.x + jx, 0f, p.y + jz));
+            // On the ground where it stands: the game's terrain height there (a building's lot is levelled into the terrain), not the
+            // building's base height, which is off on a large lot (the data centre's plaza is 40-64 m from its middle).
+            var hd = City.Sys<Game.Simulation.TerrainSystem>().GetHeightData();
+            float ground = Game.Simulation.TerrainUtils.SampleHeight(ref hd, at);
+            if (s_HeightShown++ < 4) Mod.log.Info($"Fake protesters: place {slot} at site {site.Index}: building base y {t.m_Position.y:0.00}, ground there {ground:0.00} ({ground - t.m_Position.y:+0.00;-0.00} m)");
+            if (math.isfinite(ground) && math.abs(ground - t.m_Position.y) < 20f) at.y = ground;
             float turn = (((h >> 20) % 100) / 100f - 0.5f) * 0.6f; // up to 17 degrees either way
             return (at, math.mul(t.m_Rotation, quaternion.RotateY(turn)));
         }
@@ -186,20 +192,20 @@ namespace CityMcp
         {
             why = null;
             var prefabs = HumanPrefabs(em);
-            if (prefabs.Count == 0) { why = s_HeldOk ? "no resident cim of the game has the sign pose" : "no grown-up resident cim found"; return null; }
+            if (prefabs.Count == 0) { why = s_PoseOk ? "no resident cim of the game has the sign pose" : "no grown-up resident cim found"; return null; }
             uint seed = (uint)(s_FakeSeed++ * 2654435761u);
             var prefab = prefabs[(int)(seed % (uint)prefabs.Count)];
             var arch = em.GetComponentData<ObjectData>(prefab).m_Archetype;
             if (!arch.Valid) { why = "the cim's archetype is not valid"; return null; }
             var e = em.CreateEntity(arch); // with Created and Updated, as the game makes a cim
             em.RemoveComponent<Game.Creatures.Resident>(e);
-            em.AddComponentData(e, new Game.Debug.ActivitySpotHuman { m_Activity = (ActivityType)(s_HeldOk ? HoldActivity : 0) });
+            em.AddComponentData(e, new Game.Debug.ActivitySpotHuman { m_Activity = (ActivityType)(s_PoseOk ? HoldActivity : 0) });
             em.SetComponentData(e, new PrefabRef { m_Prefab = prefab });
             em.SetComponentData(e, new Transform(at, facing));
             em.SetComponentData(e, new PseudoRandomSeed((ushort)(seed >> 16)));
             em.SetComponentData(e, new Human());
-            em.SetComponentData(e, Navigation(at, facing, s_HeldOk ? HoldActivity : 0));
-            return new Fake { cim = e, site = site, at = at, facing = facing, signIndex = (int)(seed >> 8), made = s_FakeFrame, held = s_HeldOk };
+            em.SetComponentData(e, Navigation(at, facing, s_PoseOk ? HoldActivity : 0));
+            return new Fake { cim = e, site = site, at = at, facing = facing, signIndex = (int)(seed >> 8), made = s_FakeFrame, held = s_PoseOk };
         }
 
         private static HumanNavigation Navigation(float3 at, quaternion facing, int activity)
@@ -251,7 +257,7 @@ namespace CityMcp
         /// </summary>
         private static Entity MakeSign(EntityManager em, Fake f)
         {
-            if (f.held && !f.standing)
+            if (s_HeldOk && !f.standing)
             {
                 var held = HeldSign(em, f, out var why);
                 if (held != Entity.Null)
@@ -259,14 +265,14 @@ namespace CityMcp
                     if (s_HeldSigns++ == 0) Mod.log.Info("Fake protesters: signs held in the raised hand (the held sign)");
                     return held;
                 }
-                Mod.log.Warn($"Fake protesters: a held sign could not be made ({why}); this protester gets the standing sign");
+                Mod.log.Warn($"Fake protesters: a held sign could not be made ({why}); this protester gets the hand sign");
                 f.standing = true;
             }
-            var standing = StandingSign(em, f, out var why2);
-            if (standing != Entity.Null)
+            var hand = HandSign(em, f, out var why2);
+            if (hand != Entity.Null)
             {
-                if (s_StandingSigns++ == 0) Mod.log.Info($"Fake protesters: a standing picket sign at the protester's side{(f.held ? "" : " (held signs are off: " + (s_HeldOk ? "?" : "the startup check failed") + ")")}");
-                return standing;
+                if (s_StandingSigns++ == 0) Mod.log.Info($"Fake protesters: the hand sign, at the {(f.held ? "raised" : "lowered")} hand{(s_HeldOk ? "" : " (no held signs: see the startup check)")}");
+                return hand;
             }
             Mod.log.Warn($"Fake protesters: no sign could be made for a protester ({why2})");
             return Entity.Null;
@@ -294,19 +300,47 @@ namespace CityMcp
             return s;
         }
 
-        private static Entity StandingSign(EntityManager em, Fake f, out string why)
+        /// <summary>
+        /// The hand sign: a plain object of the held sign's shape, owned by the cim and placed relative to it (Owner, Relative), as the game
+        /// places the things its cims carry, at the hand: where the startup check measured the raised hand, or at the side when the pose is
+        /// not in. Drawn with its cim (the game culls relative objects with their owner).
+        /// </summary>
+        private static Entity HandSign(EntityManager em, Fake f, out string why)
         {
             why = null;
             var ps = City.Sys<PrefabSystem>();
-            if (Protest.Count == 0) { why = "no standing signs were made at startup"; return Entity.Null; }
-            if (!ps.TryGetEntity(Protest[(int)((uint)f.signIndex % (uint)Protest.Count)], out var pe) || !em.HasComponent<ObjectData>(pe)) { why = "the standing sign is not in the game"; return Entity.Null; }
+            if (Hand.Count == 0) { why = "no hand signs were made at startup"; return Entity.Null; }
+            if (!ps.TryGetEntity(Hand[(int)((uint)f.signIndex % (uint)Hand.Count)], out var pe) || !em.HasComponent<ObjectData>(pe)) { why = "the hand sign is not in the game"; return Entity.Null; }
             var arch = em.GetComponentData<ObjectData>(pe).m_Archetype;
-            if (!arch.Valid) { why = "the standing sign's archetype is not valid"; return Entity.Null; }
-            var s = em.CreateEntity(arch); // with Created and Updated, as the game's own GenerateObjectsSystem makes one
+            if (!arch.Valid) { why = "the hand sign's archetype is not valid"; return Entity.Null; }
+            var gender = Gender(em, f.cim);
+            // Measured at startup (Held): the raised hand; at the side, the selfie's first frame (arm down): 0.22, 0.87, -0.05.
+            float3 at = f.held && s_Hand.TryGetValue(gender, out var h) ? h : new float3(0.22f, 0.87f, 0f);
+            var s = em.CreateEntity(arch);
+            em.RemoveComponent<Static>(s); // it moves with its cim: not in the static search tree
             em.SetComponentData(s, new PrefabRef { m_Prefab = pe });
-            em.SetComponentData(s, new Transform(f.at, f.facing));
+            var t = em.GetComponentData<Transform>(f.cim);
+            var world = new Transform(t.m_Position + math.mul(t.m_Rotation, at), t.m_Rotation);
+            em.SetComponentData(s, world);
+            em.AddComponentData(s, new Owner(f.cim));
+            em.AddComponentData(s, new Relative(new Transform(at, quaternion.identity), new int3(0, -1, -1)));
+            em.AddComponentData(s, new InterpolatedTransform(world));
+            em.AddComponent<Secondary>(s);
             em.AddComponentData(s, new Game.Debug.ActivitySpotHuman());
+            if (s_HandShown++ < 2) Mod.log.Info($"Fake protesters: hand sign for a {gender} cim at {at.x:0.00}, {at.y:0.00}, {at.z:0.00} m from its feet");
             return s;
+        }
+
+        private static int s_HandShown, s_HeightShown;
+
+        private static GenderMask Gender(EntityManager em, Entity cim)
+        {
+            var prefab = em.GetComponentData<PrefabRef>(cim).m_Prefab;
+            if (!em.HasBuffer<CharacterElement>(prefab)) return GenderMask.Male;
+            var chars = em.GetBuffer<CharacterElement>(prefab, true);
+            if (chars.Length == 0) return GenderMask.Male;
+            var style = City.Sys<PrefabSystem>().GetPrefab<PrefabBase>(chars[0].m_Style) as CharacterStyle;
+            return style != null && style.m_Gender == GenderMask.Female ? GenderMask.Female : GenderMask.Male;
         }
 
         /// <summary>The game's resident cims that are grown-ups and whose every look has the sign pose.</summary>
@@ -322,7 +356,7 @@ namespace CityMcp
                     if ((em.GetComponentData<ResidentData>(p).m_Age & AgeMask.Adult) == 0 || !em.HasBuffer<CharacterElement>(p)) continue;
                     var chars = em.GetBuffer<CharacterElement>(p, true);
                     bool all = chars.Length > 0;
-                    for (int i = 0; all && s_HeldOk && i < chars.Length; i++) all = StyleHasPose(em, chars[i].m_Style);
+                    for (int i = 0; all && s_PoseOk && i < chars.Length; i++) all = StyleHasPose(em, chars[i].m_Style);
                     if (all) s_HumanPrefabs.Add(p);
                 }
             var ps = City.Sys<PrefabSystem>();
@@ -461,7 +495,7 @@ namespace CityMcp
             if (!sign) return;
             if (!em.HasComponent<Owner>(s))
             {
-                log.Add("INFO the sign is the standing picket sign at its side");
+                log.Add("INFO the sign stands on its own (not expected)");
                 Note(statics.TryGet(s, out _), "the standing sign is in the game's static search tree (what the game draws is picked from it)");
                 Line(em.HasComponent<Game.Debug.ActivitySpotHuman>(s), "the sign is marked to be left out of saves");
                 if (!test)
@@ -471,7 +505,7 @@ namespace CityMcp
                 }
                 return;
             }
-            log.Add("INFO the sign is held in the raised hand");
+            log.Add(em.HasBuffer<Game.Rendering.Animated>(s) ? "INFO the sign is the held sign" : "INFO the sign is the hand sign");
             Line(em.HasComponent<Owner>(s) && em.GetComponentData<Owner>(s).m_Owner == e && em.HasComponent<Relative>(s) && em.HasComponent<Secondary>(s) && !em.HasComponent<Static>(s),
                 "the sign is held by the cim (Owner, Relative, Secondary, not Static)");
             bool listed = false;
@@ -485,7 +519,7 @@ namespace CityMcp
             int sc = em.HasComponent<CullingInfo>(s) ? em.GetComponentData<CullingInfo>(s).m_CullingIndex : -1;
             log.Add($"cim culling index {cc}, sign culling index {sc}{(cc == 0 ? " (0: not drawn now, far from the camera)" : "")}");
             if (cc > 0) log.Add("cim body: " + Playing(em, e, true));
-            if (sc > 0) log.Add("sign: " + Playing(em, s, false));
+            if (sc > 0 && em.HasBuffer<Game.Rendering.Animated>(s)) log.Add("sign: " + Playing(em, s, false));
         }
 
         /// <summary>Which activity the game plays on an animated entity's first mesh, against the sign pose.</summary>

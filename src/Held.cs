@@ -41,7 +41,9 @@ namespace CityMcp
 
         /// <summary>True when the held signs and the pose were made at startup.</summary>
         public static bool HeldWorks => s_HeldOk;
-        private static bool s_HeldOk;
+        private static bool s_HeldOk, s_PoseOk;
+        /// <summary>Where the hand is in the pose (in the cim's own space), by gender, as the startup check measured it.</summary>
+        private static readonly Dictionary<GenderMask, float3> s_Hand = new Dictionary<GenderMask, float3>();
         private static readonly List<ActivityPropPrefab> s_HeldProps = new List<ActivityPropPrefab>();
 
         // Where the handle is held: the hand. The sign in the bone's own space: y up, the board facing +z (the protester's front).
@@ -151,13 +153,47 @@ namespace CityMcp
                     log.Add($"PASS body {style.name} ({style.m_Gender}): {src2.name} held at frame {frame} of {body.m_Animation.frameCount} ({kept} kept), {per} bone values a frame");
                 }
                 if (bodies.Count == 0) Fail("no style of cim has the selfie");
+                if (fails.Count > 0) throw new Exception(fails.Count + " step(s) failed: " + string.Join("; ", fails));
+                foreach (var kv in grips) s_Hand[kv.Key] = kv.Value.at;
 
+                // The held sign: its own step, so that the pose is given to the game even when the sign cannot be made (then the protesters
+                // get the hand sign, Signs.Hand, placed at the measured hand).
+                RenderPrefab first = null;
+                try { first = MakeHeldSigns(ps, src, phone, infos, log); }
+                catch (Exception e) { log.Add("FAIL held sign: " + e.Message + " (the protesters get the hand sign at the measured hand instead)"); }
+
+                foreach (var (style, info) in bodies)
+                {
+                    info.target = first; // null without held signs: the pose is then a plain body animation
+                    style.m_Animations = style.m_Animations.Concat(new[] { info }).ToArray();
+                    ps.UpdatePrefab(style);
+                }
+                s_PoseOk = true;
+                s_HeldOk = first != null && s_HeldProps.Count > 0;
+                log.Add($"PASS {bodies.Count} styles of cim given the pose ({string.Join(", ", bodies.Select(x => x.style.name))}); held signs {(s_HeldOk ? s_HeldProps.Count + " added" : "none")}");
+                Mod.log.Info($"Held signs, startup check: the pose is in{(s_HeldOk ? " and the signs are held" : ", the held sign is not (see FAIL), so the hand sign is used")}:\n  " + string.Join("\n  ", log));
+            }
+            catch (Exception e)
+            {
+                s_HeldOk = false; s_PoseOk = false;
+                Mod.log.Warn("Held signs, startup check: FAIL, so no pose and no held sign (protesters stand plainly with the hand sign at their side): " + e.Message + "\n  " + string.Join("\n  ", log));
+            }
+        }
+
+        /// <summary>The held signs: skinned to the prop's one bone in the phone's own mesh layout, one per design, given to the game.
+        /// Returns the first sign mesh (the pose's target), or throws.</summary>
+        private static RenderPrefab MakeHeldSigns(PrefabSystem ps, ActivityPropPrefab src, RenderPrefab phone, List<ActivityPropPrefab.AnimationInfo> infos, List<string> log)
+        {
+            {
                 // The sign meshes, skinned to the prop's one bone the way the game's phone is (its vertex formats), one per design.
                 var meshes = phone.ObtainMeshes();
                 VertexAttributeDescriptor? weight = null, index = null;
                 try
                 {
                     var m0 = meshes?.FirstOrDefault(m => m != null) ?? throw new Exception("the phone's mesh could not be read");
+                    // The phone's whole layout, for the log: every attribute with its stream, format and size; sub-meshes; bounds.
+                    log.Add($"INFO phone mesh: {m0.vertexCount} vertices, {m0.subMeshCount} sub-mesh(es), index format {m0.indexFormat}, bounds {m0.bounds.min}..{m0.bounds.max}, readable {m0.isReadable}; " +
+                        string.Join(", ", m0.GetVertexAttributes().Select(d => $"{d.attribute} {d.format} x{d.dimension} stream {d.stream}")));
                     foreach (var d in m0.GetVertexAttributes())
                     {
                         if (d.attribute == VertexAttribute.BlendWeight) weight = d;
@@ -197,27 +233,14 @@ namespace CityMcp
                 }
                 log.Add($"PASS {made.Count} held sign meshes written, read back skinned to one bone ({Tris(SignMesh(0f, 0f, HeldPoleBottom, HeldPoleLength, HeldBoardW, HeldBoardH))} triangles each)");
 
-                if (fails.Count > 0) throw new Exception(fails.Count + " step(s) failed: " + string.Join("; ", fails));
-                // Only now the game is told: the props, then the body animations that point at them.
+                // Only now the game is told: the props.
                 foreach (var (r, p) in made)
                 {
                     if (!ps.AddPrefab(r) || !ps.AddPrefab(p)) throw new Exception("the game did not take " + p.name);
                     s_HeldProps.Add(p);
                 }
-                foreach (var (style, info) in bodies)
-                {
-                    info.target = first;
-                    style.m_Animations = style.m_Animations.Concat(new[] { info }).ToArray();
-                    ps.UpdatePrefab(style);
-                }
-                s_HeldOk = true;
-                log.Add($"PASS {made.Count} held sign props added, {bodies.Count} styles of cim given the pose ({string.Join(", ", bodies.Select(x => x.style.name))})");
-                Mod.log.Info("Held signs, startup check: all PASS, so protesters hold their signs:\n  " + string.Join("\n  ", log));
-            }
-            catch (Exception e)
-            {
-                s_HeldOk = false;
-                Mod.log.Warn("Held signs, startup check: FAIL, so there are no fake protesters (nothing was given to the game): " + e.Message + "\n  " + string.Join("\n  ", log));
+                log.Add($"PASS {made.Count} held sign props added");
+                return first;
             }
         }
 
@@ -319,7 +342,10 @@ namespace CityMcp
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 0),
             };
             if (weight != null) desc.Add(new VertexAttributeDescriptor(VertexAttribute.BlendWeight, weight.Value.format, weight.Value.dimension, 1));
-            desc.Add(new VertexAttributeDescriptor(VertexAttribute.BlendIndices, index.format, index.dimension, 2));
+            // Unity wants the streams without gaps: the bone indices come right after the weights, or after the rest when there are none
+            // (the game's phone has bone indices and no weights, seen in the game on 2026-12-22).
+            int indexStream = weight != null ? 2 : 1;
+            desc.Add(new VertexAttributeDescriptor(VertexAttribute.BlendIndices, index.format, index.dimension, indexStream));
             var s = new Mesh { name = m.name };
             s.SetVertexBufferParams(count, desc.ToArray());
             var f = new float[count * 12];
@@ -340,7 +366,7 @@ namespace CityMcp
                 for (int i = 0; i < count; i++) Array.Copy(one, 0, w, i * size, one.Length);
                 s.SetVertexBufferData(w, 0, 0, w.Length, 1);
             }
-            s.SetVertexBufferData(new byte[count * Size(index.format) * index.dimension], 0, 0, count * Size(index.format) * index.dimension, 2); // all bone 0
+            s.SetVertexBufferData(new byte[count * Size(index.format) * index.dimension], 0, 0, count * Size(index.format) * index.dimension, indexStream); // all bone 0
             s.SetIndexBufferParams(tris.Length, IndexFormat.UInt16);
             s.SetIndexBufferData(tris.Select(x => (ushort)x).ToArray(), 0, 0, tris.Length);
             s.subMeshCount = 1;

@@ -28,6 +28,8 @@ namespace CityMcp
         /// <summary>The mod's folder with the pictures; set at load. Null: no signs.</summary>
         public static string Folder;
         public static readonly List<StaticObjectPrefab> Protest = new List<StaticObjectPrefab>();
+        /// <summary>The hand sign: the held sign's shape as a plain object, put on a protester at the hand (FakeCims) when the held sign is not in.</summary>
+        public static readonly List<StaticObjectPrefab> Hand = new List<StaticObjectPrefab>();
         public static StaticObjectPrefab RoofBoardFor(float3 size) => Board(size, false);
         public static StaticObjectPrefab RoundSignFor(float3 size) => Board(size, true);
 
@@ -64,18 +66,19 @@ namespace CityMcp
                     var colour = Texture(name, file, false);
                     var surface = Surface(name, colour, s_Normal);
                     Protest.Add(Prop(ps, "Subcontractor." + name, ProtestMesh(), surface));
+                    Hand.Add(Prop(ps, "Subcontractor." + name + "Hand", SignMesh(0f, 0f, HeldPoleBottom, HeldPoleLength, HeldBoardW, HeldBoardH), surface));
                     s_Colours.Add((name, colour));
                 }
                 s_RoofTex = Texture("RoofBoard", Path.Combine(Folder, "RoofBoard.png"), false);
                 s_RoundTex = Texture("RoundSign", Path.Combine(Folder, "RoundSign.png"), false);
                 s_Ok = Protest.Count > 0;
-                if (!s_Ok) Protest.Clear();
+                if (!s_Ok) { Protest.Clear(); Hand.Clear(); }
                 Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
                 if (s_Ok) { MakeHeld(ps); FigureStandIn(ps); }
                 Chirps.Make(ps);
                 return s_Ok;
             }
-            catch (Exception e) { Protest.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }
+            catch (Exception e) { Protest.Clear(); Hand.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }
         }
 
         private static ILocalAssetDatabase Db()

@@ -148,8 +148,13 @@ namespace CityMcp
                     // makes it, and an office that stood before works as it is. Tight from the entrance outwards, the front row first.
                     Crowd.Spots = (z0, z1, full);
                     Crowd.Strips[copy.name] = (-full, full, z0, z1);
-                    Crowd.Places[copy.name] = Crowd.Grid(-full + 0.4f, full - 0.4f, z0 + 0.3f, z1 - 0.3f, new float2(0f, z1 - 0.3f), Step);
-                    Mod.log.Info($"Subcontracting Office protest place: inside its {w}x{d} lot at the front, z {z0:0.0}..{z1:0.0} m, x ±{full:0.0} m, {Crowd.Places[copy.name].Count} places {Step} m apart");
+                    // A tight block centred on the entrance (chosen by the owner on 2026-12-22): on the paved strip, kept 6 m either side
+                    // of the middle so the planting beds at its ends stay clear, then the overflow on the pavement in front of the lot.
+                    float half = math.min(full - 0.4f, 6f), edge = d * 4f;
+                    var strip = Crowd.Grid(-half, half, z0 + 0.3f, z1 - 0.3f, new float2(0f, z1 - 0.3f), Step);
+                    var pavement = Crowd.Grid(-half, half, edge + 0.4f, edge + 2.2f, new float2(0f, edge + 0.4f), Step);
+                    Crowd.Places[copy.name] = strip.Concat(pavement).ToList();
+                    Mod.log.Info($"Subcontracting Office protest place: a block at the entrance, x ±{half:0.0} m, {strip.Count} places on the strip (z {z0:0.0}..{z1:0.0} m) then {pavement.Count} on the pavement (z {edge + 0.4f:0.0}..{edge + 2.2f:0.0} m), {Step} m apart");
                     return;
                 }
                 if (!Strip(ps, copy, z0, z1, -x, x)) return;
