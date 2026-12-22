@@ -62,7 +62,7 @@ def smooth_noise(w, h, cell, rnd):
 
 def lettering(lines, f, rnd, w, h):
     """The letters as an ink mask (0..1), drawn by hand: each letter a little bigger or smaller, tilted, off the line;
-    the last letters of a long line squeezed; then the strokes wobble and their edges fray like marker on board."""
+    a long line a little smaller; then the strokes wobble and their edges fray like marker on board."""
     S = 2  # draw at double size, smooth on the way down
     mask = Image.new("L", (w * S, h * S), 0)
     asc, desc = f.getmetrics()
@@ -73,24 +73,24 @@ def lettering(lines, f, rnd, w, h):
     big = ImageFont.truetype(f.path, f.size * S)
     for l in lines:
         widths = [f.getlength(ch) * (1.5 if ch == ' ' else 1.0) for ch in l]  # a clear gap between words
-        lw = sum(widths)
-        room = w - 76
-        squeeze = min(1.0, room / lw)
-        x = (w - lw * squeeze) / 2 + rnd.uniform(-14, 14)  # not quite centred
+        wobble = [rnd.uniform(0.93, 1.07) for _ in l]
+        lw = sum(c * k for c, k in zip(widths, wobble))
+        room = w - 84
+        squeeze = min(1.0, room / lw)  # a long line is written smaller as a whole, not squeezed at its end
+        x = (w - lw * squeeze) / 2 + rnd.uniform(-1, 1) * min(14, (room - lw * squeeze) / 2 + 6)  # not quite centred
         drift = rnd.uniform(-0.04, 0.04)  # the line runs a little up or down
         for k, (ch, cw) in enumerate(zip(l, widths)):
-            late = k >= len(l) - 3 and lw * squeeze > room * 0.92  # running out of board
-            sx = squeeze * (0.82 if late else 1.0) * rnd.uniform(0.93, 1.07)
-            sy = rnd.uniform(0.9, 1.1)
+            sx = squeeze * wobble[k]
+            sy = squeeze * rnd.uniform(0.9, 1.1)
             if ch != " ":
                 gw, gh = int(cw * S * 1.6) + 60, int((asc + desc) * S * 1.4) + 60
                 glyph = Image.new("L", (gw, gh), 0)
                 ImageDraw.Draw(glyph).text((30, 30), ch, font=big, fill=255)
                 glyph = glyph.resize((max(1, int(gw * sx)), max(1, int(gh * sy))), Image.BICUBIC).rotate(rnd.uniform(-7, 7), resample=Image.BICUBIC)
                 px = (x + rnd.uniform(-2, 2)) * S - 30 * sx
-                py = (y + drift * (x - w / 2) + rnd.uniform(-5, 5)) * S - 30 * sy - (asc - lh) * S * 0.9
+                py = (y + drift * (x - w / 2) + rnd.uniform(-5, 5) + lh * (1 - squeeze) / 2) * S - 30 * sy - (asc - lh) * S * 0.9 * squeeze
                 mask.paste(255, (int(px), int(py)), glyph)
-            x += cw * sx * (0.98 if late else 1.0)
+            x += cw * sx
         y += lh + gap
     m = np.asarray(mask, dtype=np.float32) / 255
     H2, W2 = m.shape
