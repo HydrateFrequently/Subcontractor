@@ -60,7 +60,7 @@ args = ["{home}/MCP"]
 (home / "config.toml").write_text(SETTINGS); (home / "AGENTS.md").write_text("PINEAPPLE")
 s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close(); (d / "config.json").write_text(json.dumps({"port": port}))
 JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKrarYqMyP/L2u71////m8H////6/+b9//j/2wBDASstLTw1PHZBQXb4pYyl+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAA//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKAMT//Z"; (d / "map.jpg").write_bytes(base64.b64decode(JPEG))
-srv = subprocess.Popen(["mono", exe, str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, "STUB_JPEG": str(d / "map.jpg")}); srv.stdout.readline()
+srv = subprocess.Popen(["mono", exe, str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, "STUB_JPEG": str(d / "map.jpg"), "MOD_DIR": str(d)}); srv.stdout.readline()
 def cmd(s): srv.stdin.write(s + "\n"); srv.stdin.flush(); return json.loads(srv.stdout.readline())
 def until(f, sec=25):
     end = time.time() + sec
@@ -122,6 +122,7 @@ try:
     time.sleep(0.3)
     s, m = ask("again"); ok("and also when Codex has ended", m["role"] == "agent" and "Earlier in this chat" in json.dumps(seen[-1]), m)
     cmd("clear"); s, m = ask("new"); ok("Clear starts a new conversation", m["text"] == "said new" and "said again" not in json.dumps(seen[-1]), m)
+    (d / "instructions").mkdir(exist_ok=True); (d / "instructions/CLAUDE.md").write_text("Use roundabouts."); s, m = ask("one"); a = str(seen[-1]["input"][-1]); s, m = ask("two"); ok("standing instructions reach Codex, once", "Use roundabouts." in a and m["text"] == "said two", (a, m)); (d / "instructions/CLAUDE.md").unlink(); ask("three"); ok("and it hears when they are gone", "no longer count" in str(seen[-1]["input"][-1]), seen[-1]["input"][-1])
     cmd("hard"); f0 = cmd("show")["fee"]; ask("pay"); time.sleep(0.3); cmd("show"); f1 = cmd("show")["fee"]; ok("hardmode: a prompt costs what OpenAI's price list says", f1 - f0 == round((600 * 2 + 400 * 0.1 + 50 * 10) / 1e6 * 100 * 10000 + 0.499999), f1 - f0)
     kids = children(br.pid); t0 = time.time(); br.terminate(); br.wait(); ok("the app ends Codex too", kids and time.time() - t0 < 5 and not any(pathlib.Path(f"/proc/{k}").exists() for k in kids), kids)
     ok("nothing of the player's own was started", not (home / "MCP").exists() and not (home / "NOTIFIED").exists() and not (home / "sessions").exists())
