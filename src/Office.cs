@@ -118,20 +118,20 @@ namespace CityMcp
         }
 
         /// <summary>
-        /// A forecourt where protesters stand, made only of the game's own parts: the lot gets two more cells of depth (8 m at the front),
-        /// and there a hangaround area of the kind parks use (cims stand on it, ActivityType.Standing).
+        /// A forecourt where protesters stand, made only of the game's own parts: at the front of the lot, a hangaround area of the kind parks use (cims stand on it, ActivityType.Standing).
         /// A leisure provider of the lowest kind makes the game's own leisure code handle a visit: the stay, the way home.
         /// </summary>
         private static void Forecourt(PrefabSystem ps, BuildingPrefab copy)
         {
             try
             {
+                // Inside the lot as it is: a deeper lot left the building's own paths 8 m short of the road, so the game
+                // warned of no pedestrian access (seen in the game on 2026-12-22).
                 int d = copy.m_LotDepth, w = copy.m_LotWidth;
-                float z0 = d * 4f + 1f, z1 = d * 4f + 7.5f, x = w * 4f - 1.5f;
+                float z1 = d * 4f - 0.7f, z0 = z1 - 4.5f, x = w * 4f - 1.5f;
                 if (!Strip(ps, copy, z0, z1, x)) return;
-                copy.m_LotDepth = d + 2; // the lot stays centred: 8 m more at the front (+z) and at the back
                 Crowd.Spots = (z0, z1, x);
-                Mod.log.Info($"Procurement Office forecourt: lot {w}x{d} -> {w}x{d + 2}, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                Mod.log.Info($"Procurement Office forecourt: inside its {w}x{d} lot at the front, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
             }
             catch (Exception e) { Mod.log.Warn("Procurement Office forecourt not made, so no protesters: " + e.Message); }
         }
@@ -148,11 +148,22 @@ namespace CityMcp
                 foreach (var b in AllPrefabs(ps).OfType<BuildingPrefab>().Where(b => Contract.IsDataCentre(b.name)))
                 {
                     int d = b.m_LotDepth, w = b.m_LotWidth;
-                    float z1 = d * 4f - 0.8f, z0 = z1 - 5f, x = w * 4f - 2f;
-                    if (!Strip(ps, b, z0, z1, x)) return;
+                    int own = b.TryGet<ObjectSubAreas>(out var sa) && sa.m_SubAreas != null ? sa.m_SubAreas.Count(a => a?.m_AreaPrefab != null && a.m_AreaPrefab.TryGet<HangaroundArea>(out _)) : 0;
+                    if (own > 0)
+                    {
+                        // The game's own one already has places where cims stand: only let it take a visit. Nothing new goes into saves but
+                        // the game's own leisure component.
+                        if (!b.TryGet<Game.Prefabs.LeisureProvider>(out _)) { var l = b.AddComponent<Game.Prefabs.LeisureProvider>(); l.m_Efficiency = 1; l.m_LeisureType = LeisureType.Relaxation; l.m_Resources = ResourceInEditor.NoResource; }
+                        Mod.log.Info($"Data centre {b.name}: protesters use its own {own} standing areas");
+                    }
+                    else
+                    {
+                        float z1 = d * 4f - 0.8f, z0 = z1 - 5f, x = w * 4f - 2f;
+                        if (!Strip(ps, b, z0, z1, x)) return;
+                        Mod.log.Info($"Data centre {b.name}: protest strip at the front of its {w}x{d} lot, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                    }
                     ps.UpdatePrefab(b);
                     Crowd.DataCentres.Add(b);
-                    Mod.log.Info($"Data centre {b.name}: protest strip at the front of its {w}x{d} lot, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
                 }
             }
             catch (Exception e) { Mod.log.Warn("Data centre protest strip not made: " + e.Message); }
