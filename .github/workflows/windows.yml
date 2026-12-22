@@ -13,7 +13,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object names, which actions/checkout cannot fetch by commit: a plain clone of the branch instead.
+      - name: Check out
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" src-repo
+          Get-ChildItem -Force src-repo | Move-Item -Destination . -Force
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
