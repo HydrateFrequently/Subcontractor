@@ -11,8 +11,15 @@ Subcontractor brings agentic interaction to Cities: Skylines II. Your imaginatio
 Select an area, type what you want, and the agent builds it: roads, zoning, services, districts, transit lines, terrain and more. It follows the game's own costs, unlocks and placement checks.
 
 ## Early version
-- Played on Linux only so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
-- The newest parts, such as moving roads, are not fully proven in the game yet. Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
+- Played on Linux so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
+- Tested in the game: the Procurement Office, the token and plan-limit bar, moving roads (also beside houses), moving trees, and underground pipes and cables. Not tested in the game yet: joining an open Claude Code or Codex session, OpenAI's real service, and local models.
+- Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
+
+## Procurement Office
+A prompt is a contract, and only a Procurement Office signs new ones. Build one before the first prompt: Police &amp; Administration menu, Administration tab, which unlocks at milestone 3. It needs power, has an upkeep, and there is one per city. Until then the agent can only look.
+
+## Protesters
+The mod's own protest against AI planning: angry cims of your city gather in front of the office and in front of the game's data centre while the agent works, and for about a game hour after. 8 after the first prompt, one more for each prompt after it, at most 24, counted per city. They stand close together at the front. A data centre built before this version has to be rebuilt for that.
 
 ## Ways to connect
 You choose. You need only one of them, and you can switch at any time.
@@ -33,11 +40,21 @@ You choose. You need only one of them, and you can switch at any time.
 
 **With an API key:** load a city, click **Agent**, then **Use API key**, and paste your key. The key is saved on your computer, not encrypted, so give it a workspace of its own with a monthly spend limit in the Claude Console.
 
+## In the chat window
+- **Agent** chooses who you talk to: a new chat, an earlier conversation to go on with, or (Linux) a Claude Code or Codex session that is open now, which joins the game with its own knowledge and files.
+- **Model** switches the model, also in the middle of a chat.
+- **Instructions** writes standing instructions as .md files: one set for all cities and one for each city.
+- A bar shows the tokens of each prompt and of the session, and with your plan its 5-hour and weekly limits.
+- Drag the window by its title; a double click puts it back.
+
+## Other mods
+With the Traffic or Traffic Manager mod the agent can set lanes, priorities, light phases, speed limits and vehicle rules. With Anarchy it can build where the game reports overlaps.
+
 ## Good to know
 - With an API key, the game itself connects to Anthropic. The companion app is a program outside the game: it runs only when you start it, and talks to the game on your own computer only.
 - Your prompts, and the city data and map pictures that the agent reads, go to Anthropic, or to OpenAI when you use that. With a local model they stay with your own server.
 - The agent gets only the city tools: no shell and no files.
-- The agent can move road nodes and reshape road segments in place, free like with Move It.
+- The agent can move road nodes and reshape road segments in place, free like with Move It, and move trees and props. As in the game, moving a road can take away zoned buildings beside it, and undo does not bring them back; the agent is told to warn you first.
 - **Stay inside** keeps the agent in the area you selected. **Stop** ends its work. It can undo its own latest changes.
 - Your chats are saved on your computer only.
 
@@ -57,7 +74,7 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <GameVersion Value="1.7.*" />
   <Dependency Id="74604" DisplayName="Anarchy" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
-  <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key or Claude Code. The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="0.3.0, new and not yet tested in the game: Procurement Office: build one (one per city, in the Administration tab once it unlocks) before the agent can sign new contracts; it needs power and has an upkeep. The chat window shows the tokens of each prompt and of the session, and with your Claude plan a bar for the 5-hour and weekly limits. The agent can move trees and props (move_object). Every tool line shows when a call is only a dry run. UI fixes: a round Subcontractor button in the game's top-left row opens the window, and text beside buttons wraps, so no button falls off the window." />
+  <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
+  <ChangeLog Value="0.3.0: Procurement Office: build one before the first prompt (Administration tab, milestone 3; needs power; one per city). Protesters at the office and the data centre while the agent works, more with every prompt. Standing instructions as .md files, for all cities and per city (Instructions button). Agent button: a new chat, an earlier conversation, or an open Claude Code or Codex session joins the game. Model button. Token and plan-limit bar. The window can be dragged. Lanes and junction rules with Traffic or Traffic Manager; Anarchy support. OpenAI (API key, or Codex with a ChatGPT plan) and local models (Colibri, llama.cpp, Ollama). The agent can move trees and props. Underground pipes and cables no longer raise the ground. Road moves say how many zoned buildings they may take away. The office no longer shows pedestrian warnings. Chat fixes: no empty gaps, no overlapping text. Tested in the game: the office, the token bar, road, tree, pipe and cable moves. Not yet tested in the game: joining a session, OpenAI's real service, local models, Windows." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

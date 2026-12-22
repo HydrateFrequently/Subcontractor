@@ -3,7 +3,9 @@
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
-**Early version.** The newest parts (the chat window with its log and waiting prompts, undo, districts, transit, terrain, moving roads) are tested outside the game only. It has not run on a real Windows PC yet. Use a city you can afford to lose.
+**Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
+- Tested in the game (Linux): the Procurement Office (its unlock and its pedestrian paths), the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree, and pipes and cables that no longer raise the ground (not yet under water).
+- Not tested in the game yet: joining an open Claude Code or Codex session, OpenAI's real service (Codex or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
@@ -56,19 +58,15 @@ A prompt is a contract, and only a **Procurement Office** signs new ones. Build 
 - It must have electricity and must not be switched off. Without a working office new prompts wait in the queue and start when it works again; a prompt that is already running finishes.
 - Claude Code in a terminal (`--terminal`) can look at the city without an office, and try dry runs, but not change it.
 - Only you can build, move or remove it: the agent's tools refuse.
-- Protesters: real cims of your city gather on the forecourt in front of a working office, one for every three prompts since the game started, at most twelve, and look angry. They come from their homes nearby, stay a few hours and go home, and new ones come while the prompts keep counting. They are ordinary cims, so a save without the mod is fine. Signs in their hands are planned. The same number protest in front of every data centre of the game (ServerFarm01), on the places where cims already stand there. The data centre already has places where cims stand, so it only gets the game's own leisure part, not a new area.
+- Protesters: the protest against AI planning is part of the mod. Real cims of your city gather in front of a working office and in front of every data centre of the game (ServerFarm01), and look angry: 8 after the first prompt, one more for each prompt after it, at most 24. The count is kept per city, so a city you load again has its crowd again. They come from their homes nearby while the agent works, stay as long as it works and about a game hour after, and then go home; anyone who has to leave is replaced. They stand close together on a small strip at the front of each building. A data centre that stood before 0.3.0 has its standing areas spread over its lot: demolish and rebuild it to get the strip. They are ordinary cims, and the mod takes its hold off them before every save, so a save without the mod is fine.
 - Outside a city, and when the mod could not make the building or find the Administration tab (for example after a game update), no office is needed. The game's log then says why.
 - A save with the office loads without the mod too: the game keeps it as an unknown building that can be bulldozed, and it comes back when the mod is installed again.
-
-This is new and not tested in the game yet.
 
 ## Tokens and plan limits
 Above the status line the chat window shows the tokens of the running prompt and of the whole game session, for example "Prompt 12.3k in · 1.1k out · session 240k". Input counts cache reads and writes too, so it is larger than the new text you send.
 - With your Claude plan (through Claude Code) a thin bar follows for each limit Claude Code reports, such as the 5-hour session and the weekly limit, with the percentage used and when it resets, in your own time. Claude Code reports them by itself during a prompt; when it has not, no bar is shown.
 - With a ChatGPT plan (through Codex) it works the same.
 - With your own API key or a local model there are no plan limits: only the tokens are shown, next to the money spent.
-
-This is new and not tested in the game yet.
 
 ## Selecting an area
 The chat window has Box, Circle, Freeform and District. Drag on the map (click for a district); right-click cancels.
@@ -85,9 +83,13 @@ The agent can change existing roads in place, without demolishing and rebuilding
 - `move_node` moves a junction or road end. The segments at it follow, and straight ones stay straight.
 - `move_segment` bends a segment through a point, makes it straight, or shifts it together with its nodes.
 
-Road moves are free, like with the Move It mod. Roads that belong to a building and fixed pieces such as bridge spans cannot be moved. Tested in the game on empty land; not yet next to buildings and zoning.
+Road moves are free, like with the Move It mod. Roads that belong to a building and fixed pieces such as bridge spans cannot be moved. Tested in the game, also beside houses and with traffic.
 
-`move_object` moves a tree or prop that stands on its own, and can turn it. It works like the game's own Move button: the same things can be moved, a tree keeps its age, and it costs the game's moving fee. Trees and props that belong to a building or road move with it instead. This is new and not tested in the game yet.
+As in the game itself, moving a road lays out its zoning again, and zoned buildings beside it can be taken away. The tool says beforehand how many zoned cells and buildings the moved roads carry, so the agent can tell you. Undo puts back only the road, not those buildings or the zoning.
+
+`move_object` moves a tree or prop that stands on its own, and can turn it. It works like the game's own Move button: the same things can be moved, a tree keeps its age, and it costs the game's moving fee. Trees and props that belong to a building or road move with it instead. Tested in the game with a tree, also its undo.
+
+Pipes and power cables that only go underground stay at their depth, so building them no longer raises the ground.
 
 Stay inside applies to all moves, and the agent can undo them.
 
@@ -115,6 +117,7 @@ Demolished things, terrain and money do not come back, and refunds follow the ga
 - **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
 - Each finished tool call is one grey line.
+- Drag the window by its title bar to move it; a double click on the title puts it back in its own place.
 
 ## Standing instructions
 Click **Instructions** in the chat window, then **New file**, to write a `CLAUDE.md` or other `.md` files with what the agent should always do, such as "Use roundabouts, not traffic lights".
