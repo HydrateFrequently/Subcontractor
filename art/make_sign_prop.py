@@ -5,10 +5,10 @@ Run after art/make_signs.py (which draws the textures):
 
 A picket sign: a wooden pole 1.2 m long, 3 cm square, and a cardboard board 0.6 x 0.45 m, 1 cm thick, nailed to the top of the pole.
 The front of the board shows the slogan (top half of the texture), the back and edges plain cardboard, the pole wood (bottom quarter).
-One asset per slogan: art/ProtestSign/ProtestSignNN/ProtestSignNN.fbx next to its textures, the layout of the game's example assets.
+One asset per slogan and colour: art/ProtestSign/ProtestSignNNv/ProtestSignNNv.fbx next to its textures, the layout of the game's example assets.
 The origin is where a hand holds the pole (0.35 m above its lower end), so that it can be attached like the game's Umbrella01.
 Still open until the in-game probe shows how Umbrella01 is rigged: the bone it hangs on and its axes. See TODO.md.
-Also renders art/ProtestSign_preview.png.
+Also renders art/ProtestSign_preview.png: the boards only (the poles hang below the frame), 6 across.
 """
 import math
 import os
@@ -106,17 +106,17 @@ def export(obj, path):
 
 def preview(objs):
     for i, o in enumerate(objs):
-        o.location = ((i % 4) * 0.8 - 1.2, 0, -(i // 4) * 1.4)
+        o.location = ((i % 6) * 0.72 - 1.8, (i % 2) * 0.01, -(i // 6) * 0.62)  # 6 across: the 3 colours of one slogan, then the next
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     bpy.context.collection.objects.link(cam)
-    cam.location = (0, -5.2, -0.4)
+    cam.location = (0, -6, -0.66)
     cam.rotation_euler = (math.radians(90), 0, 0)
     cam.data.type = "ORTHO"
-    cam.data.ortho_scale = 3.6
+    cam.data.ortho_scale = 4.45
     bpy.context.scene.camera = cam
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-    sun.rotation_euler = (math.radians(60), 0, math.radians(-20))
-    sun.data.energy = 3
+    sun.rotation_euler = (math.radians(35), 0, math.radians(-15))
+    sun.data.energy = 4
     bpy.context.collection.objects.link(sun)
     world = bpy.data.worlds.new("w")
     world.use_nodes = True
@@ -127,7 +127,8 @@ def preview(objs):
     s.render.engine = "CYCLES"
     s.cycles.device = "CPU"
     s.cycles.samples = 16
-    s.render.resolution_x, s.render.resolution_y = 1200, 1000
+    s.view_settings.view_transform = "Standard"  # the texture colours as drawn
+    s.render.resolution_x, s.render.resolution_y = 1600, 1180
     s.render.filepath = os.path.join(HERE, "ProtestSign_preview.png")
     bpy.ops.render.render(write_still=True)
 

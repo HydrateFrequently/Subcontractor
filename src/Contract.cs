@@ -87,7 +87,7 @@ namespace CityMcp
         public static int Signs(int signed) => signed <= 0 ? 0 : System.Math.Min(12, (signed + 2) / 3);
 
         /// <summary>For the protesters' signs (planned: baked into the sign textures).</summary>
-        public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT" };
+        public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT", "DARIO IS A MEGALOMANIAC", "WE WANT CHEAP RAM" };
 
         /// <summary>How many protesters to send now: the missing ones, a few at a time so that they arrive one by one.</summary>
         public static int Recruit(int want, int have, int perTick) => System.Math.Max(0, System.Math.Min(perTick, want - have));
