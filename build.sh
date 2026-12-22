@@ -9,7 +9,7 @@ out="$here/dist/CityMcp"
 mkdir -p "$out"
 cp "$here/bin/Release/CityMcp.dll" "$here/ui/CityMcp.mjs" "$here/ui/CityMcp.css" "$here/ui/SubcontractorOffice.svg" "$here/ui/CityMcpMono.ttf" "$here/ui/CityMcpMono-LICENSE.txt" "$here/LICENSE" "$out/"
 mkdir -p "$out/app"
-cp "$here"/bridge/{citymcp_bridge.py,window.py,Subcontractor.pyw,subcontractor.svg} "$out/app/"
+cp "$here"/bridge/{citymcp_bridge.py,join.py,window.py,Subcontractor.pyw,subcontractor.svg} "$out/app/"
 if [ "${1:-}" = --install ]; then
   user="${CSII_USERDATAPATH:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II}"
   mkdir -p "$user/Mods/CityMcp"
