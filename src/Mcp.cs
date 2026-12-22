@@ -36,6 +36,8 @@ namespace CityMcp
             "A failed build returns the game's own error names. A road that fails half way is removed again. In a list of ids, the ones that worked stay. undo_last takes back your own latest changes; use it when the player wants something undone, instead of demolishing by hand. One zone cell is 8 m. Building costs the city money. " +
             "The player keeps playing while you work: never try to take over their view, tools or game speed. Building goes on while they have a road, placement, zoning or bulldoze tool open, and waits while they are in the middle of something. When an answer says pending, call wait_for_work with its work_id before you report the work as done. If it keeps waiting, tell the player what it waits for. " +
             "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
+            "Lanes, priorities, light phases, speed limits and vehicle rules need the player's Traffic or Traffic Manager mod: get_lanes says whether they are on. " +
+            "Unsafe connections, linked junctions and bus boarding: only when the player asks for them. " +
             "Changes of the terrain cannot be undone, and water can flood the city: do these only when the player asks for them. " +
             "When the player selected an area, changes outside it are refused with OutsideSelectedArea, unless they switch Stay inside off. " +
             "OverlapExisting means that something is in the way. Only the player can allow overlaps, by turning on the Anarchy mod; no other check is lifted by it. " +

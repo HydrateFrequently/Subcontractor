@@ -101,10 +101,13 @@ Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent an
 ## Overlaps and Anarchy
 The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.
 Anarchy lifts more checks for your own tools, such as city limits and steep slopes. Subcontractor keeps those on for the agent.
+The agent can also use Anarchy to protect objects from being hidden, or to lock them in place.
 
 ## Traffic and Traffic Manager
 The agent can look at the lanes of a junction: where each lane leads, who gives way, the light phases and the speed limits. This works without any other mod.
-With the Traffic mod or the Traffic Manager mod, it also sees what you have set there. It cannot change those settings.
+With the Traffic mod, it can also choose which lane leads where, including connections that the mod marks as unsafe, and set who gives way.
+With the Traffic Manager mod, it can set light phases, link the lights of several junctions, set speed limits and vehicle rules per lane, and let several buses board at once. That last setting counts for all your cities.
+These changes are free and can be undone. If an update of one of these mods changes how it works, Subcontractor leaves it alone and says so.
 
 ## Hardmode
 The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData/CityMcp/config.json` and restart the game.

@@ -21,9 +21,7 @@ namespace CityMcp
     internal static class Lanes
     {
         /// <summary>The game counts speed in its own unit. This gives the numbers on the road signs, as Traffic Manager does.</summary>
-        private const float kSpeed = 1.8f;
-
-        private const Flags kLeft = Flags.TurnLeft | Flags.GentleTurnLeft, kRight = Flags.TurnRight | Flags.GentleTurnRight;
+        internal const float kSpeed = 1.8f;
 
         public static object Get(JObject a)
         {
@@ -83,7 +81,7 @@ namespace CityMcp
                 else
                 {
                     var f = em.GetComponentData<CarLane>(l).m_Flags;
-                    o["turn"] = (f & (Flags.UTurnLeft | Flags.UTurnRight)) != 0 ? "u-turn" : (f & kLeft) != 0 ? "left" : (f & kRight) != 0 ? "right" : "straight";
+                    o["turn"] = (f & (Flags.UTurnLeft | Flags.UTurnRight)) != 0 ? "u-turn" : (f & Flags.TurnLeft) != 0 ? "left" : (f & Flags.TurnRight) != 0 ? "right" : (f & Flags.GentleTurnLeft) != 0 ? "slight_left" : (f & Flags.GentleTurnRight) != 0 ? "slight_right" : "straight";
                     string gives = Gives(f);
                     if (gives != null) o["priority"] = gives;
                     if ((f & Flags.Unsafe) != 0) o["unsafe"] = true;
@@ -100,6 +98,10 @@ namespace CityMcp
             }
             return all;
         }
+
+        /// <summary>The directions in which one arriving lane can be left, by its number.</summary>
+        internal static IEnumerable<string> Turns(Entity node, Entity edge, int lane) =>
+            Ways(node).TryGetValue((edge.Index, lane), out var l) ? l.Select(o => (string)o["turn"]).Where(t => t != null).Distinct().ToList() : new List<string>();
 
         private static string Gives(Flags f) => (f & Flags.Stop) != 0 ? "stop" : (f & Flags.Yield) != 0 ? "yield" : (f & Flags.RightOfWay) != 0 ? "right_of_way" : null;
 
@@ -146,6 +148,8 @@ namespace CityMcp
                         if (v.Count > 0) o["vehicle_rules"] = JObject.FromObject(v);
                         if (ModShape.Get(rules, "m_Options").ToString() == "KeepInLane") o["keep_in_lane"] = true;
                     }
+                    var route = em.HasComponent<SlaveLane>(l) ? null : OtherMod.Manager.Data("master", l);
+                    if (route != null) o["vehicle_rules"] = JObject.FromObject(ModShape.VehicleRules(route));
                     if (signs.TryGetValue(index, out var sign) && sign != "Default") o["priority_set_by_traffic"] = sign;
                     if (custom.Contains(index)) o["connections_set_by_traffic"] = true;
                     if (ways != null) o["leads_to"] = new JArray(ways.TryGetValue((edge.Index, index), out var w) ? w : new List<JObject>());

@@ -25,7 +25,7 @@ namespace CityMcp
     {
         /// <summary>These belong to one end of a segment.</summary>
         private const Side kEnds = Side.AddCrosswalk | Side.RemoveCrosswalk | Side.ForbidLeftTurn | Side.ForbidRightTurn | Side.ForbidStraight;
-        private const Side kBans = Side.ForbidLeftTurn | Side.ForbidRightTurn | Side.ForbidStraight;
+        internal const Side kBans = Side.ForbidLeftTurn | Side.ForbidRightTurn | Side.ForbidStraight;
         private const General kMedian = General.WideMedian | General.PrimaryMiddleBeautification | General.SecondaryMiddleBeautification;
         private const Side kShown = Side.WideSidewalk | Side.PrimaryBeautification | Side.SecondaryBeautification | Side.SoundBarrier | Side.ParkingSpaces | Side.Raised | Side.Lowered | Side.ForbidSecondary | Side.ZonesDisabled;
 
@@ -186,7 +186,7 @@ namespace CityMcp
 
         // ---- reading ----
 
-        private static General NodeFlags(Entity edge, bool start)
+        internal static General NodeFlags(Entity edge, bool start)
         {
             var em = City.EM;
             if (!em.HasComponent<Composition>(edge)) return 0;
