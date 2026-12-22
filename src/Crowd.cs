@@ -185,10 +185,11 @@ namespace CityMcp
                             em.HasComponent<Game.Objects.Transform>(em.GetComponentData<CurrentTransport>(e).m_CurrentTransport))
                         {
                             var w = em.GetComponentData<CurrentTransport>(e).m_CurrentTransport;
-                            var wp = em.GetComponentData<Game.Objects.Transform>(w).m_Position;
+                            var wv = em.HasComponent<CurrentVehicle>(w) ? em.GetComponentData<CurrentVehicle>(w).m_Vehicle : Entity.Null;
+                            var wp = em.GetComponentData<Game.Objects.Transform>(em.Exists(wv) && em.HasComponent<Game.Objects.Transform>(wv) ? wv : w).m_Position;
                             var bt0 = em.GetComponentData<Game.Objects.Transform>(site);
                             var wl = math.mul(math.inverse(bt0.m_Rotation), wp - bt0.m_Position);
-                            Mod.log.Info($"Protest check at {site.Index}: on the way {++onWay}: {math.distance(wp.xz, bt0.m_Position.xz):0} m from the building, at {wl.x:0.0}, {wl.z:0.0} in its own space, {(em.HasComponent<Game.Creatures.Human>(w) ? "walking" : "in a vehicle")}{(OnStrip(em, site, wp) ? ", already on the strip but not yet arrived" : "")}");
+                            Mod.log.Info($"Protest check at {site.Index}: on the way {++onWay}: {math.distance(wp.xz, bt0.m_Position.xz):0} m from the building, at {wl.x:0.0}, {wl.z:0.0} in its own space, {Mode(em, w)}{(OnStrip(em, site, wp) ? ", already on the strip but not yet arrived" : "")}");
                         }
                         continue;
                     }
@@ -221,6 +222,17 @@ namespace CityMcp
                 }
             if (sample > 0 || onWay > 0) s_Sampled[site] = UnityEngine.Time.realtimeSinceStartup;
             return (held, inside, freed);
+        }
+
+        /// <summary>How a protester on the way travels: on foot, or in which vehicle (car, bus, train...), for the log.</summary>
+        private static string Mode(EntityManager em, Entity creature)
+        {
+            if (!em.HasComponent<CurrentVehicle>(creature)) return "on foot";
+            var v = em.GetComponentData<CurrentVehicle>(creature).m_Vehicle;
+            if (!em.Exists(v)) return "in a vehicle";
+            string kind = em.HasComponent<Game.Vehicles.PersonalCar>(v) ? "own car" : em.HasComponent<Game.Vehicles.Taxi>(v) ? "taxi" : em.HasComponent<Game.Vehicles.PublicTransport>(v) ? "public transport" : "vehicle";
+            bool parked = em.HasComponent<Game.Objects.Moving>(v) ? false : true;
+            return $"in a {kind}{(parked ? ", standing still" : "")}";
         }
 
         /// <summary>Lets a held cim go: without EngagedInActivity, and with its Leisure too when it should go home.</summary>
