@@ -12,7 +12,7 @@ Select an area, type what you want, and the agent builds it: roads, zoning, serv
 
 ## Early version
 - Played on Linux so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
-- Tested in the game: the Subcontracting Office and its own signs, protesters gathering at the office, the token and plan-limit bar, moving roads (also beside houses), moving trees, and underground pipes and cables. Not tested in the game yet: signs in the protesters' hands, the protest at the data centre, a save loaded without the mod, standing instructions, the Model and Agent choices, joining an open Claude Code or Codex session, Traffic, Traffic Manager and Anarchy, OpenAI's real service, and local models.
+- Tested in the game: the Subcontracting Office and its own signs, protesters gathering at the office, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving trees, and underground pipes and cables. Not tested in the game yet: signs in the protesters' hands, the protest at the data centre, a save loaded without the mod, standing instructions, the Model and Agent choices, joining an open Claude Code or Codex session, Traffic, Traffic Manager and Anarchy, OpenAI's real service, and local models.
 - Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
 ## Subcontracting Office
