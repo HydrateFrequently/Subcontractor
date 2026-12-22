@@ -129,15 +129,18 @@ function Rules({ act }) {
 let pageOpen = ""; // what the window shows in place of the chat: "rules" for the files, "agents" for the choice of agent
 
 // Who answers in the chat: a new agent, a copy of an earlier Claude Code conversation, or a session that is open and joins.
+// Or OpenAI's Codex, when the app found it.
+const REPORT = "github.com/HydrateFrequently/Subcontractor";
 const day = (s) => { const d = new Date(s * 1000), now = new Date(); return (d.toDateString() === now.toDateString() ? "today" : d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === now.getFullYear() ? "" : " " + d.getFullYear())) + " " + two(d.getHours()) + ":" + two(d.getMinutes()); };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function Agents({ a, act, busy, onDone }) {
   const [how, setHow] = React.useState(false), [copied, setCopied] = React.useState(false);
   React.useEffect(() => { trigger(G, "openAgents"); }, []);
+  const now = a.codex ? "codex" : a.now, claude = a.claude !== false; // an older app has only Claude Code
   const choose = (id) => { trigger(G, "agent", id); onDone(); };
-  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === a.now ? " citymcp-on" : "") },
+  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === now ? " citymcp-on" : "") },
     h("div", { className: "citymcp-text" }, name, h("div", { className: "citymcp-old" }, more)),
-    id === a.now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
+    id === now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
   if (how) return h("div", { className: "citymcp-rules" },
     h("div", { className: "citymcp-row citymcp-sel" }, say("A Claude Code session that is open now can answer here, with all that it knows, its files and its tools.")),
     ["1. Exit the Subcontractor app: right-click its tray icon.", "2. Send this to Claude in that session:"].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
@@ -147,10 +150,12 @@ function Agents({ a, act, busy, onDone }) {
   return h("div", { className: "citymcp-rules" },
     h("div", { className: "citymcp-row citymcp-sel" }, say("Who answers in this chat?" + (busy ? " A change counts from the next prompt." : ""))),
     h(Scrollable || "div", Scrollable ? { className: "citymcp-files", trackVisibility: "always" } : { className: "citymcp-files citymcp-plain" },
-      row("", "New agent", "Knows this chat and your instructions."),
+      claude ? row("", a.hasCodex ? "New agent: Claude Code" : "New agent", "Knows this chat and your instructions.") : null,
+      a.hasCodex ? row("codex", "New agent: Codex (experimental)", "OpenAI's agent, with your ChatGPT plan. It was never tested with OpenAI's real service. Please report problems at " + REPORT + ".")
+        : h("div", { className: "citymcp-msg citymcp-old" }, "With a ChatGPT plan (experimental): install OpenAI's Codex, run codex login in a terminal, and open the Subcontractor app again."),
       a.now && !a.list.some((t) => t.id === a.now) ? row(a.now, a.name, "") : null,
-      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier Claude Code conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
-      a.list.length ? a.list.map((t) => row(t.id, t.title, (t.folder ? t.folder + ", " : "") + day(t.at)))
+      claude ? h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier Claude Code conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan.") : null,
+      !claude ? null : a.list.length ? a.list.map((t) => row(t.id, t.title, (t.folder ? t.folder + ", " : "") + day(t.at)))
         : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
     a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code session that is open now."), act("How", () => setHow(true))) : null);
 }
@@ -256,8 +261,9 @@ function Window({ onClose }) {
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
       model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
     model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
-    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (agent.who === "session" ? "your open Claude Code session" : agent.now ? agent.name : "New agent")),
+    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (agent.who === "session" ? "your open Claude Code session" : agent.codex ? "Codex (experimental)" : agent.now ? agent.name : "New agent")),
       agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
+    s.connected && agent.codex && agent.note ? h("div", { className: "citymcp-row citymcp-sel citymcp-note" }, say(agent.note)) : null,
     s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },
         act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),
@@ -275,7 +281,7 @@ function Window({ onClose }) {
           act("No", () => trigger(G, "cancel"))))
       : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say("Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
       : key_ !== null ? h("div", { className: "citymcp-pair" },
-        h("div", { className: "citymcp-line" }, "Paste an API key of Claude (sk-ant-...) or OpenAI (sk-...). You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
+        h("div", { className: "citymcp-line" }, "Paste an API key of Claude (sk-ant-...) or OpenAI (sk-..., experimental: please report problems at " + REPORT + "). You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
         h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
         h("div", { className: "citymcp-row" }, act("Save and connect", keyDone), act("Cancel", () => setKey(null))))
       : url !== null ? h("div", { className: "citymcp-pair" },
@@ -283,10 +289,10 @@ function Window({ onClose }) {
         h("input", { className: "citymcp-input citymcp-key citymcp-url", autoFocus: true, value: url, maxLength: 200, placeholder: "http://127.0.0.1:11434", onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") urlDone(); } }),
         h("div", { className: "citymcp-row" }, act("Connect", urlDone), act("Cancel", () => setUrl(null))))
       : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Connecting..."))
-      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude plan, use an API key, or a model on your own computer."),
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude or ChatGPT plan, use an API key, or a model on your own computer."),
         h("div", { className: "citymcp-col" },
           act(s.clients ? "Connect chat" : "Connect app", () => trigger(G, "connect")),
-          keys.map((k) => h("div", { key: k, className: "citymcp-row" }, act("Use " + maker[k] + " key", () => trigger(G, "api", k)), act("Forget", () => trigger(G, "forget", k)))),
+          keys.map((k) => h("div", { key: k, className: "citymcp-row" }, act("Use " + maker[k] + " key" + (k === "openai" ? " (experimental)" : ""), () => trigger(G, "api", k)), act("Forget", () => trigger(G, "forget", k)))),
           keys.length < 2 ? act(keys.length ? "Add API key" : "Use API key", () => setKey("")) : null,
           act("Local model", () => setUrl(api.url || "")))) : null,
     api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.at ? api.model + " at " + api.at : api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),

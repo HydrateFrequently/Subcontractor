@@ -139,11 +139,17 @@ namespace CityMcp
                 try
                 {
                     string why = null;
-                    var model = Models.Now(by);
+                    var model = Models.Now(by); // before the list: a choice stays when this key can use it
                     using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-                    using (var q = wire.Request(HttpMethod.Get, "/v1/models/" + model.id, key, null, model))
+                    using (var q = wire.Request(HttpMethod.Get, by == "openai" ? "/v1/models" : "/v1/models/" + model.id, key, null, model))
                     using (var r = await s_Http.Value.SendAsync(q, stop.Token).ConfigureAwait(false))
-                        if (!r.IsSuccessStatusCode) why = wire.Why((int)r.StatusCode, await r.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    {
+                        string text = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (!r.IsSuccessStatusCode) why = wire.Why((int)r.StatusCode, text);
+                        else if (by == "openai")
+                            try { if (!Models.Offer(Json.Parse(text))) why = "This OpenAI key cannot use any model that this mod knows: " + string.Join(", ", Models.OpenAi.Select(m => m.id)) + "."; }
+                            catch (JsonException) { why = "OpenAI gave an odd list of models. Try again later."; }
+                    }
                     if (why != null) { Chat.Note(why); return null; }
                     if (save) { Directory.CreateDirectory(Config.Dir); File.WriteAllText(KeyFile(by), key); }
                     lock (s_Lock) s_Keys[by] = key;

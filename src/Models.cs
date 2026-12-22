@@ -46,12 +46,23 @@ namespace CityMcp
             new Model { line = "terra", id = "gpt-6.1-terra", name = "GPT-6.1 Terra", input = 1, output = 5, write = 1.25, read = 0.05, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
             new Model { line = "luna", id = "gpt-6-luna", name = "GPT-6 Luna", input = 0.1, output = 0.5, write = 0.125, read = 0.01, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
         };
+        private static volatile Model[] s_OpenAi = OpenAi; // those that the player's key can use
+
+        /// <summary>From OpenAI: the models of this key. Only those with a known price are offered, because the spending limit needs it. False when there is none.</summary>
+        public static bool Offer(JObject list)
+        {
+            var ids = new System.Collections.Generic.HashSet<string>((list["data"] as JArray ?? new JArray()).OfType<JObject>().Select(m => Json.Str(m["id"]) ?? ""));
+            var some = OpenAi.Where(m => ids.Contains(m.id)).ToArray();
+            if (some.Length > 0) s_OpenAi = some;
+            return some.Length > 0;
+        }
+
         private static readonly Model Usual = All.First(m => m.line == "opus");
 
         /// <summary>The choice for the agent inside the game. by: claude, openai or local.</summary>
         public static Model Now(string by)
         {
-            if (by == "openai") return OpenAi.FirstOrDefault(m => m.id == Mod.config.openAiModel) ?? OpenAi.FirstOrDefault(m => (Mod.config.openAiModel ?? "").EndsWith("-" + m.line)) ?? OpenAi.First(m => m.line == "sol");
+            if (by == "openai") { var a = s_OpenAi; return a.FirstOrDefault(m => m.id == Mod.config.openAiModel) ?? a.FirstOrDefault(m => (Mod.config.openAiModel ?? "").EndsWith("-" + m.line)) ?? a.FirstOrDefault(m => m.line == "sol") ?? a[0]; }
             if (by == "local") { string id = Mod.config.localModel ?? ""; return new Model { line = id, id = id, name = Short(id), notes = false }; }
             return Api;
         }
@@ -78,7 +89,7 @@ namespace CityMcp
         {
             string by = Direct.By;
             var m = All.FirstOrDefault(x => x.line == line);
-            if (by == "openai") { var o = OpenAi.FirstOrDefault(x => x.line == line); if (o == null) return; Mod.config.openAiModel = o.id; }
+            if (by == "openai") { var o = s_OpenAi.FirstOrDefault(x => x.line == line); if (o == null) return; Mod.config.openAiModel = o.id; }
             else if (by == "local") { if (!Direct.Served.Contains(line)) return; Mod.config.localModel = line; }
             else if (by == "claude") { if (m == null) return; Mod.config.model = m.id; }
             else if (Agents.Codex) { if (line != "" && s_Codex.All(x => x[0] != line)) return; if (line != App) { Mod.config.codexModel = line; s_Used = ""; } }
@@ -123,7 +134,7 @@ namespace CityMcp
             string by = Direct.By;
             if (by == "local") return new { now = Now(by).line, used = Now(by).name, list = Direct.Served.Take(30).Select(id => new { line = id, name = Short(id) }).ToArray() };
             if (by == "" && Agents.Codex) return new { now = App, used = s_Used, list = new[] { new { line = "", name = "Default" } }.Concat(s_Codex.Select(x => new { line = x[0], name = x[1] })).ToArray() };
-            var list = (by == "openai" ? OpenAi : All).Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
+            var list = (by == "openai" ? s_OpenAi : All).Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
             if (by == "") list = new[] { new { line = "", name = "Default" } }.Concat(list);
             return new { now = by == "" ? App : Now(by).line, used = by == "" ? s_Used : Now(by).name, list = list.ToArray() };
         }

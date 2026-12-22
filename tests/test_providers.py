@@ -48,7 +48,8 @@ def think(i, t): return [{"type": "content_block_start", "index": i, "content_bl
 def tool(i, name, args, id): return [{"type": "content_block_start", "index": i, "content_block": {"type": "tool_use", "id": id, "name": name}}, {"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": args}}, {"type": "content_block_stop", "index": i}]
 def lo(*b, stop="end_turn", inp=1000, out=50): return [{"type": "message_start", "message": {"usage": {"input_tokens": 0, "output_tokens": 0}}}, {"type": "ping"}] + sum(b, []) + [{"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"input_tokens": inp, "output_tokens": out}}, {"type": "message_stop"}]
 
-ai = fake(); ai.answers = {f"/v1/models/{m}": lambda q: (200, {"id": "m"}) if q.headers.get("Authorization") == "Bearer " + KEY else (401, {"error": {"message": "Incorrect API key", "type": "invalid_request_error", "code": "invalid_api_key"}}) for m in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")}
+offered = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-image-3", "gpt-9-sol"]
+ai = fake(); ai.answers = {"/v1/models": lambda q: (200, {"object": "list", "data": [{"id": m, "object": "model"} for m in offered]}) if q.headers.get("Authorization") == "Bearer " + KEY else (401, {"error": {"message": "Incorrect API key", "type": "invalid_request_error", "code": "invalid_api_key"}})}
 ai.answers["/v1/models/claude-opus-5-6"] = lambda q: (200, {}) if q.headers.get("x-api-key") == CLAUDE else (401, {})
 coli, llama, olla, other = fake(), fake(), fake(), fake()
 coli.answers["/v1/models"] = (200, {"object": "list", "data": [{"id": "qwen4-35b", "object": "model", "input_modalities": ["text"], "capabilities": ["chat", "systemone"], "context_length": 65536, "max_model_len": 65536}]})
@@ -79,6 +80,8 @@ try:
     # ---- OpenAI ----
     cmd("key sk-admin-" + "a" * 40); ok("OpenAI: an Admin key is refused", "Admin key" in cmd()["messages"][-1]["text"] and not ai.gets)
     cmd("key sk-proj-" + "wrong" * 8); s = until(lambda s: "not accepted" in s["messages"][-1]["text"]); ok("OpenAI: a wrong key is not saved", not s["connected"] and not (d / "openai-key.txt").exists(), s["messages"][-1])
+    keep = offered[:]; offered[:] = ["gpt-image-3"]; cmd("key " + KEY); s = until(lambda s: "cannot use any model" in s["messages"][-1]["text"]); ok("OpenAI: a key without a model that we know is refused", not s["connected"] and not (d / "openai-key.txt").exists(), s["messages"][-1])
+    offered[:] = ["gpt-6-luna", "gpt-6.1-terra"]; cmd("key " + KEY); s = until(lambda s: s["connected"]); ok("OpenAI: only the models that this key can use are offered", [m["line"] for m in s["model"]["list"]] == ["terra", "luna"] and s["model"]["now"] == "terra", s["model"]); cmd("forget openai"); until(lambda s: not s["connected"]); offered[:] = keep
     cmd("key " + KEY); s = until(lambda s: s["connected"]); ok("OpenAI: its key is known by its start, connects and is saved apart", s["api"]["by"] == "openai" and s["api"]["keys"] == ["openai"] and (d / "openai-key.txt").read_text() == KEY and not (d / "api-key.txt").exists() and KEY not in json.dumps(s), s["api"])
     ok("OpenAI: the model button has its models", [m["line"] for m in s["model"]["list"]] == ["astra", "sol", "terra", "luna"] and s["model"]["now"] == "sol" and s["api"]["model"] == "GPT-6.2 Sol", s["model"])
     ms, rq, s = run(ai, "Look", oa(reason(0), say(1, "Looking first.", "commentary"), call(2, "get_city", {}, "c1"), call(3, "fail", {"x": 1}, "c2"), write=900), oa(say(0, "It is Testville."), inp=2000, cached=1000, out=200))
