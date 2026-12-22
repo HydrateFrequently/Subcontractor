@@ -500,11 +500,15 @@ def tool_line(msg, answer):
     return line if why is None else f"{line} - failed: {' '.join(why.split())[:100]}"
 
 
+MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's names for the newest of each kind
+
+
 class Job:
-    def __init__(self, text, shown=None, chat=None, past="", prefabs=None):
+    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None):
         self.text, self.shown = text, shown or text
         self.chat, self.past = chat, past  # the conversation in the game, and its text until now
         self.prefabs = prefabs  # what can be built now
+        self.model = model if model in MODELS else None  # chosen in the game's window; None leaves it to --model or Claude Code
         self.stopped, self.over, self.started = False, False, False
         self.interrupt = None
         self.tokens = Tokens()  # also over a second try of the same prompt
@@ -609,8 +613,8 @@ class Agent:
         self.lock, self.open, self.jobs = threading.Lock(), [], queue.Queue()
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None):
-        job = Job(text, shown, chat, past, prefabs)
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None):
+        job = Job(text, shown, chat, past, prefabs, model)
         with self.lock:
             self.open.append(job)
         self.jobs.put(job)
@@ -688,8 +692,8 @@ class Agent:
                "--mcp-config", json.dumps({"mcpServers": {"city": {"type": "sdk", "name": "city"}}}),
                "--strict-mcp-config", "--setting-sources", "", "--tools", "", "--allowedTools", "mcp__city",
                "--disable-slash-commands", "--system-prompt", SYSTEM]
-        if self.args.model:
-            cmd += ["--model", self.args.model]
+        if job.model or self.args.model:
+            cmd += ["--model", job.model or self.args.model]
         if job.chat != self.chat:
             self.chat, self.session = job.chat, None  # the game was restarted, or another chat was loaded
         resumed = self.session
@@ -804,6 +808,8 @@ class Agent:
             elif kind == "system" and m.get("subtype") == "init":
                 job.started = True
                 self.session = m.get("session_id") or self.session  # now already, so a stopped prompt is remembered
+                if type(m.get("model")) is str:
+                    game.event("model", m["model"], choice=job.model or "")
             elif kind == "rate_limit_event":
                 lim = plan_limits(m)
                 if lim and lim != self.limits:
@@ -1126,7 +1132,7 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")))
+            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"))
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window

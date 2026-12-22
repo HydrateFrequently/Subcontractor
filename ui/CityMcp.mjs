@@ -111,6 +111,7 @@ function Window({ onClose }) {
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
   const api = s.api || {};
+  const model = s.connected ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   React.useEffect(() => { if (s.connected) setKey(null); }, [s.connected]);
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
@@ -127,7 +128,11 @@ function Window({ onClose }) {
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
       (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.text))),
     h("div", { className: "citymcp-row citymcp-tools" },
-      pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District")),
+      pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"),
+      model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => setModels(!models) }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null),
+    model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
+      model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
+    model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
     s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },
         act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),
@@ -156,8 +161,7 @@ function Window({ onClose }) {
           api.key ? act("Forget key", () => trigger(G, "forget")) : null)) : null,
     api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
       h("div", { className: "citymcp-row" },
-        api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null,
-        s.busy ? null : act("Change model", () => trigger(G, "model")))) : null,
+        api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null)) : null,
     s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, say("Other programs with access: " + (s.clients - 1))) : null,
     s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, say(sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
       h("div", { className: "citymcp-row" },
