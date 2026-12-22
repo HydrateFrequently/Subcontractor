@@ -18,7 +18,7 @@ namespace CityMcp
         public static volatile string Office = "none";
         /// <summary>When the office unlocks, for the player. Set when it is made.</summary>
         public static volatile string Unlocks = "the Administration tab";
-        /// <summary>Prompts that started in this game session: how big the protest will be.</summary>
+        /// <summary>Prompts sent in this city, also in earlier sessions (Crowd keeps the count per city): how big the protest is.</summary>
         public static int Signed;
 
         public static bool Open => !Required || Office == "ok";
@@ -84,7 +84,8 @@ namespace CityMcp
         }
 
         /// <summary>Protesters at a working office, for the planned crowd of real citizens: one per three contracts of this game session, at most twelve.</summary>
-        public static int Signs(int signed) => signed <= 0 ? 0 : System.Math.Min(12, (signed + 2) / 3);
+        /// <summary>How many protesters a place wants: none before the first prompt, then a crowd that one can see (8), one more per prompt, at most 24.</summary>
+        public static int Signs(int signed) => signed <= 0 ? 0 : System.Math.Min(24, 7 + signed);
 
         /// <summary>For the protesters' signs (planned: baked into the sign textures).</summary>
         public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT", "DARIO IS A MEGALOMANIAC", "WE WANT CHEAP RAM" };

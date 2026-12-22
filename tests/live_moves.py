@@ -4,7 +4,7 @@ Needs: a city with residents, traffic, zoning and buildings; a working (powered,
 Connect and Allow in the game (once per game start); a Box selection over a lived-in part of the city with junctions,
 houses and trees in it. The office part needs the player to switch the office off and on in its info panel.
 Writes every call and result to tests/live-moves-<time>.log, and the mod's own log lines (Protest, Probe) at the end.
-Run: python3 tests/live_moves.py [--no-office] [--no-protest]   (no keyboard needed: it waits for the game to show each step)"""
+Run: python3 tests/live_moves.py [--no-moves] [--no-office] [--no-protest]   (no keyboard needed: it waits for the game to show each step)"""
 import json, math, pathlib, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import call as c
@@ -79,7 +79,7 @@ hubs = sorted((n for n, l in ends.items() if len(l) >= 3 and n in nodes), key=ne
 ok("a junction with houses near it", bool(hubs), ends)
 mine = 0  # changes to take back at the end
 try:
-    if hubs:
+    if hubs and "--no-moves" not in sys.argv:
         hub = hubs[0]; p0 = nodes[hub]; say(f"     junction {hub} at {p0}, {near(hub)} buildings within 60 m")
         r = t("move_node", id=hub, x=p0[0] + 4, z=p0[1] + 3, dry_run=True)
         ok("dry run of a junction move", r.get("ok"), r); ok("  changes nothing", area()[3].get(hub) == p0)
@@ -115,8 +115,13 @@ try:
     pos = lambda e: (e["position"][0], e["position"][2]) if isinstance(e, dict) and e.get("position") else (1e9, 1e9)
     trees = rows(t("search_prefabs", category="tree", limit=3))
     h = houses[0] if houses else None
-    spot = (h["x"] + 12, h["z"] + 12) if h else None
-    r = t("place_building", prefab=trees[0]["prefab"], x=spot[0], z=spot[1]) if trees and spot else {"ok": False, "errors": ["no tree prefab or house"]}
+    spot, r = None, {"ok": False, "errors": ["no tree prefab or house"]}
+    for hh in (houses[:8] if trees else []):  # the first free place beside a house
+        for dx, dz in ((12, 12), (-12, 12), (12, -12), (-12, -12), (20, 0), (0, 20)):
+            p2 = (hh["x"] + dx, hh["z"] + dz); d = t("place_building", prefab=trees[0]["prefab"], x=p2[0], z=p2[1], dry_run=True)
+            if d.get("ok"): spot = p2; break
+        if spot: break
+    if spot: r = t("place_building", prefab=trees[0]["prefab"], x=spot[0], z=spot[1])
     tree = (r.get("created") or [None])[0]; mine += bool(r.get("ok"))
     if ok("a tree is planted beside a house", tree is not None, r):
         r = t("move_object", id=tree, x=spot[0] + 3, z=spot[1], rotation=45); mine += bool(r.get("ok"))
@@ -132,12 +137,16 @@ try:
             x, z = a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)
             g = t("get_terrain", x=x, z=z, radius=4, steps=3); hs.append((g.get("heights") or [[0, 0, 0]] * 3)[1][1])
         return hs
-    for kind in ("Combined Small Pipe", "Small Power Line", "Underground Power Cable"):
+    for kind in ("Combined Small Pipe", "Low-voltage Ground Cable", "High-voltage Ground Cable"):
         found = rows(t("search_prefabs", query=kind, limit=3)); pf = next((f["prefab"] for f in found if f["prefab"] == kind), found[0]["prefab"] if found else None)
         if not pf: ok(f"{kind}: in the game", False); continue
-        h = houses[min(1, len(houses) - 1)] if houses else None
-        if not h: break
-        a, b = (h["x"] - 30, h["z"] + 25), (h["x"] + 50, h["z"] + 25)
+        a = b = None  # the first line beside a house where the game lets it go (other pipes cross many places)
+        for hh in houses[:10]:
+            for dz in (25, -25, 40, -40):
+                a2, b2 = (hh["x"] - 30, hh["z"] + dz), (hh["x"] + 50, hh["z"] + dz)
+                if t("build_road", prefab=pf, points=[{"x": a2[0], "z": a2[1]}, {"x": b2[0], "z": b2[1]}], snap=0, dry_run=True).get("ok"): a, b = a2, b2; break
+            if a: break
+        if not ok(f"{pf}: a free line found", a is not None): continue
         before = ground_along(a, b)
         r = t("build_road", prefab=pf, points=[{"x": a[0], "z": a[1]}, {"x": b[0], "z": b[1]}], snap=0)
         if not ok(f"{pf}: built across the box", r.get("ok"), r): continue

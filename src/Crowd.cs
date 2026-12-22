@@ -15,7 +15,9 @@ using Unity.Mathematics;
 namespace CityMcp
 {
     /// <summary>
-    /// Protesters at a working Procurement Office: real cims of the city, one per three prompts of this game session, at most twelve (Contract.Signs).
+    /// Protesters at a working Procurement Office and at data centres: real cims of the city, 8 after the first prompt and one more per prompt, at
+    /// most 24 (Contract.Signs). The count is kept per city in ModsData, so a loaded city has its crowd again. They come while the agent works and
+    /// for one game hour after; while they are wanted they stay, and anyone who leaves is replaced.
     /// They are sent the way the game sends a cim to a park: a leisure trip to the office, whose forecourt is a hangaround area (Office.Forecourt).
     /// There they stand, and they are made angry, so that the game plays its own agitated moods. They go home when the game's leisure code says so.
     /// Only the game's own components are used, so a save without the mod has ordinary cims.
@@ -26,7 +28,7 @@ namespace CityMcp
         public static (float z0, float z1, float x)? Spots;
 
         private const float Every = 5f, Far = 2000f;
-        private const int PerTick = 2, ScanAtMost = 30000;
+        private const int PerTick = 6, ScanAtMost = 30000;
         /// <summary>A trip ends at the latest after this many game hours; the crowd is topped up while prompts count.</summary>
         private const float Hours = 3f;
 
@@ -54,7 +56,12 @@ namespace CityMcp
             {
                 var em = City.EM;
                 Queries(em);
-                int want = Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed));
+                Remember();
+                uint frame = City.Sys<SimulationSystem>().frameIndex;
+                if (Chat.Busy) s_LastBusy = frame;
+                // While the agent works and for a game hour after: the crowd is there for what the AI does, not for ever.
+                bool active = s_LastBusy != 0 && frame - s_LastBusy < HourFrames;
+                int want = active ? Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed)) : 0;
                 var sites = new List<(Entity e, float3 at, string what)>();
                 if (Spots != null && office != Entity.Null) sites.Add((office, at, "the office"));
                 if (DataCentres.Count > 0 && want > 0)
@@ -74,12 +81,95 @@ namespace CityMcp
                     int sent = sentTo.TryGetValue(site, out var n) ? n : 0;
                     int add = Contract.Recruit(want, sent, PerTick);
                     int added = add > 0 ? Send(em, site, pos, add) : 0;
+                    if (active) Stay(em, site, frame);
                     int there = Anger(em, site, pos, Reach(em, site) + 15f);
                     string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), standing there {there}";
                     if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
                 }
             }
             catch (Exception e) { s_Next = now + 60f; Mod.log.Warn("Protest: " + e.Message); }
+        }
+
+        private const uint HourFrames = 262144u / 24u;
+        private static uint s_LastBusy;
+        private static string s_City;
+        private static int s_Saved = -1;
+
+        /// <summary>The prompt count of the loaded city: read when a city is loaded, written when it grows. One small file, not the save.</summary>
+        private static void Remember()
+        {
+            string city = Chat.CityName ?? "";
+            string file = System.IO.Path.Combine(Config.Dir, "protests.json");
+            try
+            {
+                if (city != s_City)
+                {
+                    s_City = city; s_LastBusy = 0;
+                    var all = System.IO.File.Exists(file) ? Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(file)) : new Newtonsoft.Json.Linq.JObject();
+                    int had = (int?)all[city] ?? 0;
+                    // Prompts sent before the city was loaded (none, as a rule) count as well.
+                    s_Saved = had + System.Threading.Interlocked.Exchange(ref Contract.Signed, 0);
+                    System.Threading.Interlocked.Add(ref Contract.Signed, s_Saved);
+                    if (had > 0) Mod.log.Info($"Protest: {had} prompts in {city} before, so a crowd of {Contract.Signs(had)} once the agent works");
+                    return;
+                }
+                int now = System.Threading.Volatile.Read(ref Contract.Signed);
+                if (now == s_Saved || city == "") return;
+                var data = System.IO.File.Exists(file) ? Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(file)) : new Newtonsoft.Json.Linq.JObject();
+                data[city] = now;
+                System.IO.Directory.CreateDirectory(Config.Dir);
+                System.IO.File.WriteAllText(file, data.ToString());
+                s_Saved = now;
+            }
+            catch (Exception e) { s_Saved = System.Threading.Volatile.Read(ref Contract.Signed); Mod.log.Warn("Protest count not kept: " + e.Message); }
+        }
+
+        /// <summary>
+        /// Keeps the protesters there while they are wanted: the game's leisure code sends a cim home when its leisure is full or by chance,
+        /// after seconds at a place of the lowest kind. An empty leisure need and a later end keep them; the game's own code still ends it.
+        /// </summary>
+        private static void Stay(EntityManager em, Entity site, uint frame)
+        {
+            using (var es = s_Sent.ToEntityArray(Allocator.Temp))
+                foreach (var e in es)
+                {
+                    var l = em.GetComponentData<Leisure>(e);
+                    if (l.m_TargetAgent != site) continue;
+                    uint until = frame + HourFrames;
+                    if (l.m_LastPossibleFrame < until) { l.m_LastPossibleFrame = l.m_LastPossibleFrameSkippingWork = until; em.SetComponentData(e, l); }
+                    var c = em.GetComponentData<Citizen>(e);
+                    if (c.GetLeisureCounter() > 0) { c.SetLeisureCounter(0); em.SetComponentData(e, c); }
+                }
+        }
+
+        /// <summary>
+        /// First try for signs in hand: the angry cims who stand get a clip of their own that holds a prop, copied from a standing clip
+        /// of the game that already does. The game picks the clip whose conditions match best, so only angry standing cims use it.
+        /// This round shows whether the mechanism works with a prop the game has; the sign's own model comes next.
+        /// </summary>
+        public static void HoldWhenAngry(PrefabSystem ps)
+        {
+            try
+            {
+                var clone = typeof(object).GetMethod("MemberwiseClone", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                int styles = 0; string used = null;
+                foreach (var style in Office.AllPrefabs(ps).OfType<CharacterStyle>())
+                {
+                    var list = style.m_Animations;
+                    if (list == null) continue;
+                    bool Prop(CharacterStyle.AnimationInfo a) => a?.target != null && a.target.TryGet<CharacterProperties>(out var cp) && !string.IsNullOrEmpty(cp.m_AnimatedPropName);
+                    var pick = list.FirstOrDefault(a => Prop(a) && a.activity == ActivityType.Standing && a.state == AnimationType.Idle && a.conditions == 0)
+                        ?? list.FirstOrDefault(a => Prop(a) && a.state == AnimationType.Idle && a.conditions == 0);
+                    if (pick == null || list.Any(a => a != null && a.conditions == ActivityCondition.Angry && a.activity == pick.activity && a.state == pick.state && Prop(a))) continue;
+                    var copy = (CharacterStyle.AnimationInfo)clone.Invoke(pick, null);
+                    copy.activity = ActivityType.Standing; copy.conditions = ActivityCondition.Angry;
+                    style.m_Animations = list.Concat(new[] { copy }).ToArray();
+                    ps.UpdatePrefab(style);
+                    styles++; used = used ?? $"{pick.name} ({pick.activity} {pick.state}, prop {pick.target.name})";
+                }
+                Mod.log.Info(styles > 0 ? $"Signs, first try: angry standing cims of {styles} styles hold a prop, from {used}" : "Signs, first try: no standing clip with a prop found");
+            }
+            catch (Exception e) { Mod.log.Warn("Signs, first try failed: " + e); }
         }
 
         /// <summary>Half the diagonal of a building's lot, in metres.</summary>
@@ -173,6 +263,16 @@ namespace CityMcp
                     }
                 }
                 Mod.log.Info($"Probe: {clips.Count} prop or mood clips:\n  " + string.Join("\n  ", clips.Keys.Take(400)));
+                // The clips in which a cim holds something: their target is the prop's mesh, with the prop's name (AnimatedPrefabSystem).
+                var held = new SortedDictionary<string, int>();
+                foreach (var style in all.OfType<CharacterStyle>())
+                    foreach (var a in style.m_Animations ?? new CharacterStyle.AnimationInfo[0])
+                        if (a?.target != null && a.target.TryGet<CharacterProperties>(out var tp) && !string.IsNullOrEmpty(tp.m_AnimatedPropName))
+                        {
+                            string key = $"{tp.m_AnimatedPropName} | {a.activity} {a.state} {a.type} {a.layer} cond {a.conditions} {a.playback} | {a.name} | {a.frameCount} frames | style {style.name}";
+                            held[key] = held.TryGetValue(key, out var c) ? c + 1 : 1;
+                        }
+                Mod.log.Info($"Probe: {held.Count} clips with a prop in hand:\n  " + string.Join("\n  ", held.Keys.Take(400)));
                 var props = new List<string>();
                 foreach (var r in all.OfType<RenderPrefab>())
                 {

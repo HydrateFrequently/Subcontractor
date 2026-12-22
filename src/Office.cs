@@ -107,6 +107,7 @@ namespace CityMcp
                 Contract.Unlocks = $"the {Text("SubServices.NAME[" + tab.name + "]")} tab (milestone {Milestone(copy)})";
                 Texts();
                 if (Probe) Crowd.ProbeProps(ps);
+                if (Probe) Crowd.HoldWhenAngry(ps); // dev build only, until the signs work
 
                 string Numbers(PrefabBase p) => (p.TryGet<PlaceableObject>(out var po) ? $"cost {po.m_ConstructionCost}" : "no cost") + (p.TryGet<ServiceConsumption>(out var sc) ? $", upkeep {sc.m_Upkeep}, power {sc.m_ElectricityConsumption}" : "");
                 Mod.log.Info($"Procurement Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
