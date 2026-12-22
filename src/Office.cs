@@ -142,6 +142,16 @@ namespace CityMcp
                 // owner on 2026-12-22). In three parts, the middle one in front of the entrance with the footpath to the pavement, so that
                 // the crowd gathers there first and spreads to the sides as it grows.
                 float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f), full = w * 4f - 1.5f;
+                if (!Crowd.Citizens)
+                {
+                    // Fake protesters are placed by the mod: the lot gets no strip, no footpath and no leisure, so the office is as the game
+                    // makes it, and an office that stood before works as it is. Tight from the entrance outwards, the front row first.
+                    Crowd.Spots = (z0, z1, full);
+                    Crowd.Strips[copy.name] = (-full, full, z0, z1);
+                    Crowd.Places[copy.name] = Crowd.Grid(-full + 0.4f, full - 0.4f, z0 + 0.3f, z1 - 0.3f, new float2(0f, z1 - 0.3f), Step);
+                    Mod.log.Info($"Subcontracting Office protest place: inside its {w}x{d} lot at the front, z {z0:0.0}..{z1:0.0} m, x ±{full:0.0} m, {Crowd.Places[copy.name].Count} places {Step} m apart");
+                    return;
+                }
                 if (!Strip(ps, copy, z0, z1, -x, x)) return;
                 if (full > x + 1.5f) { Strip(ps, copy, z0, z1, -full, -x); Strip(ps, copy, z0, z1, x, full); }
                 else full = x;
@@ -169,6 +179,22 @@ namespace CityMcp
                     var sa = b.GetComponent<ObjectSubAreas>();
                     var before = sa?.m_SubAreas ?? new ObjectSubAreaInfo[0];
                     var (cx, half, z0, z1, where) = Plaza(b, before);
+                    if (!Crowd.Citizens)
+                    {
+                        // Fake protesters: the data centre stays as the game makes it. They fill its marked plaza first, tight from the
+                        // front middle; any more stand along the front of the lot in line with it, 20 m wide.
+                        var (pa, pb, p0, p1) = s_PlazaBox;
+                        float lotHalf = w * 4f, fx = math.clamp(cx, -lotHalf + 11.5f, lotHalf - 11.5f);
+                        var anchor = new float2((pa + pb) * 0.5f, p1 - 0.4f);
+                        var places = pb > pa ? Crowd.Grid(pa + 0.4f, pb - 0.4f, p0 + 0.4f, p1 - 0.4f, anchor, Step) : new List<float2>();
+                        int inPlaza = places.Count;
+                        places.AddRange(Crowd.Grid(fx - 10f, fx + 10f, z0 + 0.4f, z1 - 0.4f, anchor, Step, pb > pa ? (pa, pb, p0, p1) : ((float, float, float, float)?)null));
+                        Crowd.Places[b.name] = places;
+                        Crowd.Strips[b.name] = (math.min(pa, fx - 10f), math.max(pb, fx + 10f), math.min(p0, z0), z1);
+                        Crowd.DataCentres.Add(b);
+                        Mod.log.Info($"Data centre {b.name}: protest place {where}: {inPlaza} places in the plaza x {pa:0.0}..{pb:0.0}, z {p0:0.0}..{p1:0.0}, then {places.Count - inPlaza} along the front x {fx - 10f:0.0}..{fx + 10f:0.0}, z {z0:0.0}..{z1:0.0}; nothing of the building changed");
+                        continue;
+                    }
                     var keep = before.Where(a => a?.m_AreaPrefab == null || !a.m_AreaPrefab.TryGet<HangaroundArea>(out _)).ToArray();
                     if (sa != null) sa.m_SubAreas = keep; // a new array
                     if (!Strip(ps, b, z0, z1, cx - half, cx + half) || !Paths(b, z0, z1, cx, half))
@@ -192,6 +218,11 @@ namespace CityMcp
         /// areas that reaches furthest to the front of the lot. The strip lies at the front of that plaza, at most 8 m wide and 3 m deep.
         /// Falls back to the middle of the lot's front. The log lists the paved areas, so that a wrong choice shows.
         /// </summary>
+        /// <summary>The plaza Plaza found last (x from, x to, z from, z to), or all zero.</summary>
+        private static (float xa, float xb, float z0, float z1) s_PlazaBox;
+        /// <summary>How far apart fake protesters stand: close, as a crowd does (a cim is about 0.45 m across, a sign 0.5 m).</summary>
+        private const float Step = 0.75f;
+
         private static (float cx, float half, float z0, float z1, string where) Plaza(BuildingPrefab b, ObjectSubAreaInfo[] areas)
         {
             int d = b.m_LotDepth, w = b.m_LotWidth;
@@ -210,11 +241,13 @@ namespace CityMcp
             if (best != null && best.m_NodePositions.Max(p => p.z) > front - 12f)
             {
                 float minX = best.m_NodePositions.Min(p => p.x), maxX = best.m_NodePositions.Max(p => p.x);
+                s_PlazaBox = (minX, maxX, best.m_NodePositions.Min(p => p.z), best.m_NodePositions.Max(p => p.z));
                 float half = 4f, cx = math.clamp((minX + maxX) / 2, -lotHalf + 1.5f + half, lotHalf - 1.5f - half);
                 float z1 = front - 0.7f;
                 return (cx, half, z1 - 3f, z1, $"in line with its entrance path (x {minX:0.0}..{maxX:0.0}, z {best.m_NodePositions.Min(p => p.z):0.0}..{best.m_NodePositions.Max(p => p.z):0.0}), at the front of the lot");
             }
             float zf = front - 0.7f;
+            s_PlazaBox = default;
             return (0f, math.min(w * 4f - 1.5f, 4f), zf - 3f, zf, "at the middle of the front (no paved plaza at the front found)");
         }
 

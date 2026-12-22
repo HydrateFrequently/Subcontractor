@@ -32,7 +32,7 @@ namespace CityMcp
     /// destroys them at the end of the frame.</item>
     /// </list>
     /// At the first frames of a city, one is made and taken away again as a self-test: any FAIL turns them off until the game is started again.
-    /// config.json "fakeProtesters": false turns them off; "fakeProtestersMax" is the most there are at once (1 for the first runs).
+    /// config.json "fakeProtesters": false turns them off; "fakeProtestersMax" is the most at once at each place (up to 96).
     /// </summary>
     public static partial class Signs
     {
@@ -65,16 +65,18 @@ namespace CityMcp
         public static void FakeWant(List<(Entity site, int count)> want)
         {
             s_FakeWant.Clear();
-            int left = Math.Max(0, Mod.config.fakeProtestersMax);
+            int most = Math.Max(0, Mod.config.fakeProtestersMax);
             foreach (var (site, count) in want)
             {
-                int n = Math.Min(count, left);
+                int n = Math.Min(count, most);
                 if (n > 0) s_FakeWant[site] = n;
-                left -= n;
             }
+            s_Reconcile = true;
         }
 
         public static int FakeCount(Entity site) => s_Fakes.Count(f => f.site == site);
+        public static int FakeTotal => s_Fakes.Count;
+        private static bool s_Reconcile;
 
         private static void ForgetFakes() { s_Fakes.Clear(); s_FakeWant.Clear(); s_Test = null; s_TestStage = 0; s_Checks = 0; s_HumanWorld = null; s_HumanPrefabs.Clear(); }
 
@@ -96,6 +98,11 @@ namespace CityMcp
             if (!FakesOn) { if (s_Fakes.Count > 0) RemoveFakes(em); return; }
             if (s_TestStage != 9) { SelfTest(em); return; }
 
+            // Nothing to do in most frames: the game draws and animates them. The list is gone through when the protest says how many
+            // (every 5 s), while some are still to be made, and once a second to see that the game has not taken one away.
+            bool full = s_Fakes.Count == s_FakeWant.Values.Sum() || s_Full;
+            if (!s_Reconcile && full && s_FakeFrame % 60 != 0) { KeepSome(em); Check(em); return; }
+            s_Reconcile = false;
             // Those that are gone or no longer wanted.
             var have = new Dictionary<Entity, int>();
             for (int i = s_Fakes.Count - 1; i >= 0; i--)
@@ -114,45 +121,58 @@ namespace CityMcp
                 have[f.site] = n + 1;
             }
             // Those that are missing: one per frame.
+            bool made = false;
             foreach (var kv in s_FakeWant)
             {
                 int n = have.TryGetValue(kv.Key, out var c) ? c : 0;
                 if (n >= kv.Value) continue;
                 int slot = 0;
                 while (s_Fakes.Any(x => x.site == kv.Key && x.slot == slot)) slot++;
-                var spot = Spot(em, kv.Key, slot, Math.Max(kv.Value, slot + 1));
+                var spot = Spot(em, kv.Key, slot);
                 if (spot == null) continue;
                 var f = Spawn(em, kv.Key, spot.Value.at, spot.Value.facing, out var why);
                 if (f == null) { Fail("could not make one: " + why); return; }
                 f.slot = slot;
                 s_Fakes.Add(f);
-                Mod.log.Info($"Fake protesters: one made at site {kv.Key.Index}, at {f.at.x:0.0}, {f.at.y:0.0}, {f.at.z:0.0} ({n + 1} of {kv.Value} there)");
+                if (n == 0 || n + 1 == kv.Value) Mod.log.Info($"Fake protesters: {(n == 0 ? "the first" : "the last")} made at site {kv.Key.Index}, at {f.at.x:0.0}, {f.at.y:0.0}, {f.at.z:0.0} ({n + 1} of {kv.Value} there)");
+                made = true;
                 break;
             }
-            // The pose and the sign, the frame after a cim was made (the game sets up a new cim in its creation frame), and kept.
-            foreach (var f in s_Fakes)
-            {
-                if (s_FakeFrame - f.made < 1) continue;
-                if (!f.posed || (s_FakeFrame - f.made) % 30 == 0) Keep(em, f);
-            }
+            s_Full = !made;
+            KeepSome(em);
             Check(em);
         }
 
-        /// <summary>The place of the n-th of count protesters on a site's strip, facing the street. Null when the site has no strip.</summary>
-        private static (float3 at, quaternion facing)? Spot(EntityManager em, Entity site, int n, int count)
+        private static bool s_Full;
+
+        /// <summary>
+        /// The pose and the sign, the frame after a cim was made (the game sets up a new cim in its creation frame); after that each one is
+        /// looked at only once in 8 s or so, a few per frame, to see that it still holds its pose and its sign.
+        /// </summary>
+        private static void KeepSome(EntityManager em)
+        {
+            for (int i = 0; i < s_Fakes.Count; i++)
+            {
+                var f = s_Fakes[i];
+                if (s_FakeFrame - f.made < 1) continue;
+                if (!f.posed || (s_FakeFrame + i) % 512 == 0) Keep(em, f);
+            }
+        }
+
+        /// <summary>The place of the protester in a slot of a site (Crowd.Places: tight from the front middle outwards), facing the street.
+        /// Null when the site has no places or the slot is past the last place.</summary>
+        private static (float3 at, quaternion facing)? Spot(EntityManager em, Entity site, int slot)
         {
             if (!em.HasComponent<Transform>(site)) return null;
             var t = em.GetComponentData<Transform>(site);
             var name = City.Sys<PrefabSystem>().GetPrefab<PrefabBase>(em.GetComponentData<PrefabRef>(site))?.name;
-            if (name == null || !Crowd.Strips.TryGetValue(name, out var r)) return null;
-            float xa = r.xa + 0.6f, xb = r.xb - 0.6f;
-            float x = count <= 1 ? (xa + xb) * 0.5f : xa + (xb - xa) * n / (count - 1f);
-            // Two rows when it is crowded; each a little off the line, so that it looks like a crowd and not a queue.
-            uint h = (uint)(n * 2654435761u + (uint)site.Index * 40503u);
-            float z = math.lerp(r.z0 + 0.7f, r.z1 - 0.7f, count > 6 && n % 2 == 1 ? 0.25f : 0.7f) + ((h >> 8) % 100) / 100f * 0.4f - 0.2f;
-            var local = new float3(x, 0f, z);
-            var at = t.m_Position + math.mul(t.m_Rotation, local);
-            float turn = (((h >> 16) % 100) / 100f - 0.5f) * 0.6f; // up to 17 degrees either way
+            if (name == null || !Crowd.Places.TryGetValue(name, out var places) || slot >= places.Count) return null;
+            var p = places[slot];
+            // A little off the grid and each turned a little, so that it looks like a crowd and not a parade.
+            uint h = (uint)(slot * 2654435761u + (uint)site.Index * 40503u);
+            float jx = ((h >> 4) % 100 / 100f - 0.5f) * 0.24f, jz = ((h >> 12) % 100 / 100f - 0.5f) * 0.24f;
+            var at = t.m_Position + math.mul(t.m_Rotation, new float3(p.x + jx, 0f, p.y + jz));
+            float turn = (((h >> 20) % 100) / 100f - 0.5f) * 0.6f; // up to 17 degrees either way
             return (at, math.mul(t.m_Rotation, quaternion.RotateY(turn)));
         }
 
@@ -317,7 +337,7 @@ namespace CityMcp
                         bool gone = !em.Exists(s_Test.cim) && (s_Test.sign == Entity.Null || !em.Exists(s_Test.sign));
                         if (gone)
                         {
-                            Mod.log.Info($"Fake protesters, self-test: PASS, taken away and destroyed by the game {s_FakeFrame - s_TestAt} frames later; fake protesters are on (at most {Mod.config.fakeProtestersMax} at once)");
+                            Mod.log.Info($"Fake protesters, self-test: PASS, taken away and destroyed by the game {s_FakeFrame - s_TestAt} frames later; fake protesters are on (at most {Mod.config.fakeProtestersMax} at each place)");
                             s_Test = null; s_TestStage = 9;
                         }
                         else if (s_FakeFrame - s_TestAt > 120) Fail($"self-test: still there 120 frames after it was taken away (cim {(em.Exists(s_Test.cim) ? "there" : "gone")}, sign {(em.Exists(s_Test.sign) ? "there" : "gone")})");

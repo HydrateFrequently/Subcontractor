@@ -41,6 +41,26 @@ namespace CityMcp
         /// <summary>Each protest building's strip in its own space (x from, x to, z from, z to), by prefab name: who stands on it counts as there.</summary>
         public static readonly Dictionary<string, (float xa, float xb, float z0, float z1)> Strips = new Dictionary<string, (float, float, float, float)>();
 
+        /// <summary>
+        /// Where fake protesters stand, in each protest building's own space (x, z), by prefab name, in the order they are taken: the marked
+        /// place first, tight from its front middle outwards, then any overflow. Worked out from the building's prefab, so a building that
+        /// stood before works as it is (Office.Forecourt, Office.DataCentres).
+        /// </summary>
+        public static readonly Dictionary<string, List<float2>> Places = new Dictionary<string, List<float2>>();
+
+        /// <summary>Places on a grid in a box, sorted by distance from an anchor; those inside 'not' (if given) are left out.</summary>
+        internal static List<float2> Grid(float xa, float xb, float z0, float z1, float2 anchor, float step, (float xa, float xb, float z0, float z1)? not = null)
+        {
+            var l = new List<float2>();
+            for (float z = z1; z >= z0 - 0.001f; z -= step)
+                for (float x = xa; x <= xb + 0.001f; x += step)
+                {
+                    if (not is var (na, nb, nz0, nz1) && x >= na - step * 0.5f && x <= nb + step * 0.5f && z >= nz0 - step * 0.5f && z <= nz1 + step * 0.5f) continue;
+                    l.Add(new float2(x, z));
+                }
+            return l.OrderBy(p => math.distance(p, anchor)).ThenBy(p => p.x).ToList();
+        }
+
         /// <summary>Whether a point is on the building's strip, with a margin of a few metres. Without a known strip, within 20 m of the building.</summary>
         internal static bool OnStrip(EntityManager em, Entity building, float3 p)
         {
@@ -101,6 +121,7 @@ namespace CityMcp
                         lock (s_Now) s_Now[what] = new { place = what, wanted = want, sent = 0, held = 0, standing = Signs.FakeCount(site) };
                         if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
                     }
+                    View(em, sites, fps, now);
                     return;
                 }
                 // Held cims whose place is gone (demolished, or no longer a protest site) are let go.
@@ -124,6 +145,28 @@ namespace CityMcp
                 }
             }
             catch (Exception e) { s_Next = now + 60f; Mod.log.Warn("Protest: " + e.Message); }
+        }
+
+        private static float s_NextView;
+
+        /// <summary>
+        /// For the frame-rate cost of the crowd: every 15 s while the camera is within 300 m of a protest place, the frame rate, the camera's
+        /// place and how many fake protesters there are. Lines at the same camera place before and during a protest compare the two.
+        /// </summary>
+        private static void View(EntityManager em, List<(Entity e, float3 at, string what)> sites, float fps, float now)
+        {
+            if (now < s_NextView) return;
+            var cam = UnityEngine.Camera.main;
+            if (cam == null) return;
+            float3 c = cam.transform.position;
+            foreach (var (site, at, what) in sites)
+            {
+                float d = math.distance(c, at);
+                if (d > 300f) continue;
+                s_NextView = now + 15f;
+                Mod.log.Info($"Protest view: {fps:0} fps, camera {d:0} m from {what} at {c.x:0},{c.y:0},{c.z:0} looking {cam.transform.forward.x:0.00},{cam.transform.forward.y:0.00},{cam.transform.forward.z:0.00}; fake protesters {Signs.FakeCount(site)} there, {Signs.FakeTotal} in all");
+                return;
+            }
         }
 
         private const uint HourFrames = 262144u / 24u;

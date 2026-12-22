@@ -24,8 +24,8 @@ namespace CityMcp
         public bool signs = true;
         /// <summary>Fake protesters (FakeCims): the game's own cims, holding our signs, outside the simulation. False turns them off.</summary>
         public bool fakeProtesters = true;
-        /// <summary>The most fake protesters at once, over all protest places.</summary>
-        public int fakeProtestersMax = 1;
+        /// <summary>The most fake protesters at once at each protest place (the protest wants 8 per prompt, up to 96).</summary>
+        public int fakeProtestersMax = 96;
         /// <summary>The AI's cost is paid from the city's money.</summary>
         public bool hardmode = false;
         /// <summary>City money per US cent of AI cost.</summary>
@@ -59,7 +59,7 @@ namespace CityMcp
             c.frameBudgetMs = c.frameBudgetMs >= 0.1f && c.frameBudgetMs <= 50f ? c.frameBudgetMs : 2f; // also replaces NaN
             c.hardmodeRate = Math.Min(Math.Max(0, c.hardmodeRate), 10000000);
             c.backupIdleMinutes = Math.Max(1, c.backupIdleMinutes);
-            c.fakeProtestersMax = Math.Min(Math.Max(0, c.fakeProtestersMax), 48);
+            c.fakeProtestersMax = Math.Min(Math.Max(0, c.fakeProtestersMax), 96);
             if (!(c.spendLimitUsd >= 0 && c.spendLimitUsd <= 1000)) c.spendLimitUsd = 2; // also replaces NaN
             c.model = Models.Find(c.model).id;
             c.openAiModel = (c.openAiModel ?? "").Trim(); c.localModel = c.localModel ?? "";

@@ -84,8 +84,8 @@ namespace CityMcp
         }
 
         /// <summary>Protesters at a working office, for the planned crowd of real citizens: one per three contracts of this game session, at most twelve.</summary>
-        /// <summary>How many protesters a place wants: none before the first prompt, then a crowd that one can see (8), one more per prompt, at most 24.</summary>
-        public static int Signs(int signed) => signed <= 0 ? 0 : System.Math.Min(24, 7 + signed);
+        /// <summary>How many protesters a place wants: none before the first prompt, then 8, 8 more per prompt, at most 96 (owner, 2026-12-22).</summary>
+        public static int Signs(int signed) => signed <= 0 ? 0 : (int)System.Math.Min(96L, 8L * signed);
 
         /// <summary>For the protesters' signs (planned: baked into the sign textures).</summary>
         public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT", "DARIO IS A MEGALOMANIAC", "WE WANT CHEAP RAM" };
