@@ -87,7 +87,7 @@ namespace CityMcp
             T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
             T("move_object", true, "Move a tree or prop (not a building) to x,z, optionally with a new rotation. Works like the game's own move: a tree keeps its age, and the cost is the game's moving fee, at most the price of a new one.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveObject),
-            T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
+            T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. As in the game, zoning along a moved road is laid out again, so zoned buildings next to it can go; the result warns of them, and undo does not bring them back. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
             T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
             T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
             T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
@@ -603,6 +603,33 @@ namespace CityMcp
             return await Build(op);
         }
 
+        /// <summary>
+        /// Pipes and cables lie a fixed depth under the points, and straight between them. Over a dip, such as a river, the line came
+        /// out of the ground and the game lifted the ground up to it, so the river was dammed (seen in the game on 2026-12-22). More
+        /// points, at most 40 m apart, keep it under the ground as it goes.
+        /// </summary>
+        internal static JObject[] Follow(JObject[] pts)
+        {
+            const float most = 40f;
+            var r = new List<JObject> { pts[0] };
+            for (int i = 1; i < pts.Length; i++)
+            {
+                JObject from = pts[i - 1], to = pts[i];
+                if (from["entity"] == null && to["entity"] == null && to["cx"] == null && from["x"] != null && to["x"] != null)
+                {
+                    var p = Fmt.Pos(from); var q = Fmt.Pos(to);
+                    int n = (int)math.ceil(math.distance(p, q) / most);
+                    for (int k = 1; k < n; k++)
+                    {
+                        var m = math.lerp(p, q, k / (float)n);
+                        r.Add(new JObject { ["x"] = m.x, ["z"] = m.y });
+                    }
+                }
+                r.Add(to);
+            }
+            return r.ToArray();
+        }
+
         private static async Task<object> BuildRoad(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
@@ -610,6 +637,8 @@ namespace CityMcp
             if (pts == null || pts.Length < 2 || pts.Length > 50) throw new ToolError("\"points\" needs 2 to 50 points.");
             float snap = math.clamp(Fmt.F(a, "snap", 10f), 0f, 50f);
             var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
+            if (await MainThreadSystem.City(() => City.Underground(prefab))) pts = Follow(pts);
+            if (pts.Length > 200) throw new ToolError("Too long in one call: build it in parts.");
             if (!dry) await Saves.BeforeWrite();
 
             ControlPoint P(JObject p)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Colossal.Localization;
+using Colossal.Mathematics;
 using Game.Buildings;
 using Game.Agents;
 using Game.Common;
@@ -97,7 +98,9 @@ namespace CityMcp
                 var unlock = copy.AddComponent<Unlockable>();
                 unlock.m_IgnoreDependencies = true;
                 unlock.m_RequireAll = new PrefabBase[] { tab, service };
-                Forecourt(ps, copy); // for the protesters; the office works without it
+                // A standing area is cut off unless footpaths cross it: alone, every lane end of the strip showed "No Pedestrian Access"
+                // (18 of them, seen in the game on 2026-12-22). So the forecourt comes with its footpaths.
+                if (ForecourtWithPaths) Forecourt(ps, copy);
                 if (!ps.AddPrefab(copy)) throw new Exception("the game did not take the new building");
                 s_Prefab = copy;
                 s_Gate = atHall;
@@ -130,6 +133,7 @@ namespace CityMcp
                 int d = copy.m_LotDepth, w = copy.m_LotWidth;
                 float z1 = d * 4f - 0.7f, z0 = z1 - 4.5f, x = w * 4f - 1.5f;
                 if (!Strip(ps, copy, z0, z1, x)) return;
+                if (!Paths(copy, z0, z1, x)) { Mod.log.Warn("Procurement Office forecourt: no footpath found, so no protesters"); return; }
                 Crowd.Spots = (z0, z1, x);
                 Mod.log.Info($"Procurement Office forecourt: inside its {w}x{d} lot at the front, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
             }
@@ -137,9 +141,8 @@ namespace CityMcp
         }
 
         /// <summary>
-        /// The game's own data centre (ServerFarm01) gets protesters too, as the owner chose: a standing strip at the front of its lot,
-        /// inside the lot as it is, so that no placed one grows into its neighbours. Only the prefab in memory changes; a save keeps the
-        /// area of each one built with the mod, and without the mod that area does nothing.
+        /// The game's own data centre (ServerFarm01) gets protesters too, as the owner chose. They stand in its own standing areas, which
+        /// lie on its footpaths; it only gets the game's leisure component. A data centre without such areas gets no protest.
         /// </summary>
         public static void DataCentres(PrefabSystem ps)
         {
@@ -158,9 +161,9 @@ namespace CityMcp
                     }
                     else
                     {
-                        float z1 = d * 4f - 0.8f, z0 = z1 - 5f, x = w * 4f - 2f;
-                        if (!Strip(ps, b, z0, z1, x)) return;
-                        Mod.log.Info($"Data centre {b.name}: protest strip at the front of its {w}x{d} lot, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                        // A strip of our own would be cut off from the paths, as at the office: no protest here.
+                        Mod.log.Info($"Data centre {b.name}: no standing areas of its own, so no protesters there");
+                        continue;
                     }
                     ps.UpdatePrefab(b);
                     Crowd.DataCentres.Add(b);
@@ -204,6 +207,37 @@ namespace CityMcp
             return true;
         }
 
+        private static NetPrefab s_Path;
+
+        /// <summary>
+        /// A standing area only joins the footpaths that cross it. So the forecourt gets a footpath along it and one to the front of the
+        /// lot, where the game joins a building's paths to the pavement, as in parks. The path is the kind that parks use.
+        /// </summary>
+        private static bool Paths(BuildingPrefab b, float z0, float z1, float x)
+        {
+            if (s_Path == null)
+                foreach (var p in AllPrefabs(City.Sys<PrefabSystem>()).OfType<BuildingPrefab>())
+                {
+                    if (!p.TryGet<ObjectSubNets>(out var nets) || nets.m_SubNets == null) continue;
+                    var n = nets.m_SubNets.FirstOrDefault(i => i?.m_NetPrefab is PathwayPrefab);
+                    if (n == null) continue;
+                    s_Path = n.m_NetPrefab; Mod.log.Info($"Protest forecourt: footpath {s_Path.name}, seen in {p.name}");
+                    break;
+                }
+            if (s_Path == null) return false;
+            float zm = (z0 + z1) * 0.5f, front = z1 + 0.7f;
+            ObjectSubNetInfo Line(float3 a, float3 d, int i, int j) => new ObjectSubNetInfo { m_NetPrefab = s_Path, m_BezierCurve = new Bezier4x3(a, math.lerp(a, d, 1f / 3f), math.lerp(a, d, 2f / 3f), d), m_NodeIndex = new int2(i, j) };
+            var mid = new float3(0, 0, zm);
+            var nets2 = b.GetComponent<ObjectSubNets>() ?? b.AddComponent<ObjectSubNets>();
+            var list = (nets2.m_SubNets ?? new ObjectSubNetInfo[0]).ToList(); // a new array: the building it was copied from keeps its own
+            int k = list.Count == 0 ? 0 : list.Max(i => math.cmax(i.m_NodeIndex)) + 1;
+            list.Add(Line(new float3(-x + 1f, 0, zm), mid, k, k + 1));
+            list.Add(Line(mid, new float3(x - 1f, 0, zm), k + 1, k + 2));
+            list.Add(Line(mid, new float3(0, 0, front), k + 1, k + 3));
+            nets2.m_SubNets = list.ToArray();
+            return true;
+        }
+
         /// <summary>Every prefab the game has. The list is not public, so it is read by name; empty when that fails.</summary>
         public static List<PrefabBase> AllPrefabs(PrefabSystem ps)
         {
@@ -213,6 +247,8 @@ namespace CityMcp
 
         /// <summary>Dev build: write what the game's hand props are made of to the log, once at start. Turn off before release.</summary>
         public const bool Probe = true;
+        /// <summary>The forecourt with its own footpaths. False: no forecourt and no protest at the office.</summary>
+        private const bool ForecourtWithPaths = true;
 
         /// <summary>Each toolbar tab that holds one of the game's service buildings, with its service and the milestone that opens both.</summary>
         private static List<KeyValuePair<Tuple<UIAssetCategoryPrefab, ServicePrefab>, int>> Tabs(PrefabSystem ps)

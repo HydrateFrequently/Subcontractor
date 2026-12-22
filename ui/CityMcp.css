@@ -1,7 +1,7 @@
 @font-face { font-family: "CityMcp Mono"; src: url("CityMcpMono.ttf"); }
 .citymcp-plainbutton { pointer-events: auto; padding: 8rem 14rem; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.9); color: #fff; font-size: 14rem; }
 .citymcp-plainbutton:hover { background-color: rgba(56, 74, 110, 0.95); }
-.citymcp-window { font-family: "CityMcp Mono", var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); width: 460rem; height: 480rem; pointer-events: auto; display: flex; flex-direction: column; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.94); color: #fff; font-size: 12rem; }
+.citymcp-window { font-family: "CityMcp Mono", var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); width: 460rem; height: 480rem; pointer-events: auto; display: flex; flex-direction: column; border-radius: 4rem; background-color: rgb(24, 33, 51); color: #fff; font-size: 12rem; }
 .citymcp-head { cursor: move; display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8rem 12rem; background-color: rgba(0, 0, 0, 0.25); }
 .citymcp-act { flex: 0 0 auto; white-space: nowrap; padding: 2rem 8rem; margin-left: 6rem; opacity: 0.75; }
 .citymcp-act:hover { opacity: 1; }
@@ -35,7 +35,7 @@
 .citymcp-head, .citymcp-sel, .citymcp-next, .citymcp-pair, .citymcp-tools, .citymcp-status { box-sizing: border-box; width: 100%; min-width: 0; flex-shrink: 0; }
 .citymcp-row .citymcp-row { flex: 0 0 auto; }
 .citymcp-usage { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; min-width: 0; flex-shrink: 0; padding: 0 12rem 6rem 12rem; opacity: 0.7; }
-.citymcp-limit { align-items: center; margin-top: 3rem; }
+.citymcp-limit, .citymcp-tokens { align-items: center; margin-top: 3rem; }
 .citymcp-limit-name { flex: 0 0 auto; width: 22rem; }
 .citymcp-bar { flex: 0 0 auto; width: 160rem; height: 5rem; margin-right: 8rem; border-radius: 3rem; background-color: rgba(255, 255, 255, 0.15); }
 .citymcp-fill { height: 100%; border-radius: 3rem; background-color: #59ccff; }

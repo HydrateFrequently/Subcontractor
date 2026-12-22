@@ -31,17 +31,26 @@ def entries(data):
 
 
 def about(path):
-    """(title, folder) of one conversation, or None when nobody typed anything in it."""
+    """(title, folder, last) of one conversation, or None when nobody typed anything in it. The title is the one Claude Code gave it, or
+    its summary, or else the first message; last is the latest message the person typed (from the end of the file)."""
     size = path.stat().st_size
     with open(path, "rb") as f:
         head = f.read(HEAD)
         f.seek(max(0, size - TAIL))
         tail = f.read() if size > HEAD else b""
-    title = first = folder = ""
+    title = first = folder = last = summary = ""
     for o in entries(head + b"\n" + tail):
         for k in ("customTitle", "aiTitle"):
             if type(o.get(k)) is str and (k == "customTitle" or not title):
                 title = words(o[k]) or title
+        if o.get("type") == "summary" and type(o.get("summary")) is str:
+            summary = words(o["summary"]) or summary
+        if o.get("type") == "user" and not o.get("isMeta") and not o.get("isSidechain") and type(o.get("message")) is dict:
+            m = o["message"].get("content")
+            if type(m) is list:
+                m = " ".join(x["text"] for x in m if type(x) is dict and x.get("type") == "text" and type(x.get("text")) is str)
+            if type(m) is str and words(m):
+                last = words(m)
         if o.get("type") != "user" or first or o.get("isMeta") or o.get("isSidechain") or type(o.get("message")) is not dict:
             continue
         c = o["message"].get("content")
@@ -53,7 +62,7 @@ def about(path):
                 if Path(tempfile.gettempdir()) in Path(o["cwd"]).parents:
                     return None  # a program's own, not one that the player would look for
                 folder = words(re.split(r"[\\/]", o["cwd"].rstrip("\\/"))[-1])
-    return ((title or first)[:120], folder[:60]) if first else None
+    return ((title or summary or first)[:120], folder[:60], last[:160] if last != first or title or summary else "") if first else None
 
 
 def newest():
@@ -75,7 +84,7 @@ def newest():
         except OSError:
             a = None
         if a:
-            out.append({"id": f.stem, "title": a[0], "folder": a[1], "at": int(at)})
+            out.append({"id": f.stem, "title": a[0], "folder": a[1], "last": a[2], "at": int(at)})
         if len(out) == MOST:
             break
     return out

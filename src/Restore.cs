@@ -112,7 +112,7 @@ namespace CityMcp
             var curvesNow = curvesBefore.Keys.Where(Alive).ToDictionary(e => e, e => EM.GetComponentData<Curve>(e).m_Bezier);
             if (nodesNow.Count != nodesBefore.Count || curvesNow.Count != curvesBefore.Count) { Undo.Lost(entry, "road changes that could not be noted", 1); return; }
             bool theirs = false;
-            Undo.Add(entry, "road shape restored", async () =>
+            Undo.Add(entry, "road shape restored (buildings and zoning that the move took away are not put back)", async () =>
             {
                 theirs = false;
                 var r = await Run(new BuildOp

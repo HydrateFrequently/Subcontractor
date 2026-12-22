@@ -289,6 +289,8 @@ namespace CityMcp
                 if (em.HasComponent<Edge>(e)) return AtEdge(e, math.saturate(t));
                 throw new ToolError($"{entity} is not a road segment or node.");
             }
+            // As the game's own tool does (NetToolSystem.FixElevation): within the net's height range, so pipes and cables are 10 m down.
+            if (em.HasComponent<PlaceableNetData>(netPrefab)) elevation = MathUtils.Clamp(elevation, em.GetComponentData<PlaceableNetData>(netPrefab).m_ElevationRange);
             if (snap > 0f)
             {
                 if (!em.HasComponent<NetData>(netPrefab)) throw new ToolError("This prefab cannot be built as a network.");
@@ -324,6 +326,12 @@ namespace CityMcp
             float y = Ground(xz);
             if (elevation > 0f) y += math.max(0f, WaterDepth(xz));
             return Point(new float3(xz.x, y + elevation, xz.y), elevation);
+        }
+
+        /// <summary>Pipes and underground cables: nets that are always under the ground.</summary>
+        public static bool Underground(Entity netPrefab)
+        {
+            return EM.HasComponent<PlaceableNetData>(netPrefab) && EM.GetComponentData<PlaceableNetData>(netPrefab).m_ElevationRange.max < 0f;
         }
 
         private static ControlPoint Point(float3 p, float elevation) => new ControlPoint

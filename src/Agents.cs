@@ -13,7 +13,7 @@ namespace CityMcp
     public static class Agents
     {
         private const int MaxList = 40, MaxTitle = 120;
-        public sealed class Talk { public string id, title, folder; public long at; public bool codex; }
+        public sealed class Talk { public string id, title, folder, last; public long at; public bool codex; }
         private static readonly object s_Lock = new object();
         private static List<Talk> s_List = new List<Talk>();
         private static string s_Who = ""; // app: the Subcontractor app. session: an open Claude Code session that joined. codex: the same with Codex. Empty: nobody, or an older app
@@ -75,7 +75,7 @@ namespace CityMcp
             if (e["list"] is JArray a)
                 foreach (var x in a.OfType<JObject>().Take(MaxList))
                     if (Guid.TryParseExact(Json.Str(x["id"]), "D", out _) && x["at"]?.Type == JTokenType.Integer && x["at"] is JValue v && v.Value is long at)
-                        list.Add(new Talk { id = Json.Str(x["id"]), title = Line(Json.Str(x["title"])), folder = Line(Json.Str(x["folder"])), at = at, codex = Json.Str(x["by"]) == "codex" });
+                        list.Add(new Talk { id = Json.Str(x["id"]), title = Line(Json.Str(x["title"])), folder = Line(Json.Str(x["folder"])), last = Line(Json.Str(x["last"]) ?? ""), at = at, codex = Json.Str(x["by"]) == "codex" });
             lock (s_Lock) { s_List = list; s_Loading = false; s_Join = Line(Json.Str(e["join"]), 600); }
         }
 

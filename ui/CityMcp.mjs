@@ -42,7 +42,8 @@ function inline(t, key) {
   if (at < t.length) out.push(t.slice(at));
   return out;
 }
-const md = (text) => text.split("\n").map((line, n) => {
+// Blank lines at the ends are dropped and runs of them become one: with pre-wrap each would be an empty line in the chat.
+const md = (text) => text.replace(/^\s*\n|\s+$/g, "").replace(/\n[ \t]*(\n[ \t]*)+\n/g, "\n\n").split("\n").map((line, n) => {
   const head = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
   const item = /^(\s*)[-*+]\s+(.*)$/.exec(line);
   const body = head ? h("span", { className: "citymcp-b" }, inline(head[1], n)) : item ? [item[1] + "\u2022 ", inline(item[2], n)] : /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) ? "" : inline(line, n);
@@ -60,7 +61,8 @@ function Usage({ u, plan }) {
   // A window whose reset has passed is old news: hidden, not guessed.
   const limits = plan ? (u.limits || []).filter((l) => l.resets * 1000 > Date.now()) : [];
   return h("div", { className: "citymcp-usage" },
-    u.session ? say((u.input || u.output ? "Prompt " + short(u.input) + " in · " + short(u.output) + " out · " : "") + "session " + short(u.session)) : null,
+    // In a row like the others: alone in the column, the text got no height in the game's browser and was drawn over the bar below.
+    u.session ? h("div", { className: "citymcp-row citymcp-tokens" }, say((u.input || u.output ? "Prompt " + short(u.input) + " in · " + short(u.output) + " out · " : "") + "session " + short(u.session))) : null,
     limits.map((l) => h("div", { key: l.name, className: "citymcp-row citymcp-limit" },
       h("div", { className: "citymcp-limit-name" }, l.name),
       h("div", { className: "citymcp-bar" }, h("div", { className: "citymcp-fill" + (l.used >= 90 ? " citymcp-high" : l.used >= 75 ? " citymcp-mid" : ""), style: { width: Math.min(100, l.used) + "%" } })),
@@ -162,10 +164,11 @@ function Agents({ a, act, busy, onDone }) {
       a.hasCodex ? row("codex", "New agent: Codex (experimental)", "OpenAI's agent, with your ChatGPT plan. It was never tested with OpenAI's real service. Please report problems at " + REPORT + ".")
         : h("div", { className: "citymcp-msg citymcp-old" }, "With a ChatGPT plan (experimental): install OpenAI's Codex, run codex login in a terminal, and open the Subcontractor app again."),
       a.now && !a.list.some((t) => t.id === a.now) ? row(a.now, a.name, "") : null,
-      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier " + [claude && "Claude Code", a.hasCodex && "Codex"].filter(Boolean).join(" or ") + " conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
-      a.list.length ? a.list.map((t) => row(t.id, t.title, (t.codex ? "Codex, " : "") + (t.folder ? t.folder + ", " : "") + day(t.at)))
+      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or continue in a copy of an earlier " + [claude && "Claude Code", a.hasCodex && "Codex"].filter(Boolean).join(" or ") + " conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
+      a.list.length ? a.list.map((t) => row(t.id, t.title, (t.codex ? "Codex, " : "") + (t.folder ? t.folder + ", " : "") + "last used " + day(t.at) + (t.last ? ". Last message: " + t.last : "")))
         : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
-    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code or Codex session that is open now."), act("How", () => setHow(true))) : null);
+    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code or Codex session that is open now: that one answers here itself."), act("How", () => setHow(true))) : null,
+    h("div", { className: "citymcp-row citymcp-sel" }, say("Let in a test or Claude Code in a terminal as well, besides this chat. It does not answer here."), act("Connect another", () => trigger(G, "connect"))));
 }
 
 // Not in the window's state: closing the window or opening a menu must not lose the text.
@@ -298,7 +301,7 @@ function Window({ onClose }) {
         h("input", { className: "citymcp-input citymcp-key citymcp-url", autoFocus: true, value: url, maxLength: 200, placeholder: "http://127.0.0.1:11434", onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") urlDone(); } }),
         h("div", { className: "citymcp-row" }, act("Connect", urlDone), act("Cancel", () => setUrl(null))))
       : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Connecting..."))
-      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude or ChatGPT plan, use an API key, or a model on your own computer."),
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal used the city in the last 10 minutes. To chat here, open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude or ChatGPT plan, use an API key, or a model on your own computer."),
         h("div", { className: "citymcp-col" },
           act(s.clients ? "Connect chat" : "Connect app", () => trigger(G, "connect")),
           keys.map((k) => h("div", { key: k, className: "citymcp-row" }, act("Use " + maker[k] + " key" + (k === "openai" ? " (experimental)" : ""), () => trigger(G, "api", k)), act("Forget", () => trigger(G, "forget", k)))),
@@ -308,7 +311,7 @@ function Window({ onClose }) {
       h("div", { className: "citymcp-row" },
         api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null)) : null,
     // A second program (a test, Claude Code in a terminal) also needs Connect: without this row it could only pair while the chat was not connected.
-    s.connected && !s.digits && !s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients > 1 ? "Other programs with access: " + (s.clients - 1) : "No other programs have access."), act("Connect another", () => trigger(G, "connect"))) : null,
+    s.connected && s.clients > 1 && !s.digits && !s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say("Other programs that used the city in the last 10 minutes: " + (s.clients - 1)), act("Connect another", () => trigger(G, "connect"))) : null,
     s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, say(sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
       h("div", { className: "citymcp-row" },
         sure ? act("Yes, load", () => { setSure(""); trigger(G, "restore", sure); }) : act("Restore backup", () => setSure(s.backup)),

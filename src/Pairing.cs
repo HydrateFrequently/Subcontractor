@@ -66,6 +66,9 @@ namespace CityMcp
 
         /// <summary>Number of clients that can use the tools now, the chat bridge included.</summary>
         public static int Clients { get { lock (s_Lock) return s_Sessions.Count; } }
+        /// <summary>For the window: programs that called in the last ten minutes. A program that quit stays allowed until it idles out,
+        /// and counting it showed "connected" for an app that was closed (seen in the game on 2026-12-22).</summary>
+        public static int Active { get { lock (s_Lock) return s_Sessions.Count(x => Now - x.used < 600); } }
 
         private static byte[] Random(int n)
         {

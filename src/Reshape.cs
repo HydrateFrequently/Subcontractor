@@ -75,7 +75,34 @@ namespace CityMcp
             var op = await MainThreadSystem.City(make);
             op.prepare = Check;
             op.dryRun = dry;
-            return await Tools.Build(op);
+            var risk = await MainThreadSystem.City(() => AtRisk(op));
+            var r = await Tools.Build(op);
+            if (risk != null && r != null && (r.ok || dry)) (r.warnings ?? (r.warnings = new List<string>())).Add(risk);
+            return r;
+        }
+
+        /// <summary>
+        /// As in the game itself: zoning lies in cells along a road, and when the road moves, its cells are laid out again, so zoning
+        /// and the zoned buildings on it can go. The owner chose to allow that, and to have it said before and after.
+        /// </summary>
+        internal static string AtRisk(BuildOp op)
+        {
+            int houses = 0, cells = 0;
+            foreach (var e in Segments(op))
+            {
+                if (!EM.Exists(e)) continue;
+                if (EM.HasBuffer<Game.Buildings.ConnectedBuilding>(e))
+                    foreach (var c in EM.GetBuffer<Game.Buildings.ConnectedBuilding>(e, true))
+                        if (EM.HasComponent<PrefabRef>(c.m_Building) && EM.HasComponent<SpawnableBuildingData>(EM.GetComponentData<PrefabRef>(c.m_Building).m_Prefab)) houses++;
+                if (EM.HasBuffer<Game.Zones.SubBlock>(e))
+                    foreach (var b in EM.GetBuffer<Game.Zones.SubBlock>(e, true))
+                        if (EM.HasBuffer<Game.Zones.Cell>(b.m_SubBlock))
+                            foreach (var cell in EM.GetBuffer<Game.Zones.Cell>(b.m_SubBlock, true))
+                                if ((cell.m_State & Game.Zones.CellFlags.Visible) != 0 && cell.m_Zone.m_Index != 0) cells++;
+            }
+            if (houses == 0 && cells == 0) return null;
+            return $"The moved roads carry {cells} zoned cells and {houses} zoned buildings. As in the game itself, moving a road lays out its zoning cells again: " +
+                "zoning and zoned buildings next to it can be lost, and undo puts back only the road, not them. Tell the player before you move it.";
         }
 
         /// <summary>The new place of a node: same height above the ground as now, so bridges stay bridges.</summary>

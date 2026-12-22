@@ -5,6 +5,8 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("b", pathlib.Path(__file__).parent.parent / "bridge/citymcp_bridge.py"); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 game = None
 def connect():
+    import os
+    if os.environ.get("CITYMCP_SESSION"): return  # tests/session.py holds the connection
     global game
     b.harden(); p = b.config_path(); game = b.Game(json.loads(p.read_text())["port"] if p else 8642); game.wait_for_player(b.Tell(), first=True)
 def via_session(name, args, out):
