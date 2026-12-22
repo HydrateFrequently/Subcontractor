@@ -1,13 +1,15 @@
-"""Tests the app with Python for Windows in Wine, with the stand-in game. A first check only: it does not replace a real Windows PC.
+"""Tests the app with Python for Windows in Wine, or on a real Windows (.github/workflows/windows.yml), with the stand-in game. A first check only: it does not replace a real Windows PC.
 tests/test_windows.sh runs it on an invisible screen.    python3 tests/test_windows.py stub.exe python-folder [folder for pictures]"""
 import json, os, pathlib, shutil, socket, subprocess, sys, time
+# NATIVE: on a real Windows (GitHub's windows-latest), with the Python that runs this file and no Wine.
+NATIVE = sys.platform == "win32"
 here = pathlib.Path(__file__).resolve().parent; py = pathlib.Path(sys.argv[2]).resolve(); shots = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
-home = next(p for p in (pathlib.Path(os.environ["WINEPREFIX"]) / "drive_c/users").iterdir() if p.name != "Public"); bad = 0
+home = pathlib.Path(os.environ["USERPROFILE"]) if NATIVE else next(p for p in (pathlib.Path(os.environ["WINEPREFIX"]) / "drive_c/users").iterdir() if p.name != "Public"); bad = 0
 data = home / "AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/CityMcp"; shutil.rmtree(data, ignore_errors=True); app = data / "app"; app.mkdir(parents=True)
 for f in ("citymcp_bridge.py", "codex.py", "conversations.py", "join.py", "window.py", "Subcontractor.pyw", "subcontractor.svg"): shutil.copy(here.parent / "bridge" / f, app)
 h = socket.socket(); h.bind(("127.0.0.1", 0)); port = h.getsockname()[1]; h.close(); (data / "config.json").write_text(json.dumps({"port": port}))
 npm = home / "AppData/Roaming/npm"; npm.mkdir(parents=True, exist_ok=True); log = npm / "log"; log.unlink(missing_ok=True); beat = npm / "beat"
-win = lambda p: "Z:" + str(p).replace("/", "\\")
+win = (lambda p: str(p)) if NATIVE else (lambda p: "Z:" + str(p).replace("/", "\\"))
 (npm / "claude.cmd").write_bytes(f'@ECHO off\r\n"{win(py / "python.exe")}" -I "%~dp0\\fake.py" %*\r\n'.encode())
 (npm / "fake.py").write_text('''import sys, json, time, ctypes, threading, pathlib
 d = pathlib.Path(__file__).parent; out = lambda o: print(json.dumps(o), flush=True)
@@ -44,8 +46,8 @@ for line in sys.stdin:
     if q == "exit": [u.PostMessageW(tray, 0x100, k, 0) for k in (0x28, 0x28, 0x0D)]
     print(json.dumps({"tray": bool(tray), "menu": any(x["class"] == "#32768" and x["visible"] for x in children(None)), "open": [x for x in tops if x["visible"]], "buttons": sorted((b["rect"] for x in tops if x["visible"] for b in children(x["h"]) if b["class"] == "Button" and b["visible"]), key=lambda r: r[0])}), flush=True)
 ''')
-srv = subprocess.Popen(["mono", sys.argv[1], str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); srv.stdout.readline()
-eyes = subprocess.Popen(["wine", str(py / "python.exe"), "-I", win(npm / "look.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+srv = subprocess.Popen(([] if NATIVE else ["mono"]) + [sys.argv[1], str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); srv.stdout.readline()
+eyes = subprocess.Popen(([] if NATIVE else ["wine"]) + [str(py / "python.exe"), "-I", win(npm / "look.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def ok(name, good, extra=""):
     global bad; bad += not good; print(("ok   " if good else "FAIL ") + name, "" if good else extra, flush=True)
 def ask(p, s): p.stdin.write(s + "\n"); p.stdin.flush(); return json.loads(p.stdout.readline())
@@ -54,9 +56,9 @@ def until(f, sec=15):
     end = time.time() + sec
     while not (x := f()) and time.time() < end: time.sleep(0.05)
     return x
-def start(*args, exe="pythonw.exe", file="Subcontractor.pyw"): return subprocess.Popen(["wine", str(py / exe), win(app / file), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+def start(*args, exe="pythonw.exe", file="Subcontractor.pyw"): return subprocess.Popen(([] if NATIVE else ["wine"]) + [str(py / exe), win(app / file), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 def shot(name):
-    if not shots: return
+    if not shots or NATIVE: return
     time.sleep(0.5); w = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Subcontractor$"], capture_output=True, text=True).stdout.split()
     if w: subprocess.run(["import", "-silent", "-window", w[-1], str(shots / (name + ".png"))], timeout=10)
 def press(n):
@@ -87,5 +89,5 @@ try:
 finally:
     for x in (p, eyes, srv):
         if x and x.poll() is None: x.kill()
-    subprocess.run(["wineserver", "-k"])
+    if not NATIVE: subprocess.run(["wineserver", "-k"])
 print("failures:", bad); sys.exit(bool(bad))

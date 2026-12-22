@@ -1,0 +1,37 @@
+# The app on a real Windows: tray icon, window, pairing, Stop, Exit, with Windows' own Python and a stand-in for the game
+# (tests/Stub.cs). The mod inside the game is not tested here: that needs the game.
+name: Windows app
+on:
+  push:
+    branches: [wip-0.3.0, main]
+    paths: [bridge/**, tests/test_windows.py, tests/Stub.cs, src/**, .github/workflows/windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the stand-in game
+        shell: pwsh
+        run: |
+          nuget install Newtonsoft.Json -Version 13.0.3 -OutputDirectory pkgs | Out-Null
+          $json = "pkgs/Newtonsoft.Json.13.0.3/lib/net45/Newtonsoft.Json.dll"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $csc = Join-Path $vs "MSBuild\Current\Bin\Roslyn\csc.exe"
+          $facade = Get-ChildItem "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.*\Facades\netstandard.dll" | Sort-Object FullName | Select-Object -Last 1
+          New-Item -ItemType Directory -Force stub | Out-Null
+          Copy-Item $json stub/
+          $src = "HttpServer,Mcp,Chat,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Agents,Models,Rules".Split(",") | ForEach-Object { "src/$_.cs" }
+          & $csc -nologo -langversion:latest -unsafe -nowarn:0649,1701,1702 -out:stub/stub.exe "-r:$json" -r:System.Numerics.dll -r:System.Net.Http.dll "-r:$($facade.FullName)" tests/Stub.cs @src
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Test the app
+        shell: pwsh
+        run: |
+          $py = Split-Path (Get-Command python).Source
+          python tests/test_windows.py stub/stub.exe $py
