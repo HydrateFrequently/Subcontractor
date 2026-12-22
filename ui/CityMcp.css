@@ -40,3 +40,6 @@
 .citymcp-fill { height: 100%; border-radius: 3rem; background-color: #59ccff; }
 .citymcp-mid { background-color: #ffd479; }
 .citymcp-high { background-color: #ff9d8a; }
+.citymcp-b { font-weight: bold; }
+.citymcp-i { font-style: italic; }
+.citymcp-code { background-color: rgba(255, 255, 255, 0.1); border-radius: 2rem; padding: 0 2rem; }

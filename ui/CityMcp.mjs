@@ -25,6 +25,29 @@ function useShown() {
 // Text beside buttons. It wraps and gives way, so that the buttons stay inside the window: the game's browser does not shrink text by itself.
 const say = (t) => h("div", { className: "citymcp-text" }, t);
 
+// The agent writes markdown; the window shows the plain kinds of it: **bold**, *italic*, `code`, lists and headings. Nothing else is read as markup.
+function inline(t, key) {
+  const out = []; const re = /\*\*([^*\n]+)\*\*|__([^_\n]+)__|`([^`\n]+)`|(^|[^\w*])\*([^*\s][^*\n]*?)\*(?!\w)|(^|[^\w_])_([^_\s][^_\n]*?)_(?!\w)/g;
+  let at = 0, m, i = 0;
+  while ((m = re.exec(t))) {
+    const lead = m[4] || m[6] || "";
+    if (m.index + lead.length > at) out.push(t.slice(at, m.index + lead.length));
+    const k = key + "." + i++;
+    if (m[1] || m[2]) out.push(h("span", { key: k, className: "citymcp-b" }, m[1] || m[2]));
+    else if (m[3]) out.push(h("span", { key: k, className: "citymcp-code" }, m[3]));
+    else out.push(h("span", { key: k, className: "citymcp-i" }, m[5] || m[7]));
+    at = re.lastIndex;
+  }
+  if (at < t.length) out.push(t.slice(at));
+  return out;
+}
+const md = (text) => text.split("\n").map((line, n) => {
+  const head = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+  const item = /^(\s*)[-*+]\s+(.*)$/.exec(line);
+  const body = head ? h("span", { className: "citymcp-b" }, inline(head[1], n)) : item ? [item[1] + "\u2022 ", inline(item[2], n)] : /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) ? "" : inline(line, n);
+  return h(React.Fragment, { key: n }, n ? "\n" : null, body);
+});
+
 // Token counts and the Claude plan's windows. 12345 -> "12.3k".
 const short = (n) => n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e5 ? 1 : 0) + "k" : (n / 1e6).toFixed(1) + "M";
 const two = (n) => (n < 10 ? "0" : "") + n;
@@ -126,7 +149,7 @@ function Window({ onClose }) {
         act("Close", onClose))),
     h(Scrollable || "div", Scrollable ? { className: "citymcp-log", ref: log, trackVisibility: "always", onScroll: scrolled } : { className: "citymcp-log citymcp-plain", ref: log, onScroll: scrolled },
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
-      (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.text))),
+      (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.role === "agent" ? md(m.text) : m.text))),
     h("div", { className: "citymcp-row citymcp-tools" },
       pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"),
       model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => setModels(!models) }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null),
