@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Game;
 using Game.Prefabs;
 using Game.Tools;
+using Newtonsoft.Json.Linq;
 using Unity.Collections;
 using Unity.Entities;
 
@@ -45,6 +47,61 @@ namespace CityMcp
                     EntityManager.SetComponentData(e, d);
                 }
             Overlap = overlap;
+        }
+
+        // ---- protecting and locking single objects ----
+
+        private static Type Bridge => AppDomain.CurrentDomain.GetAssemblies().LastOrDefault(a => a.GetName().Name == "Anarchy")?.GetType("Anarchy.Bridge.AnarchyBridge");
+
+        private static object Ask(string method, params object[] args)
+        {
+            var b = Bridge ?? throw new ToolError("This needs the Anarchy mod, which is not turned on. The player can add it in the game's mod list.");
+            var m = b.GetMethod(method, BindingFlags.Public | BindingFlags.Static, null, Type.GetTypeArray(args), null) ?? throw new ToolError("This version of the Anarchy mod is not supported yet.");
+            try { return m.Invoke(null, args); }
+            catch (TargetInvocationException x) { Mod.log.Warn("Anarchy's interface failed: " + x.InnerException?.Message); throw new ToolError("The Anarchy mod did not work as expected."); }
+        }
+
+        private static bool Marked(Entity e, bool locked) => City.EM.HasComponent(e, (ComponentType)Ask(locked ? "GetTransformLockComponentType" : "GetAnarchyComponentType"));
+        /// <summary>True when Anarchy keeps the object where it is.</summary>
+        public static bool Locked(Entity e) => Bridge != null && Marked(e, true);
+        public static bool Protected(Entity e) => Bridge != null && Marked(e, false);
+
+        private static bool Mark(Entity e, bool locked, bool on)
+        {
+            if (!on) { Ask(locked ? "RemoveTransformLockComponent" : "RemoveAnarchyComponent", e); return true; }
+            return (bool)(locked ? Ask("TryAddTransformLockComponent", e, City.EM.GetComponentData<Game.Objects.Transform>(e)) : Ask("TryAddAnarchyComponent", e));
+        }
+
+        public static object Protect(JObject a, Undo.Entry undo)
+        {
+            bool Given(string k) => a[k] != null && a[k].Type != JTokenType.Null;
+            if (!Given("protect") && !Given("lock")) throw new ToolError("Give protect, lock or both.");
+            var all = LaneTools.List(a, "ids", 200).Select(i => City.Live((string)i)).Distinct().ToList();
+            if (all.Count == 0) throw new ToolError("\"ids\" is empty.");
+            foreach (var e in all)
+            {
+                if (!City.EM.HasComponent<Game.Objects.Transform>(e)) throw new ToolError($"{Fmt.Id(e)} is not an object on the map.");
+                Land.Inside(City.EM.GetComponentData<Game.Objects.Transform>(e).m_Position.xz, 0.5f);
+            }
+            int changed = 0;
+            var refused = new List<string>();
+            foreach (var e in all)
+                foreach (bool locked in new[] { false, true })
+                {
+                    string key = locked ? "lock" : "protect";
+                    if (!Given(key)) continue;
+                    bool on = Fmt.B(a, key);
+                    if (Marked(e, locked) == on) continue;
+                    if (!Mark(e, locked, on)) { refused.Add(Fmt.Id(e) + " " + key); continue; }
+                    changed++;
+                    Undo.Add(undo, locked ? on ? "object unlocked" : "object locked again" : on ? "protection removed" : "protection restored", () => MainThreadSystem.City(() =>
+                    {
+                        if (!Labels.Alive(e)) return UndoResult.Gone;
+                        if (Marked(e, locked) != on) return UndoResult.Theirs;
+                        return Mark(e, locked, !on) ? new UndoResult() : new UndoResult { done = false, why = "Anarchy refused it" };
+                    }));
+                }
+            return new { ok = refused.Count == 0, changed, refused_by_anarchy = refused.Count > 0 ? refused : null };
         }
 
         private static Func<Entity, bool> s_Keep;
