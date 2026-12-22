@@ -18,4 +18,5 @@ mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1
 echo "== agent with an API key"; python3 "$t/test_direct.py" "$out/stub.exe" || bad=1
 echo "== OpenAI and local models"; python3 "$t/test_providers.py" "$out/stub.exe" || bad=1
+echo "== Codex"; python3 "$t/test_codex.py" "$out/stub.exe" || bad=1
 exit $bad

@@ -56,6 +56,7 @@ namespace CityMcp
 
         /// <summary>Asks the companion for the player's earlier conversations.</summary>
         public static void AskAgents() { lock (s_Lock) Push(new JObject { ["type"] = "agents" }); }
+        public static void AskCodex() { lock (s_Lock) Push(new JObject { ["type"] = "codex" }); }
 
         public static void Touch() => Changed();
         private static void Changed() { Interlocked.Increment(ref s_Version); }
@@ -100,6 +101,7 @@ namespace CityMcp
                 if (past != "") o["past"] = past;
                 if (prefabs != null) o["prefabs"] = prefabs;
                 if (rules != "") o["rules"] = rules;
+                if (Agents.Codex) o["by"] = "codex";
                 if (Agents.Chosen != "") o["agent"] = Agents.Chosen; // this too
                 if (Models.App != "") o["model"] = Models.App; // only the companion reads it
                 Push(o);
@@ -289,8 +291,9 @@ namespace CityMcp
                     case "tool": if (s_Busy) Add("tool", Cut(text.Replace("\r", " ").Replace("\n", " "), MaxTool)); break; // one line per tool call
                     case "fee": Fee.Bill(e); break;
                     case "tokens": Usage.Tokens(e); break;
-                    case "model": Models.Used(Json.Str(e["text"]), Json.Str(e["choice"])); break;
-                    case "who": Agents.Who(text); break;
+                    case "model": Models.Used(Json.Str(e["text"]), Json.Str(e["choice"]), Json.Str(e["by"]) == "codex"); break;
+                    case "who": Agents.Who(text, e["can"]); break;
+                    case "codex": Agents.Looked(text, e); break;
                     case "agents": Agents.Listed(e); break;
                     case "limits": Usage.Limits(e["windows"]); break;
                     case "status": s_Status = Cut(text, MaxStatus); break;

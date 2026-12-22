@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Connects the in-game chat window to your own Claude Code.
+"""Connects the in-game chat window to your own Claude Code, or to OpenAI's Codex (experimental).
 
 Run it on the same computer as the game: python3 citymcp_bridge.py, or once with --install for an icon.
 In the game, click Agent, then Connect, compare the six digits and click Allow. The session token stays in this program's memory.
-Claude gets only the city tools, through this program: no token, no shell, no files, no other MCP servers.
+The agent gets only the city tools, through this program: no token, no shell, no files, no other MCP servers.
 """
-import argparse, hashlib, hmac, http.client, importlib.util, json, math, os, queue, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, hmac, http.client, importlib.util, json, math, os, queue, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, types
 from pathlib import Path
 
 SYSTEM = ("You are the city agent inside a running Cities: Skylines II game. The player types in a small in-game window and knows the game very well. "
@@ -76,8 +76,8 @@ def harden():
         ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
 
 
-def executable(name):
-    """Full path, so that a program of the same name in the current folder is never started (Windows looks there first)."""
+def find(name):
+    """Full path or None, so that a program of the same name in the current folder is never started (Windows looks there first)."""
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     path = shutil.which(name)
     if not path and os.path.basename(name) == name:
@@ -85,9 +85,23 @@ def executable(name):
         more = [str(Path.home() / p) for p in (".local/bin", ".claude/local", ".npm-global/bin")]
         more += [os.path.join(os.environ.get("APPDATA") or Path.home(), "npm")] if os.name == "nt" else ["/usr/local/bin"]
         path = shutil.which(name, path=os.pathsep.join(more))
+    return os.path.abspath(path) if path else None
+
+
+def executable(name, option="--claude"):
+    path = find(name)
     if not path:
-        sys.exit(f"{name} was not found. Give its path with --claude.")
-    return os.path.abspath(path)
+        sys.exit(f"{name} was not found. Give its path with {option}.")
+    return path
+
+
+def agents(args):
+    """The paths of Claude Code and Codex; one of them can be None. A path that the player gave must be right."""
+    claude = find(args.claude) if args.claude == "claude" else executable(args.claude)
+    codex = find("codex") if not args.codex else executable(args.codex, "--codex")
+    if not claude and not codex:
+        sys.exit("Claude Code was not found. Install it, or give its path with --claude. With a ChatGPT plan, install OpenAI's Codex instead (experimental), or give its path with --codex.")
+    return claude, codex
 
 
 # Windows opens a console window for every console program that a program without one starts.
@@ -505,13 +519,15 @@ MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's names for the new
 
 
 class Job:
-    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None):
+    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None):
+        self.by = by if by == "codex" else "claude"
         self.text, self.shown = text, shown or text
         self.chat, self.past = chat, past  # the conversation in the game, and its text until now
         self.prefabs = prefabs  # what can be built now
         self.agent = agent if type(agent) is str and part("conversations").ID.fullmatch(agent) else None  # the earlier conversation whose copy answers
         self.rules = rules  # the player's standing instructions, all files as one text
-        self.model = model if model in MODELS else None  # chosen in the game's window; None leaves it to --model or Claude Code
+        known = type(model) is str and part("codex").MODEL.fullmatch(model) if self.by == "codex" else model in MODELS
+        self.model = model if known else None  # chosen in the game's window; None leaves it to --model or Claude Code
         self.stopped, self.over, self.started = False, False, False
         self.forgot = False  # Claude Code shortened the conversation, so the lists at the start of a message may be gone
         self.interrupt = None
@@ -613,12 +629,50 @@ COPY = ("[You are now a copy of this conversation, and the player's city agent i
         "no files, no commands and no messages to others. The original conversation does not learn what happens here.]\n")
 
 
+class Reply:
+    """What the agent says and does, on its way to the chat in the game."""
+
+    def __init__(self, agent):
+        self.agent, self.game = agent, agent.game
+        self.buf, self.last = "", time.monotonic()
+        self.late, self.mail = [], threading.RLock()  # pieces that the game has not confirmed yet, oldest first
+
+    def deliver(self):
+        with self.mail:
+            while self.late and self.game.event(self.late[0][0], self.late[0][1], n=self.late[0][2]):
+                self.late.pop(0)
+
+    def post(self, kind, text=""):
+        with self.mail:
+            self.agent.number += 1  # with it, the game ignores a piece that it has already
+            self.late.append((kind, text, self.agent.number))
+            self.deliver()
+
+    def add(self, text):
+        self.buf += text
+        if time.monotonic() - self.last > 0.15:
+            self.flush()
+
+    def flush(self):
+        if self.buf:
+            self.post("delta", self.buf)
+        self.buf, self.last = "", time.monotonic()
+
+    def finish(self):
+        self.flush()
+        for _ in range(3):
+            if not self.late or not self.game.session:
+                break
+            time.sleep(0.3)
+            self.deliver()
+
+
 class Agent:
     """Runs Claude Code without a window. Its tool calls come to this process through its own pipes (MCP type "sdk")."""
 
     def __init__(self, game, args):
         self.game, self.args = game, args
-        self.claude = executable(args.claude)
+        self.claude, codex = agents(args)
         self.home = tempfile.TemporaryDirectory(prefix="citymcp-", ignore_cleanup_errors=True)  # private and empty; Windows keeps it while a program still ends in it
         self.session, self.proc = None, None
         self.doing = ""  # the city tool in use, for the window
@@ -630,10 +684,11 @@ class Agent:
         self.limits = None  # the plan windows last sent to the game
         self.bills, self.paying = [], threading.Lock()  # not yet delivered to the game
         self.lock, self.open, self.jobs = threading.Lock(), [], queue.Queue()
+        self.codex = part("codex").Codex(types.SimpleNamespace(**globals()), codex, self) if codex else None
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None):
-        job = Job(text, shown, chat, past, prefabs, model, rules, agent)
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None):
+        job = Job(text, shown, chat, past, prefabs, model, rules, agent, by)
         with self.lock:
             self.open.append(job)
         self.jobs.put(job)
@@ -642,7 +697,12 @@ class Agent:
         while True:
             job = self.jobs.get()
             try:
-                self.run(job)
+                if job.by == "codex" and self.codex:
+                    self.codex.run(job)
+                elif job.by == "claude" and self.claude:
+                    self.run(job)
+                else:
+                    self.game.event("error", f"{'Codex' if job.by == 'codex' else 'Claude Code'} was not found on this computer. Install it and open the Subcontractor app again, or choose another agent.")
             except Exception as e:  # keep the window usable whatever happens
                 self.game.event("error", f"Bridge error: {type(e).__name__}: {e}")
             finally:
@@ -679,8 +739,14 @@ class Agent:
             while self.bills and self.game.event("fee", **self.bills[0]):
                 self.bills.pop(0)
 
+    def can(self):
+        """What is installed here, for the player to choose from."""
+        return [name for name, there in (("claude", self.claude), ("codex", self.codex)) if there]
+
     def close(self):
         self.stop()
+        if self.codex:
+            self.codex.close()
         p = self.proc
         end = time.monotonic() + 3
         while p and self.proc is p and time.monotonic() < end:
@@ -775,9 +841,8 @@ class Agent:
 
     def talk(self, p, job, prompt):
         """Returns None when Claude finished, else the reason or an empty string."""
-        game, gate = self.game, threading.Lock()
-        buf, last, why, slots, sent = "", time.monotonic(), "", threading.Semaphore(4), 0.0
-        late, mail = [], threading.RLock()  # pieces that the game has not confirmed yet, oldest first
+        game, gate, out = self.game, threading.Lock(), Reply(self)
+        why, slots, sent = "", threading.Semaphore(4), 0.0
 
         def say(o):
             with gate:
@@ -799,25 +864,8 @@ class Agent:
                         r = {"subtype": "success", "request_id": m.get("request_id"), "response": {"mcp_response": got}}
                         line = tool_line(q.get("message"), got)
                         if line and not job.over:
-                            post("tool", line)
+                            out.post("tool", line)
             say({"type": "control_response", "response": r})
-
-        def deliver():
-            with mail:
-                while late and game.event(late[0][0], late[0][1], n=late[0][2]):
-                    late.pop(0)
-
-        def post(kind, text=""):
-            with mail:
-                self.number += 1  # with it, the game ignores a piece that it has already
-                late.append((kind, text, self.number))
-                deliver()
-
-        def flush():
-            nonlocal buf, last
-            if buf:
-                post("delta", buf)
-            buf, last = "", time.monotonic()
 
         say({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize", "hooks": None}})
         say({"type": "user", "message": {"role": "user", "content": prompt}, "parent_tool_use_id": None, "session_id": "default"})
@@ -852,11 +900,9 @@ class Agent:
                     sent = time.monotonic()
                     game.event("tokens", **dict(zip(("input", "output"), job.tokens.totals())))
                 if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
-                    buf += e["delta"]["text"]
-                    if time.monotonic() - last > 0.15:
-                        flush()
+                    out.add(e["delta"]["text"])
                 elif e.get("type") == "content_block_start" and e["content_block"].get("type") == "tool_use":
-                    flush()
+                    out.flush()
                     self.doing = e["content_block"]["name"].replace("mcp__city__", "").replace("_", " ")
                     game.event("status", self.doing)
             elif kind == "result":
@@ -866,12 +912,7 @@ class Agent:
                 why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None
                 with gate:
                     p.stdin.close()  # one prompt per run
-        flush()
-        for _ in range(3):
-            if not late or not game.session:
-                break
-            time.sleep(0.3)
-            deliver()
+        out.finish()
         return why
 
 
@@ -969,14 +1010,14 @@ def install(args):
             sys.exit("This folder has a name that cannot be used in an icon.")
         return '"' + "".join("\\" + c if c in '"`$\\' else c for c in s).replace("\\", "\\\\").replace("%", "%%") + '"'
     me = os.path.abspath(__file__)
-    cmd = [sys.executable, "-I", me, "--app", "--claude", executable(args.claude)]
+    cmd = [sys.executable, "-I", me, "--app", *(x for name, path in zip(("--claude", "--codex"), agents(args)) if path for x in (name, path))]
     if args.model:
         cmd += ["--model", args.model]
     if args.config:
         cmd += ["--config", os.path.abspath(args.config)]
     line = " ".join(map(quote, cmd))
     icon = os.path.join(os.path.dirname(me), "subcontractor.svg").replace("\\", "\\\\")
-    text = lambda line: ("[Desktop Entry]\nType=Application\nName=Subcontractor\nComment=Connects Cities: Skylines II to your Claude Code\n"
+    text = lambda line: ("[Desktop Entry]\nType=Application\nName=Subcontractor\nComment=Connects Cities: Skylines II to your Claude Code or Codex\n"
             f"Exec={line}\nIcon={icon}\nTerminal=false\nStartupWMClass=Subcontractor\nCategories=Utility;\nActions=quit;\n\n"
             f"[Desktop Action quit]\nName=Quit\nExec={' '.join(map(quote, [sys.executable, '-I', me, '--quit']))}\n")
     menu, auto = desktop_files()
@@ -1076,6 +1117,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", help="path to the mod's config.json")
     ap.add_argument("--claude", default="claude", help="Claude Code executable")
+    ap.add_argument("--codex", help="Codex executable, for a ChatGPT plan (experimental)")
     ap.add_argument("--model", help="model for the in-game agent")
     ap.add_argument("--terminal", action="store_true", help="open normal Claude Code in this terminal with the city tools added (Linux; read SECURITY.md first)")
     ap.add_argument("--install", action="store_true", help="put a Subcontractor icon in the application menu (Linux)")
@@ -1171,7 +1213,7 @@ def offer(game):
 
 
 def chat(game, agent, tell):
-    game.event("who", "app")
+    game.event("who", "app", can=agent.can())
     while True:
         try:
             m = game.call("/chat/next", timeout=40)
@@ -1184,7 +1226,7 @@ def chat(game, agent, tell):
             else:
                 print("Session ended in the game." if isinstance(e, Unauthorized) else "The game closed.", flush=True)
             game.wait_for_player(tell)
-            game.event("who", "app")
+            game.event("who", "app", can=agent.can())
             agent.pay()
             continue
         except NETWORK:
@@ -1192,12 +1234,14 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"))
+            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"))
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window
         elif kind == "agents":
             threading.Thread(target=offer, args=(game,), daemon=True).start()
+        elif kind == "codex" and agent.codex:
+            threading.Thread(target=agent.codex.look, daemon=True).start()
         elif kind == "reset":
             agent.session = None
 

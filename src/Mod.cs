@@ -33,6 +33,9 @@ namespace CityMcp
         public string appModel = "";
         /// <summary>For the Subcontractor app: the id and title of the Claude Code conversation whose copy answers, or empty for a new agent. See Agents.</summary>
         public string agent = "", agentTitle = "";
+        /// <summary>For the Subcontractor app: OpenAI's Codex answers and not Claude Code, and its model, or empty for Codex's own choice.</summary>
+        public bool codex;
+        public string codexModel = "";
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
         public double spendLimitUsd = 2;
 

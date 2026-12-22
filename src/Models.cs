@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
 
 namespace CityMcp
 {
@@ -67,7 +68,9 @@ namespace CityMcp
         public static Model Find(string id) => All.FirstOrDefault(m => m.id == id) ?? All.FirstOrDefault(m => (id ?? "").StartsWith("claude-" + m.line + "-")) ?? Usual;
 
         /// <summary>For the Subcontractor app: a line, or "" for the default.</summary>
-        public static string App => All.Any(m => m.line == Mod.config.appModel) ? Mod.config.appModel : "";
+        public static string App => Agents.Codex ? Mod.config.codexModel ?? "" : All.Any(m => m.line == Mod.config.appModel) ? Mod.config.appModel : "";
+        /// <summary>What Codex offers this player: ids and names.</summary>
+        private static volatile string[][] s_Codex = new string[0][];
         private static volatile string s_Used = ""; // what Claude Code really runs for this choice
 
         /// <summary>The player chose a line in the window.</summary>
@@ -78,16 +81,38 @@ namespace CityMcp
             if (by == "openai") { var o = OpenAi.FirstOrDefault(x => x.line == line); if (o == null) return; Mod.config.openAiModel = o.id; }
             else if (by == "local") { if (!Direct.Served.Contains(line)) return; Mod.config.localModel = line; }
             else if (by == "claude") { if (m == null) return; Mod.config.model = m.id; }
+            else if (Agents.Codex) { if (line != "" && s_Codex.All(x => x[0] != line)) return; if (line != App) { Mod.config.codexModel = line; s_Used = ""; } }
             else if (m == null && line != "") return;
             else if (line != App) { Mod.config.appModel = line; s_Used = ""; }
             Mod.config.Save();
             Chat.Touch();
         }
 
-        /// <summary>From the bridge: the model that Claude Code started with, and the choice it was for.</summary>
-        public static void Used(string id, string choice)
+        /// <summary>From the bridge: Codex's list, [{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol"}]. A choice that is gone becomes the default.</summary>
+        public static void Codex(JToken list)
         {
-            if (id == null || (choice ?? "") != App) return;
+            if (!(list is JArray a) || a.Count == 0) return;
+            s_Codex = a.OfType<JObject>().Select(m => new[] { Json.Str(m["id"]), Json.Str(m["name"]) }).Where(m => !string.IsNullOrEmpty(m[0]) && m[0].Length <= 100 && !string.IsNullOrEmpty(m[1])).Take(30).Select(m => new[] { m[0], Short(m[1]) }).ToArray();
+            if (Mod.config.codexModel != "" && s_Codex.All(x => x[0] != Mod.config.codexModel)) { Mod.config.codexModel = ""; Mod.config.Save(); }
+        }
+
+        /// <summary>What Codex's requests would cost with an API key: a ChatGPT plan has no price per prompt, and hardmode needs one. calls: [[new, written, cached, answer]].</summary>
+        public static double CodexCost(string id, JToken calls)
+        {
+            // A model without a known price counts as the one that the mod itself would take.
+            var m = OpenAi.FirstOrDefault(x => x.id == id) ?? OpenAi.FirstOrDefault(x => (id ?? "").EndsWith("-" + x.line)) ?? OpenAi.First(x => x.line == "sol");
+            double usd = 0;
+            if (calls is JArray a)
+                foreach (var c in a.OfType<JArray>())
+                    if (c.Count == 4 && c.All(x => x.Type == JTokenType.Integer && x is JValue v && v.Value is long n && n >= 0 && n < 10000000000)) usd += m.Cost((long)c[0], (long)c[1], (long)c[2], (long)c[3]);
+            return usd;
+        }
+
+        /// <summary>From the bridge: the model that Claude Code or Codex started with, and the choice it was for.</summary>
+        public static void Used(string id, string choice, bool codex)
+        {
+            if (id == null || codex != Agents.Codex || (choice ?? "") != App) return;
+            if (codex) { s_Used = s_Codex.FirstOrDefault(c => c[0] == id)?[1] ?? Short(id); return; }
             var x = Regex.Match(id, @"^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)");
             s_Used = x.Success ? char.ToUpperInvariant(x.Groups[1].Value[0]) + x.Groups[1].Value.Substring(1) + " " + x.Groups[2].Value + (x.Groups[3].Success ? "." + x.Groups[3].Value : "") : id.Length > 40 ? id.Substring(0, 40) : id;
         }
@@ -97,6 +122,7 @@ namespace CityMcp
         {
             string by = Direct.By;
             if (by == "local") return new { now = Now(by).line, used = Now(by).name, list = Direct.Served.Take(30).Select(id => new { line = id, name = Short(id) }).ToArray() };
+            if (by == "" && Agents.Codex) return new { now = App, used = s_Used, list = new[] { new { line = "", name = "Default" } }.Concat(s_Codex.Select(x => new { line = x[0], name = x[1] })).ToArray() };
             var list = (by == "openai" ? OpenAi : All).Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
             if (by == "") list = new[] { new { line = "", name = "Default" } }.Concat(list);
             return new { now = by == "" ? App : Now(by).line, used = by == "" ? s_Used : Now(by).name, list = list.ToArray() };
