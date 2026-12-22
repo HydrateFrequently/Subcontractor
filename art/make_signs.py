@@ -39,3 +39,26 @@ for i, text in enumerate(slogans[: COLS * ROWS]):
 out = os.path.join(here, "ProtestSigns_BaseColor.png")
 atlas.save(out)
 print(out, len(slogans), "slogans")
+
+# One texture set per sign for the game's asset importer (folder = asset name, <name>_BaseColor/_MaskMap/_Normal/_ControlMask.png).
+# 512 x 512: top half the slogan (the front of the board), then plain cardboard (back and edges), then wood (the pole).
+cells = [atlas.crop(((i % COLS) * W, (i // COLS) * H, (i % COLS + 1) * W, (i // COLS + 1) * H)) for i in range(min(len(slogans), COLS * ROWS))]
+for i, cell in enumerate(cells):
+    name = f"ProtestSign{i + 1:02d}"
+    folder = os.path.join(here, "ProtestSign", name)
+    os.makedirs(folder, exist_ok=True)
+    tex = Image.new("RGB", (512, 512), (205, 176, 128))
+    tex.paste(cell, (0, 0))
+    d = ImageDraw.Draw(tex)
+    for _ in range(600):
+        x, y = rnd.randrange(512), rnd.randrange(256, 384); c = rnd.randrange(185, 215)
+        d.point((x, y), fill=(c, c - 30, c - 75))
+    for y in range(384, 512):  # wood grain along the pole
+        for x in range(512):
+            g = 120 + int(18 * ((x * 7 + (y * 3) % 11) % 23) / 23)
+            tex.putpixel((x, y), (g, int(g * 0.72), int(g * 0.45)))
+    tex.save(os.path.join(folder, name + "_BaseColor.png"))
+    Image.new("RGBA", (512, 512), (0, 255, 0, 40)).save(os.path.join(folder, name + "_MaskMap.png"))  # not metal, no occlusion, rough
+    Image.new("RGB", (512, 512), (128, 128, 255)).save(os.path.join(folder, name + "_Normal.png"))  # flat
+    Image.new("RGBA", (512, 512), (0, 0, 0, 0)).save(os.path.join(folder, name + "_ControlMask.png"))  # no colour variation
+print(len(cells), "sign texture sets in", os.path.join(here, "ProtestSign"))
