@@ -1013,12 +1013,18 @@ def show_other():
     return True
 
 
+def part(name):
+    """Another file of this app. Python's own search is not used, so nothing from the current folder is loaded."""
+    spec = importlib.util.spec_from_file_location("subcontractor_" + name, Path(__file__).with_name(name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def window(args):
     """The app's window, or only notifications where Tkinter or the display is missing."""
     try:
-        spec = importlib.util.spec_from_file_location("subcontractor_window", Path(__file__).with_name("window.py"))
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
+        m = part("window")
         Path(show_file()).unlink(missing_ok=True)
         return m.Window(Tell(True), show_file(), args.hidden)
     except Exception as e:
@@ -1064,6 +1070,7 @@ def main():
     ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--hidden", action="store_true", help=argparse.SUPPRESS)  # with --app: only the tray icon, for the start at login
     ap.add_argument("--forget-claude-login", action="store_true", help="remove a Claude login that an earlier version stored in the system keyring")
+    ap.add_argument("--join", nargs=argparse.REMAINDER, help="for a Claude Code session that is already open: answer the in-game chat from there (Linux). --join help explains it; read SECURITY.md first")
     ap.add_argument("--helper", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.helper:
@@ -1077,6 +1084,10 @@ def main():
         return uninstall() if args.uninstall else install(args)
     if args.quit:
         return quit_other()
+    if args.join is not None:
+        if sys.platform != "linux":
+            sys.exit("--join works only on Linux for now.")
+        return part("join").main(sys.modules[__name__], args.join, game_port(args))
     if args.app and sys.stdout:
         sys.stdout = Output(sys.stdout)
     if args.app and os.name != "posix":  # pythonw has no output
@@ -1096,14 +1107,19 @@ def main():
         raise
 
 
-def run(args, tell):
-    if args.terminal and sys.platform != "linux":
-        sys.exit("--terminal works only on Linux for now.")
+def game_port(args):
     path, port = args.config or config_path(), 8642
     if path:
         port = json.loads(Path(path).read_text(encoding="utf-8")).get("port", port)
         if type(port) is not int or not 1024 <= port <= 65535:
             sys.exit("The port in config.json must be 1024 to 65535.")
+    return port
+
+
+def run(args, tell):
+    if args.terminal and sys.platform != "linux":
+        sys.exit("--terminal works only on Linux for now.")
+    port = game_port(args)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so that Claude Code is ended too
     game = Game(port)
     if args.terminal:

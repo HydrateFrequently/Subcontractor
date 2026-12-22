@@ -22,6 +22,7 @@ Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
    The app needs Python 3.10 or newer. The window needs Tkinter (on some Linux systems a separate package; the one from python.org has it), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
 5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. With the app there is also **Default**: what Claude Code uses by itself, or the bridge's `--model`. Which models work depends on your plan or key.
 6. To use the city tools in normal Claude Code (Linux), run `python3 citymcp_bridge.py --terminal` in the `app` folder instead. Read [SECURITY.md](SECURITY.md) first.
+7. To let a Claude Code session that you already have open answer the in-game chat (Linux), exit the app and ask Claude in that session: "Run `python3 citymcp_bridge.py --join help` in the `app` folder and join my game". Then click **Connect** and **Allow** in the game. That Claude keeps what it already knows, and its answers appear in the game's window. Each message takes a little longer to start, text appears in whole pieces, **Stop** ends its city work but cannot interrupt its thinking, and the **Model** button, tokens and plan limits do not apply. It ends when that session closes. Read [SECURITY.md](SECURITY.md) first.
 
 Login details are in [SECURITY.md](SECURITY.md).
 
@@ -123,7 +124,7 @@ The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData
 - Flat rate: `hardmodeRate` is the city money per US cent, 10000 by default. The cost is the one Claude Code reports, also when you have a subscription.
 - The fee is taken after each prompt, also after a stopped one, and shown in the chat. With no money left, new prompts are refused.
 - If Claude Code has to be killed, its last prompt may be free. Cities with unlimited money pay nothing.
-- It covers the in-game chat, not `--terminal`.
+- It covers the in-game chat with the app or an API key, not `--terminal` and not `--join`: an open session does not report what a message cost.
 
 ## Safety
 - The server listens on 127.0.0.1 only, needs a paired session and refuses browser requests.
