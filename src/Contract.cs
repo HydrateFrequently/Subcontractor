@@ -83,23 +83,11 @@ namespace CityMcp
             return Why + " Without it the agent can look at the city but not change it. Nothing was done.";
         }
 
-        /// <summary>Protesters at a working office, for the planned crowd of real citizens: one per three contracts of this game session, at most twelve.</summary>
         /// <summary>How many protesters a place wants: none before the first prompt, then 8, 8 more per prompt, at most 96 (owner, 2026-12-22).</summary>
         public static int Signs(int signed) => signed <= 0 ? 0 : (int)System.Math.Min(96L, 8L * signed);
 
-        /// <summary>For the protesters' signs (planned: baked into the sign textures).</summary>
+        /// <summary>The protesters' slogans (baked into the sign textures, art/make_signs.py).</summary>
         public static readonly string[] Slogans = { "AI TOOK OUR JOBS", "NO MORE DATA CENTERS!", "HUMANS PLAN CITIES", "WHO SIGNED THIS?", "MY ROADS WERE HAND-DRAWN", "STOP THE SUBCONTRACTOR", "TOKENS ARE NOT TAXES", "BRING BACK THE PLANNING DEPT", "DARIO IS A MEGALOMANIAC", "WE WANT CHEAP RAM" };
-
-        /// <summary>How many protesters to send now: the missing ones, a few at a time so that they arrive one by one.</summary>
-        public static int Recruit(int want, int have, int perTick) => System.Math.Max(0, System.Math.Min(perTick, want - have));
-
-        /// <summary>1 for counter-clockwise, -1 for clockwise, 0 for no area: so that a new area turns the same way as the game's own.</summary>
-        public static int Winding(float[][] ring)
-        {
-            double a = 0;
-            for (int i = 0; i < ring.Length; i++) { var p = ring[i]; var q = ring[(i + 1) % ring.Length]; a += (double)p[0] * q[1] - (double)q[0] * p[1]; }
-            return a > 1e-6 ? 1 : a < -1e-6 ? -1 : 0;
-        }
 
         /// <summary>The game's own data centre buildings, where protesters gather too.</summary>
         public static bool IsDataCentre(string prefab) => prefab != null && (prefab.StartsWith("ServerFarm", System.StringComparison.OrdinalIgnoreCase) || prefab.StartsWith("DataCenter", System.StringComparison.OrdinalIgnoreCase)) && !prefab.Contains("_LOD");

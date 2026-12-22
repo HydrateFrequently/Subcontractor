@@ -40,7 +40,7 @@ namespace CityMcp
             "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
             "Lanes, priorities, light phases, speed limits and vehicle rules need the player's Traffic or Traffic Manager mod: get_lanes says whether they are on. " +
             "Unsafe connections, linked junctions and bus boarding: only when the player asks for them. " +
-            "Angry cims standing in front of the Subcontracting Office and the city's data centres are this mod's own protest against AI planning: they come while you work and for a game hour after, more with every prompt. They are part of the game, not a problem to fix or another mod's doing. " +
+            "Angry cims with signs in front of the Subcontracting Office and the city's data centres are this mod's own protest against AI planning: 8 for every prompt sent in this city, at most 96 at each place; they come while you work and stay for a game hour after (at least 5 real minutes). They are made by the mod, not citizens: they cannot be moved, asked or removed, and are not saved. get_city tells how many and when it ends. They are part of the game, not a problem to fix or another mod's doing. " +
             "Changes of the terrain cannot be undone, and water can flood the city: do these only when the player asks for them. " +
             "When the player selected an area, changes outside it are refused with OutsideSelectedArea, unless they switch Stay inside off. " +
             "OverlapExisting means that something is in the way. Only the player can allow overlaps, by turning on the Anarchy mod; no other check is lifted by it. " +

@@ -172,7 +172,7 @@ try:
     def standing(where):
         try: lines = [l for l in GAME_LOG.read_text(errors="replace").splitlines() if "Protest at " + where in l]
         except OSError: return 0
-        m = re.search(r"standing there (\d+)", lines[-1]) if lines else None
+        m = re.search(r"fake protesters there (\d+)", lines[-1]) if lines else None
         return int(m.group(1)) if m else 0
     if "--no-protest" not in sys.argv:
         t("run_simulation", minutes=60, speed=3)

@@ -59,7 +59,7 @@ namespace CityMcp
 
         public static IEnumerable<Tool> All() => new[]
         {
-            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, and this mod's protest (how many cims it wants and how many stand at each place).", "", "", a => Read(Overview)),
+            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, and this mod's protest: whether it is on, how many prompts this city has had, how many fake protesters each place wants and how many stand there, and when it ends.", "", "", a => Read(Overview)),
             T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
             T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
             T("search_prefabs", false, "Find names of things to build that are not in the list at the start of the chat. Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
