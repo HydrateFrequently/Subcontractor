@@ -92,13 +92,14 @@ namespace CityMcp
             {
                 if (!s_FakeWasSaving)
                 {
-                    int n = RemoveFakes(em);
-                    if (n > 0) Mod.log.Info($"Fake protesters: a save is coming, so {n} were taken away first; they come back after it");
+                    int n = RemoveFakes(em), c = Chirps.RemoveAll(em);
+                    if (n > 0 || c > 0) Mod.log.Info($"Fake protesters: a save is coming, so {n} protesters and {c} protest chirps were taken away first; the protesters come back after it");
                 }
                 s_FakeWasSaving = true;
                 return;
             }
             s_FakeWasSaving = false;
+            Chirps.Apply(em);
             if (!FakesOn) { if (s_Fakes.Count > 0) RemoveFakes(em); return; }
             if (s_TestStage != 9) { SelfTest(em); return; }
 

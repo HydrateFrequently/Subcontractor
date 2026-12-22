@@ -122,6 +122,7 @@ namespace CityMcp
                         if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
                     }
                     View(em, sites, fps, now);
+                    ChirpAbout(em, want, sites);
                     return;
                 }
                 // Held cims whose place is gone (demolished, or no longer a protest site) are let go.
@@ -147,7 +148,26 @@ namespace CityMcp
             catch (Exception e) { s_Next = now + 60f; Mod.log.Warn("Protest: " + e.Message); }
         }
 
-        private static float s_NextView;
+        private static float s_NextView, s_NextAmbient;
+        private static int s_ChirpWant;
+
+        /// <summary>What the protest chirps about: its start, 48 and 96, now and then while it goes on, and its end (Chirps sends them).</summary>
+        private static void ChirpAbout(EntityManager em, int want, List<(Entity e, float3 at, string what)> sites)
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            int prev = s_ChirpWant;
+            s_ChirpWant = want;
+            if (want > 0 && prev == 0) { Chirps.Want(Chirps.Kind.Start); s_NextAmbient = now + 300f; return; }
+            if (want == 0 && prev > 0) { Chirps.Want(Chirps.Kind.End); return; }
+            if (want == 0) return;
+            if (want >= 96 && prev < 96) { Chirps.Want(Chirps.Kind.Full); return; }
+            if (want >= 48 && prev < 48) { Chirps.Want(Chirps.Kind.Grow); return; }
+            if (now < s_NextAmbient || Chirps.Waiting) return;
+            s_NextAmbient = now + 360f;
+            bool dc = sites.Any(s => s.what.StartsWith("data centre") && Signs.FakeCount(s.e) > 0);
+            Chirps.Want(dc && (int)(now / 360f) % 2 == 1 ? Chirps.Kind.DataCentre : Chirps.Kind.Grow);
+        }
+
 
         /// <summary>
         /// For the frame-rate cost of the crowd: every 15 s while the camera is within 300 m of a protest place, the frame rate, the camera's

@@ -72,6 +72,7 @@ namespace CityMcp
                 if (!s_Ok) Protest.Clear();
                 Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
                 if (s_Ok) { MakeHeld(ps); FigureStandIn(ps); }
+                Chirps.Make(ps);
                 return s_Ok;
             }
             catch (Exception e) { Protest.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }
@@ -437,7 +438,7 @@ namespace CityMcp
         public static void Let(EntityManager em, Entity citizen) { if (s_Want.TryGetValue(citizen, out var cim)) s_Site.Remove(cim); s_Want.Remove(citizen); }
 
         /// <summary>A city is unloaded: its signs went with it.</summary>
-        public static void Forget() { s_Want.Clear(); s_At.Clear(); s_Checking.Clear(); s_Site.Clear(); ForgetFakes(); s_FiguresCleared = false; }
+        public static void Forget() { s_Want.Clear(); s_At.Clear(); s_Checking.Clear(); s_Site.Clear(); ForgetFakes(); Chirps.Forget(); s_FiguresCleared = false; }
 
         /// <summary>
         /// SignSystem, every frame in Modification1. While a save is about to be written (SaveGameSystem is enabled for the frame whose
