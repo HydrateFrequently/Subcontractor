@@ -16,9 +16,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 here = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(here, "..", "src", "Contract.cs"), encoding="utf-8").read()
 slogans = re.findall(r'"([^"]+)"', re.search(r"Slogans\s*=\s*\{([^}]*)\}", src).group(1))
-# Noto Sans Black (SIL Open Font License); only the drawn letters end up in the textures.
-FONT = next(p for p in ("/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Black.ttf",
-                        os.path.join(here, "..", "ui", "CityMcpMono.ttf")) if os.path.exists(p))
+# Permanent Marker by Font Diner (Apache License 2.0, art/fonts/LICENSE.txt): letters written with a marker.
+FONT = os.path.join(here, "fonts", "PermanentMarker-Regular.ttf")
 
 # name: board colour, grain spread, lettering colour, accent (underline) colour or None
 SCHEMES = [
@@ -73,37 +72,37 @@ def lettering(lines, f, rnd, w, h):
     big = ImageFont.truetype(f.path, f.size * S)
     for l in lines:
         widths = [f.getlength(ch) * (1.5 if ch == ' ' else 1.0) for ch in l]  # a clear gap between words
-        wobble = [rnd.uniform(0.93, 1.07) for _ in l]
+        wobble = [rnd.uniform(0.97, 1.03) for _ in l]
         lw = sum(c * k for c, k in zip(widths, wobble))
-        room = w - 84
+        room = w - 116  # the marker letters lean out past their width
         squeeze = min(1.0, room / lw)  # a long line is written smaller as a whole, not squeezed at its end
         x = (w - lw * squeeze) / 2 + rnd.uniform(-1, 1) * min(14, (room - lw * squeeze) / 2 + 6)  # not quite centred
-        drift = rnd.uniform(-0.04, 0.04)  # the line runs a little up or down
+        drift = rnd.uniform(-0.025, 0.025)  # the line runs a little up or down
         for k, (ch, cw) in enumerate(zip(l, widths)):
             sx = squeeze * wobble[k]
-            sy = squeeze * rnd.uniform(0.9, 1.1)
+            sy = squeeze * rnd.uniform(0.95, 1.05)
             if ch != " ":
                 gw, gh = int(cw * S * 1.6) + 60, int((asc + desc) * S * 1.4) + 60
                 glyph = Image.new("L", (gw, gh), 0)
                 ImageDraw.Draw(glyph).text((30, 30), ch, font=big, fill=255)
-                glyph = glyph.resize((max(1, int(gw * sx)), max(1, int(gh * sy))), Image.BICUBIC).rotate(rnd.uniform(-7, 7), resample=Image.BICUBIC)
+                glyph = glyph.resize((max(1, int(gw * sx)), max(1, int(gh * sy))), Image.BICUBIC).rotate(rnd.uniform(-3, 3), resample=Image.BICUBIC)
                 px = (x + rnd.uniform(-2, 2)) * S - 30 * sx
-                py = (y + drift * (x - w / 2) + rnd.uniform(-5, 5) + lh * (1 - squeeze) / 2) * S - 30 * sy - (asc - lh) * S * 0.9 * squeeze
+                py = (y + drift * (x - w / 2) + rnd.uniform(-2.5, 2.5) + lh * (1 - squeeze) / 2) * S - 30 * sy - (asc - lh) * S * 0.9 * squeeze
                 mask.paste(255, (int(px), int(py)), glyph)
             x += cw * sx
         y += lh + gap
     m = np.asarray(mask, dtype=np.float32) / 255
     H2, W2 = m.shape
     # wobble: shift every pixel by a smooth random amount, so straight strokes bend a little
-    dx = smooth_noise(W2, H2, 48, rnd) * 4 * S
-    dy = smooth_noise(W2, H2, 48, rnd) * 4 * S
+    dx = smooth_noise(W2, H2, 48, rnd) * 1.5 * S
+    dy = smooth_noise(W2, H2, 48, rnd) * 1.5 * S
     yy, xx = np.mgrid[0:H2, 0:W2]
     m = m[np.clip((yy + dy).astype(int), 0, H2 - 1), np.clip((xx + dx).astype(int), 0, W2 - 1)]
     # uneven ink: strokes a bit thicker in some places, thinner in others; frayed edges
-    thick = smooth_noise(W2, H2, 64, rnd) * 0.18
+    thick = smooth_noise(W2, H2, 64, rnd) * 0.1
     fray = np.array([[rnd.random() for _ in range(W2 // 2 + 1)] for _ in range(H2 // 2 + 1)], dtype=np.float32).repeat(2, 0).repeat(2, 1)[:H2, :W2]
-    blur = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.2 * S)), dtype=np.float32) / 255
-    ink = np.clip((blur - (0.45 - thick + (fray - 0.5) * 0.12)) * 6, 0, 1)
+    blur = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2 * S)), dtype=np.float32) / 255
+    ink = np.clip((blur - (0.45 - thick + (fray - 0.5) * 0.08)) * 6, 0, 1)
     out = Image.fromarray((ink * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)
     return np.asarray(out, dtype=np.float32) / 255, y
 

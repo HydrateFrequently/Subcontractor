@@ -134,4 +134,4 @@ Points on the way of a transit line, choice of vehicle models, painting of natur
 `./build.sh` compiles with no Unity editor. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
 
 ## License
-GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`.
+GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`. The protest signs are lettered in Permanent Marker by Font Diner, under the Apache License 2.0, see `art/fonts/LICENSE.txt`.

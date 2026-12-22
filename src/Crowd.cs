@@ -152,7 +152,33 @@ namespace CityMcp
                     props.Add($"{r.name}: prop {cp.m_AnimatedPropName}, vertices {r.vertexCount}, meshes {r.meshCount}, materials [{surfaces}], VT {r.manualVTRequired}, components {string.Join(",", r.components.Select(c => c.GetType().Name))}");
                 }
                 foreach (var p in all.OfType<ActivityPropPrefab>()) props.Add($"ActivityProp {p.name}: bones {p.m_BoneCount}, animations {p.m_Animations?.Length ?? 0}");
-                Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(200)));
+                // The bones that the prop meshes are skinned to: the body has 146 (0..145), a prop's own bones come after them.
+                foreach (var r in all.OfType<RenderPrefab>())
+                {
+                    if (!r.TryGet<CharacterProperties>(out var cp) || string.IsNullOrEmpty(cp.m_AnimatedPropName) || !(r.name.Contains("Umbrella") || r.name.Contains("Broom") || r.name.Contains("Book01") || r.name.Contains("Cell_Phone"))) continue;
+                    try
+                    {
+                        var meshes = r.ObtainMeshes();
+                        foreach (var m in meshes ?? new UnityEngine.Mesh[0])
+                        {
+                            if (m == null) continue;
+                            var used = new SortedDictionary<int, float>();
+                            if (m.isReadable) foreach (var bw in m.boneWeights) { void Add(int i, float w) { if (w > 0) used[i] = (used.TryGetValue(i, out var x) ? x : 0) + w; } Add(bw.boneIndex0, bw.weight0); Add(bw.boneIndex1, bw.weight1); Add(bw.boneIndex2, bw.weight2); Add(bw.boneIndex3, bw.weight3); }
+                            var b = m.bounds;
+                            props.Add($"{r.name} mesh {m.name}: readable {m.isReadable}, vertices {m.vertexCount}, bindposes {m.bindposes?.Length ?? 0}, bones used {string.Join(" ", used.Select(kv => kv.Key + ":" + kv.Value.ToString("0")))}, bounds centre {b.center} size {b.size}, uv channels {string.Join("", Enumerable.Range(0, 4).Select(i => m.HasVertexAttribute((UnityEngine.Rendering.VertexAttribute)((int)UnityEngine.Rendering.VertexAttribute.TexCoord0 + i)) ? i.ToString() : ""))}");
+                        }
+                        r.ReleaseMeshes();
+                    }
+                    catch (Exception e) { props.Add($"{r.name}: meshes not readable: {e.Message}"); }
+                }
+                // Which character groups carry the prop meshes, so that a sign mesh could be added the same way.
+                foreach (var g in all.OfType<CharacterGroup>())
+                {
+                    if (g.m_Characters == null) continue;
+                    var withProps = g.m_Characters.SelectMany(ch => ch?.m_MeshPrefabs ?? new RenderPrefab[0]).Where(m => m != null && m.TryGet<CharacterProperties>(out var cp) && !string.IsNullOrEmpty(cp.m_AnimatedPropName)).Select(m => m.name).Distinct().ToList();
+                    if (withProps.Count > 0) props.Add($"CharacterGroup {g.name}: {g.m_Characters.Length} characters, prop meshes {string.Join(",", withProps.Take(20))}");
+                }
+                Mod.log.Info($"Probe: {props.Count} prop meshes:\n  " + string.Join("\n  ", props.Take(400)));
             }
             catch (Exception e) { Mod.log.Warn("Probe: " + e); }
         }
