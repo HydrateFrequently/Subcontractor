@@ -23,7 +23,7 @@ namespace CityMcp
     /// A protest sign stands with each held protester (Crowd.Hold), at the pole in front of them with the board over their head; it is
     /// removed when they go and before every save, so a save never holds one.
     /// </summary>
-    public static class Signs
+    public static partial class Signs
     {
         /// <summary>The mod's folder with the pictures; set at load. Null: no signs.</summary>
         public static string Folder;
@@ -34,6 +34,7 @@ namespace CityMcp
         private static ILocalAssetDatabase s_Db;
         private static SurfaceAsset s_Template;
         private static string s_TemplateName;
+        private static readonly List<(string name, TextureAsset colour)> s_Colours = new List<(string, TextureAsset)>();
         private static TextureAsset s_Normal, s_Mask, s_Black, s_Flat, s_RoofTex, s_RoundTex;
         private static bool s_Tried, s_Ok;
         private static readonly Dictionary<string, StaticObjectPrefab> s_Boards = new Dictionary<string, StaticObjectPrefab>();
@@ -60,14 +61,17 @@ namespace CityMcp
                 foreach (var file in Directory.GetFiles(Folder, "ProtestSign*_BaseColor.png").OrderBy(f => f))
                 {
                     string name = Path.GetFileName(file).Replace("_BaseColor.png", "");
-                    var surface = Surface(name, Texture(name, file, false), s_Normal);
+                    var colour = Texture(name, file, false);
+                    var surface = Surface(name, colour, s_Normal);
                     Protest.Add(Prop(ps, "Subcontractor." + name, ProtestMesh(), surface));
+                    s_Colours.Add((name, colour));
                 }
                 s_RoofTex = Texture("RoofBoard", Path.Combine(Folder, "RoofBoard.png"), false);
                 s_RoundTex = Texture("RoundSign", Path.Combine(Folder, "RoundSign.png"), false);
                 s_Ok = Protest.Count > 0;
                 if (!s_Ok) Protest.Clear();
                 Mod.log.Info($"Signs: {Protest.Count} protest signs made ({Tris(ProtestMesh())} triangles each), with the material of {s_TemplateName}; assets in {s_Db.rootPath}");
+                if (s_Ok) MakeHeld(ps);
                 return s_Ok;
             }
             catch (Exception e) { Protest.Clear(); Mod.log.Warn("Signs could not be made, so there are none, and the office keeps the game's own boards: " + e); return false; }
@@ -165,13 +169,14 @@ namespace CityMcp
         }
 
         /// <summary>The template's material with our textures in it, not virtual-textured.</summary>
-        private static SurfaceAsset Surface(string name, TextureAsset colour, TextureAsset normal)
+        private static SurfaceAsset Surface(string name, TextureAsset colour, TextureAsset normal, SurfaceAsset template = null)
         {
+            template = template ?? s_Template;
             var s = s_Db.AddAsset<SurfaceAsset>(AssetDataPath.Create("Subcontractor", name + "_Surface"));
-            s.CopyFrom(s_Template);
+            s.CopyFrom(template);
             s.ClearVT();
             var tex = new Dictionary<string, TextureAsset>();
-            foreach (var key in s_Template.textures.Keys)
+            foreach (var key in template.textures.Keys)
             {
                 string k = key.ToLowerInvariant();
                 tex[key] = k.Contains("basecolor") || k.Contains("albedo") || k.Contains("maintex") ? colour
@@ -314,7 +319,10 @@ namespace CityMcp
         }
 
         /// <summary>The picket sign: a board (a box, 12 triangles) on a six-sided pole (12). UVs as art/make_signs.py lays out the texture.</summary>
-        private static Mesh ProtestMesh()
+        private static Mesh ProtestMesh() => SignMesh(PoleX, PoleZ, PoleBottom, PoleLength, BoardW, BoardH);
+
+        /// <summary>A sign of this size with its pole at (poleX, poleZ) from poleBottom up, the board at the top of the pole, in front of it (+z).</summary>
+        private static Mesh SignMesh(float PoleX, float PoleZ, float PoleBottom, float PoleLength, float BoardW, float BoardH)
         {
             var mb = new MeshBuilder();
             float x0 = PoleX - BoardW / 2, x1 = PoleX + BoardW / 2;
@@ -412,22 +420,24 @@ namespace CityMcp
         // phase, after Modification5, a sign lost its marks before the search tree saw it and was never drawn (seen in the game on 2026-12-22).
 
         private static readonly Dictionary<Entity, Entity> s_Want = new Dictionary<Entity, Entity>();
+        /// <summary>For each held protester's cim, the building it protests at: it faces away from it, to the street.</summary>
+        private static readonly Dictionary<Entity, Entity> s_Site = new Dictionary<Entity, Entity>();
         private static readonly Dictionary<Entity, (Entity sign, float3 at, float made)> s_At = new Dictionary<Entity, (Entity, float3, float)>();
         private static readonly List<Entity> s_Checking = new List<Entity>();
         private static int s_Shown, s_Checked;
         private static bool s_WasSaving;
 
         /// <summary>A held protester (the citizen, and its cim in the street) is to have a sign.</summary>
-        public static void Hold(EntityManager em, Entity citizen, Entity cim)
+        public static void Hold(EntityManager em, Entity citizen, Entity cim, Entity site)
         {
-            if (Protest.Count > 0) s_Want[citizen] = cim;
+            if (Protest.Count > 0) { s_Want[citizen] = cim; s_Site[cim] = site; }
         }
 
         /// <summary>The protester goes: its sign goes too, at the next frame's Modification1 phase.</summary>
-        public static void Let(EntityManager em, Entity citizen) => s_Want.Remove(citizen);
+        public static void Let(EntityManager em, Entity citizen) { if (s_Want.TryGetValue(citizen, out var cim)) s_Site.Remove(cim); s_Want.Remove(citizen); }
 
         /// <summary>A city is unloaded: its signs went with it.</summary>
-        public static void Forget() { s_Want.Clear(); s_At.Clear(); s_Checking.Clear(); }
+        public static void Forget() { s_Want.Clear(); s_At.Clear(); s_Checking.Clear(); s_Site.Clear(); ForgetHeld(); }
 
         /// <summary>
         /// SignSystem, every frame in Modification1. While a save is about to be written (SaveGameSystem is enabled for the frame whose
@@ -435,6 +445,14 @@ namespace CityMcp
         /// </summary>
         public static void Apply(EntityManager em, bool saving)
         {
+            if (HeldWorks)
+            {
+                ApplyHeld(em, saving);
+                // No standing signs while the protesters hold theirs.
+                foreach (var kv in s_At) Remove(em, kv.Value.sign);
+                s_At.Clear();
+                return;
+            }
             if (saving)
             {
                 if (!s_WasSaving && s_At.Count > 0) Mod.log.Info($"Signs: a save is coming, so {s_At.Count} signs are taken away first; they come back after it");

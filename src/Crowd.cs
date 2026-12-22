@@ -44,7 +44,7 @@ namespace CityMcp
         public static readonly Dictionary<string, (float xa, float xb, float z0, float z1)> Strips = new Dictionary<string, (float, float, float, float)>();
 
         /// <summary>Whether a point is on the building's strip, with a margin of a few metres. Without a known strip, within 20 m of the building.</summary>
-        private static bool OnStrip(EntityManager em, Entity building, float3 p)
+        internal static bool OnStrip(EntityManager em, Entity building, float3 p)
         {
             var t = em.GetComponentData<Game.Objects.Transform>(building);
             var name = City.Sys<PrefabSystem>().GetPrefab<PrefabBase>(em.GetComponentData<PrefabRef>(building))?.name;
@@ -211,7 +211,7 @@ namespace CityMcp
                         var r = em.GetComponentData<Game.Creatures.Resident>(cim);
                         if ((r.m_Flags & ResidentFlags.CannotIgnore) == 0) { r.m_Flags |= ResidentFlags.CannotIgnore; em.SetComponentData(cim, r); }
                     }
-                    Signs.Hold(em, e, cim);
+                    Signs.Hold(em, e, cim, site);
                     if (sample < 3 && em.HasComponent<Game.Objects.Transform>(cim))
                     {
                         var p = em.GetComponentData<Game.Objects.Transform>(cim).m_Position;
@@ -254,42 +254,13 @@ namespace CityMcp
         public static void BeforeSave()
         {
             var em = City.EM;
+            try { Signs.SaveCheck(em); } catch (Exception e) { Mod.log.Warn("Held signs, save check failed to run: " + e.Message); }
             int signs = Signs.RemoveAll(em);
             if (signs > 0) Mod.log.Info($"Protest: before the save {signs} signs were taken away; they come back after it");
             if (s_Held.Count == 0) return;
             int n = 0;
             foreach (var e in s_Held.ToList()) { Let(em, e, false); n++; }
             Mod.log.Info($"Protest: before the save {n} protesters were let go of the hold; they are held again after it");
-        }
-
-        /// <summary>
-        /// First try for signs in hand: the angry cims who stand get a clip of their own that holds a prop, copied from a standing clip
-        /// of the game that already does. The game picks the clip whose conditions match best, so only angry standing cims use it.
-        /// This round shows whether the mechanism works with a prop the game has; the sign's own model comes next.
-        /// </summary>
-        public static void HoldWhenAngry(PrefabSystem ps)
-        {
-            try
-            {
-                var clone = typeof(object).GetMethod("MemberwiseClone", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                int styles = 0; string used = null;
-                foreach (var style in Office.AllPrefabs(ps).OfType<CharacterStyle>())
-                {
-                    var list = style.m_Animations;
-                    if (list == null) continue;
-                    bool Prop(CharacterStyle.AnimationInfo a) => a?.target != null && a.target.TryGet<CharacterProperties>(out var cp) && !string.IsNullOrEmpty(cp.m_AnimatedPropName);
-                    var pick = list.FirstOrDefault(a => Prop(a) && a.activity == ActivityType.Standing && a.state == AnimationType.Idle && a.conditions == 0)
-                        ?? list.FirstOrDefault(a => Prop(a) && a.state == AnimationType.Idle && a.conditions == 0);
-                    if (pick == null || list.Any(a => a != null && a.conditions == ActivityCondition.Angry && a.activity == pick.activity && a.state == pick.state && Prop(a))) continue;
-                    var copy = (CharacterStyle.AnimationInfo)clone.Invoke(pick, null);
-                    copy.activity = ActivityType.Standing; copy.conditions = ActivityCondition.Angry;
-                    style.m_Animations = list.Concat(new[] { copy }).ToArray();
-                    ps.UpdatePrefab(style);
-                    styles++; used = used ?? $"{pick.name} ({pick.activity} {pick.state}, prop {pick.target.name})";
-                }
-                Mod.log.Info(styles > 0 ? $"Signs, first try: angry standing cims of {styles} styles hold a prop, from {used}" : "Signs, first try: no standing clip with a prop found");
-            }
-            catch (Exception e) { Mod.log.Warn("Signs, first try failed: " + e); }
         }
 
         /// <summary>Half the diagonal of a building's lot, in metres.</summary>
