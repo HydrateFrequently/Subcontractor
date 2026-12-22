@@ -41,7 +41,7 @@ With a ChatGPT plan you get what Claude subscribers get: the city tools only, th
 - Codex forgets its side of the chat when the app closes. The chat then goes on from its text, without the old tool results.
 - Plan limits are shown only for windows of 5 hours and 7 days.
 - Codex reports no cost, so hardmode uses OpenAI's price list.
-- A copy of an earlier conversation, a session that is open now, and `--terminal` work with Claude Code only.
+- `--terminal` works with Claude Code only. In place of it, a Codex session that is open can join the game (Linux, step 7 above).
 
 ### A model on your own computer
 Start one of these servers with a model that can use tools, then click **Local model** in the game. Leave the address empty to search this computer, or enter one.
