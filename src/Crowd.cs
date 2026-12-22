@@ -83,7 +83,8 @@ namespace CityMcp
                     int added = add > 0 ? Send(em, site, pos, add) : 0;
                     if (active) Stay(em, site, frame);
                     int there = Anger(em, site, pos, Reach(em, site) + 15f);
-                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), standing there {there}";
+                    int arrived = Arrived(em, site);
+                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), arrived {arrived}, standing there {there}";
                     if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
                 }
             }
@@ -170,6 +171,16 @@ namespace CityMcp
                 Mod.log.Info(styles > 0 ? $"Signs, first try: angry standing cims of {styles} styles hold a prop, from {used}" : "Signs, first try: no standing clip with a prop found");
             }
             catch (Exception e) { Mod.log.Warn("Signs, first try failed: " + e); }
+        }
+
+        /// <summary>For the log: the cims sent there who are at the place now (the game counts them as in the building).</summary>
+        private static int Arrived(EntityManager em, Entity site)
+        {
+            int n = 0;
+            using (var es = s_Sent.ToEntityArray(Allocator.Temp))
+                foreach (var e in es)
+                    if (em.GetComponentData<Leisure>(e).m_TargetAgent == site && em.HasComponent<CurrentBuilding>(e) && em.GetComponentData<CurrentBuilding>(e).m_CurrentBuilding == site) n++;
+            return n;
         }
 
         /// <summary>Half the diagonal of a building's lot, in metres.</summary>
@@ -273,6 +284,15 @@ namespace CityMcp
                             held[key] = held.TryGetValue(key, out var c) ? c + 1 : 1;
                         }
                 Mod.log.Info($"Probe: {held.Count} clips with a prop in hand:\n  " + string.Join("\n  ", held.Keys.Take(400)));
+                // Where a cim gets a prop for an activity: objects with activity locations (a bench to sit, a stand to read) name the prop.
+                var spots = new SortedSet<string>();
+                foreach (var o in all.OfType<ObjectPrefab>())
+                    if (o.TryGet<ActivityLocation>(out var al) && al.m_Locations != null)
+                        spots.Add($"{o.GetType().Name} {o.name}: prop {(string.IsNullOrEmpty(al.m_AnimatedPropName) ? "-" : al.m_AnimatedPropName)}, {al.m_Locations.Length} places: " +
+                            string.Join("; ", al.m_Locations.Take(6).Select(l => $"{l.m_Activity?.name} [{string.Join(",", l.m_Activity?.m_Activities ?? new ActivityType[0])}] at {l.m_Position}")));
+                Mod.log.Info($"Probe: {spots.Count} objects with activity places:\n  " + string.Join("\n  ", spots.Take(600)));
+                foreach (var ap in all.OfType<ActivityPropPrefab>())
+                    if (ap.m_Animations != null) Mod.log.Info($"Probe: prop {ap.name}: " + string.Join("; ", ap.m_Animations.Take(12).Select(a => $"{a.activity} {a.state} {a.gender} {a.name}")));
                 var props = new List<string>();
                 foreach (var r in all.OfType<RenderPrefab>())
                 {

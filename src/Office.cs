@@ -107,7 +107,6 @@ namespace CityMcp
                 Contract.Unlocks = $"the {Text("SubServices.NAME[" + tab.name + "]")} tab (milestone {Milestone(copy)})";
                 Texts();
                 if (Probe) Crowd.ProbeProps(ps);
-                if (Probe) Crowd.HoldWhenAngry(ps); // dev build only, until the signs work
 
                 string Numbers(PrefabBase p) => (p.TryGet<PlaceableObject>(out var po) ? $"cost {po.m_ConstructionCost}" : "no cost") + (p.TryGet<ServiceConsumption>(out var sc) ? $", upkeep {sc.m_Upkeep}, power {sc.m_ElectricityConsumption}" : "");
                 Mod.log.Info($"Procurement Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
@@ -132,7 +131,8 @@ namespace CityMcp
                 // Inside the lot as it is: a deeper lot left the building's own paths 8 m short of the road, so the game
                 // warned of no pedestrian access (seen in the game on 2026-12-22).
                 int d = copy.m_LotDepth, w = copy.m_LotWidth;
-                float z1 = d * 4f - 0.7f, z0 = z1 - 4.5f, x = w * 4f - 1.5f;
+                // Small and right at the front, so that the protesters stand close together and read as one crowd (the owner's wish).
+                float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f);
                 if (!Strip(ps, copy, z0, z1, x)) return;
                 if (!Paths(copy, z0, z1, x)) { Mod.log.Warn("Procurement Office forecourt: no footpath found, so no protesters"); return; }
                 Crowd.Spots = (z0, z1, x);
