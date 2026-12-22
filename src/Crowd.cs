@@ -173,13 +173,25 @@ namespace CityMcp
         {
             int held = 0, inside = 0, freed = 0;
             // Once a minute, where the first three held protesters really are, against the strip.
-            int sample = s_Sampled.TryGetValue(site, out var last) && UnityEngine.Time.realtimeSinceStartup - last < 60f ? 3 : 0;
+            int sample = s_Sampled.TryGetValue(site, out var last) && UnityEngine.Time.realtimeSinceStartup - last < 60f ? 3 : 0, onWay = sample == 0 ? 0 : 3;
             using (var es = s_Sent.ToEntityArray(Allocator.Temp))
                 foreach (var e in es)
                 {
                     if (em.GetComponentData<Leisure>(e).m_TargetAgent != site) continue;
                     bool here = em.HasComponent<CurrentBuilding>(e) && em.GetComponentData<CurrentBuilding>(e).m_CurrentBuilding == site;
-                    if (!here) continue; // still on the way
+                    if (!here) // still on the way: once a minute, where three of them are
+                    {
+                        if (onWay < 3 && em.HasComponent<CurrentTransport>(e) && em.Exists(em.GetComponentData<CurrentTransport>(e).m_CurrentTransport) &&
+                            em.HasComponent<Game.Objects.Transform>(em.GetComponentData<CurrentTransport>(e).m_CurrentTransport))
+                        {
+                            var w = em.GetComponentData<CurrentTransport>(e).m_CurrentTransport;
+                            var wp = em.GetComponentData<Game.Objects.Transform>(w).m_Position;
+                            var bt0 = em.GetComponentData<Game.Objects.Transform>(site);
+                            var wl = math.mul(math.inverse(bt0.m_Rotation), wp - bt0.m_Position);
+                            Mod.log.Info($"Protest check at {site.Index}: on the way {++onWay}: {math.distance(wp.xz, bt0.m_Position.xz):0} m from the building, at {wl.x:0.0}, {wl.z:0.0} in its own space, {(em.HasComponent<Game.Creatures.Human>(w) ? "walking" : "in a vehicle")}{(OnStrip(em, site, wp) ? ", already on the strip but not yet arrived" : "")}");
+                        }
+                        continue;
+                    }
                     var hh = em.HasComponent<HouseholdMember>(e) ? em.GetComponentData<HouseholdMember>(e).m_Household : Entity.Null;
                     bool visible = em.HasComponent<CurrentTransport>(e) && em.Exists(em.GetComponentData<CurrentTransport>(e).m_CurrentTransport);
                     bool leave = !active || em.HasComponent<HealthProblem>(e) || (hh != Entity.Null && em.HasComponent<Game.Agents.MovingAway>(hh));
@@ -207,7 +219,7 @@ namespace CityMcp
                         Mod.log.Info($"Protest check at {site.Index}: held protester {++sample}: {(OnStrip(em, site, p) ? "PASS, on the strip" : "FAIL, not on the strip")} at {l.x:0.0}, {l.z:0.0} m in the building's own space ({p.x:0.0}, {p.z:0.0} in the city)");
                     }
                 }
-            if (sample > 0) s_Sampled[site] = UnityEngine.Time.realtimeSinceStartup;
+            if (sample > 0 || onWay > 0) s_Sampled[site] = UnityEngine.Time.realtimeSinceStartup;
             return (held, inside, freed);
         }
 
