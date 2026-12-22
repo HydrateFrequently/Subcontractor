@@ -66,6 +66,29 @@ function Usage({ u, plan }) {
       say(Math.round(l.used) + "% · resets " + when(l.resets)))));
 }
 
+// Where the player dragged the window by its title, in pixels; null is its own place. Kept while the game runs, also when it is closed.
+// Other mods put their panels at the top left too (Traffic Manager's tools sat behind it), so the player can move it out of the way.
+let place = null;
+try { place = JSON.parse(localStorage.getItem("citymcp.place")) || null; } catch (e) { place = null; }
+const fit = (x, y, el) => {
+  const w = el ? el.offsetWidth : 0, hgt = el ? el.offsetHeight : 0;
+  return { x: Math.round(Math.max(0, Math.min(x, window.innerWidth - Math.min(w, window.innerWidth)))), y: Math.round(Math.max(0, Math.min(y, window.innerHeight - 40))) };
+};
+function useDrag(box) {
+  const [at, set] = React.useState(place);
+  React.useEffect(() => { if (place && box.current) { const f = fit(place.x, place.y, box.current); if (f.x !== place.x || f.y !== place.y) { place = f; set(f); } } }, []);
+  const down = (e) => {
+    if (e.button !== 0 || (e.target.closest && e.target.closest(".citymcp-act")) || !box.current) return;
+    const r = box.current.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const move = (m) => { place = fit(m.clientX - dx, m.clientY - dy, box.current); set(place); };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); try { localStorage.setItem("citymcp.place", JSON.stringify(place)); } catch (x) { } };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up); e.preventDefault();
+  };
+  // A double click on the title puts it back in its own place.
+  const reset = (e) => { if (e.target.closest && e.target.closest(".citymcp-act")) return; place = null; set(null); try { localStorage.removeItem("citymcp.place"); } catch (x) { } };
+  return [at ? { left: at.x + "px", top: at.y + "px" } : null, down, reset];
+}
+
 // Not in the window's state: closing the window or opening a menu must not lose the text.
 let draft = "", pending = null, sentBefore = null;
 const MAX = 4000; // characters in a prompt
@@ -131,6 +154,8 @@ function Window({ onClose }) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
     else if (e.key === "ArrowUp" || e.key === "ArrowDown") recall(e);
   };
+  const box = React.useRef(null);
+  const [placed, drag, unplace] = useDrag(box);
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
   const api = s.api || {};
@@ -140,8 +165,8 @@ function Window({ onClose }) {
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
   const status = !s.connected ? "" : s.busy && s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
 
-  return h("div", { className: "citymcp-window" },
-    h("div", { className: "citymcp-head" },
+  return h("div", { className: "citymcp-window", ref: box, style: placed || undefined },
+    h("div", { className: "citymcp-head", onMouseDown: drag, onDoubleClick: unplace, title: "Drag to move" },
       h("div", { className: "citymcp-text" }, "Subcontractor"),
       h("div", { className: "citymcp-row" },
         s.clients ? act("Disconnect", () => trigger(G, "disconnect")) : null,

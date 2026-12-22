@@ -2,7 +2,7 @@
 .citymcp-plainbutton { pointer-events: auto; padding: 8rem 14rem; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.9); color: #fff; font-size: 14rem; }
 .citymcp-plainbutton:hover { background-color: rgba(56, 74, 110, 0.95); }
 .citymcp-window { font-family: "CityMcp Mono", var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); width: 460rem; height: 480rem; pointer-events: auto; display: flex; flex-direction: column; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.94); color: #fff; font-size: 12rem; }
-.citymcp-head { display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8rem 12rem; background-color: rgba(0, 0, 0, 0.25); }
+.citymcp-head { cursor: move; display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8rem 12rem; background-color: rgba(0, 0, 0, 0.25); }
 .citymcp-act { flex: 0 0 auto; white-space: nowrap; padding: 2rem 8rem; margin-left: 6rem; opacity: 0.75; }
 .citymcp-act:hover { opacity: 1; }
 .citymcp-row { display: flex; flex-direction: row; }
