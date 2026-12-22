@@ -57,8 +57,13 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - One chat bridge runs at a time. Two small lock files in your private runtime folder hold a process number, nothing else.
 - Claude Code never gets the token. Its tool calls come to the bridge through its own pipes.
 - No core dumps, for the bridge and for the Claude Code it starts. On Linux other programs of the same user cannot inspect the bridge. On Windows there is no such protection.
-- The in-game agent has the city tools only: no shell, no files, no other servers, no settings or instructions from your folders.
+- The in-game agent has the city tools only: no shell, no files, no other servers, no settings or instructions from your folders, except the files below.
 - `--terminal` (Linux) starts your normal Claude Code with the city tools added. The bridge accepts one connection, from that Claude Code only. The window has no Stop for it: press Escape in Claude Code, or **Disconnect**. After a disconnect, start it again.
+
+## Standing instructions
+The `.md` files in `ModsData/CityMcp/instructions` go to the agent, and so to Anthropic, as your own instructions. The window can only write plain `.md` files directly in that folder: a name with a path is refused.
+Programs and mods of your own user can change these files too. The window lists all of them, so look there when the agent does something odd. They give the agent no more tools: it can still only change the city. Read a file from someone else before you put it there.
+A file that holds an API key is not saved from the window and not used.
 
 ## Text from saves and downloads
 City, road, district and asset names can come from a downloaded save or asset. Someone could write instructions for an AI into them.

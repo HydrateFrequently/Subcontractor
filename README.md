@@ -89,6 +89,14 @@ Demolished things, terrain and money do not come back, and refunds follow the ga
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
 - Each finished tool call is one grey line.
 
+## Standing instructions
+Click **Instructions** in the chat window, then **New file**, to write a `CLAUDE.md` or other `.md` files with what the agent should always do, such as "Use roundabouts, not traffic lights".
+- The agent gets all files, in every city, with the app and with an API key. A change counts from the next prompt. Your prompt counts more than the files.
+- They are plain files in `ModsData/CityMcp/instructions`, so you can also edit them there. Folders inside it are not read.
+- At most 20 files, 8,000 characters each and 24,000 together. The list says when a file is not used. Claude reads them once per chat, so long files cost tokens.
+- **Remove** renames a file to `.md.old`, which the agent does not read.
+- They cannot lift the game's checks or give the agent more tools. `--terminal` does not use them: there your own Claude Code reads its own `CLAUDE.md`.
+
 ## Chat log
 Every chat is written to `ModsData/CityMcp/chats` while it happens, so it survives a crash. After a game start or **Clear**, **Load** brings back the last chat.
 The agent then continues it. When the Subcontractor app was restarted too, the agent gets only the end of the chat as text (up to 12,000 characters), without the old tool results, which costs fewer tokens. Without **Load**, the agent starts fresh.
