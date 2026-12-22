@@ -161,7 +161,10 @@ function Window({ onClose }) {
   const api = s.api || {};
   const model = s.connected ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
-  React.useEffect(() => { if (s.connected) setKey(null); }, [s.connected]);
+  const [url, setUrl] = React.useState(null); // the address of a local model server while it is typed
+  React.useEffect(() => { if (s.connected) { setKey(null); setUrl(null); } }, [s.connected]);
+  const urlDone = () => { trigger(G, "local", url.trim()); setUrl(null); };
+  const keys = api.keys || [], maker = { claude: "Claude", openai: "OpenAI" };
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
   const status = !s.connected ? "" : s.busy && s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
 
@@ -198,16 +201,21 @@ function Window({ onClose }) {
           act("No", () => trigger(G, "cancel"))))
       : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say("Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
       : key_ !== null ? h("div", { className: "citymcp-pair" },
-        h("div", { className: "citymcp-line" }, "Paste your Claude API key. You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
-        h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-ant-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
+        h("div", { className: "citymcp-line" }, "Paste an API key of Claude (sk-ant-...) or OpenAI (sk-...). You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
+        h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
         h("div", { className: "citymcp-row" }, act("Save and connect", keyDone), act("Cancel", () => setKey(null))))
-      : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Checking the API key..."))
-      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Use an API key, or open the Subcontractor app to use your Claude plan."),
+      : url !== null ? h("div", { className: "citymcp-pair" },
+        h("div", { className: "citymcp-line" }, "Start Colibri, llama.cpp or Ollama with a model first. Leave this empty to look for it on this computer, or enter its address. Your prompts and city data go there."),
+        h("input", { className: "citymcp-input citymcp-key citymcp-url", autoFocus: true, value: url, maxLength: 200, placeholder: "http://127.0.0.1:11434", onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") urlDone(); } }),
+        h("div", { className: "citymcp-row" }, act("Connect", urlDone), act("Cancel", () => setUrl(null))))
+      : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Connecting..."))
+      : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal is connected and works. Only to chat here: open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude plan, use an API key, or a model on your own computer."),
         h("div", { className: "citymcp-col" },
           act(s.clients ? "Connect chat" : "Connect app", () => trigger(G, "connect")),
-          act(api.key ? "Use saved key" : "Use API key", () => api.key ? trigger(G, "api") : setKey("")),
-          api.key ? act("Forget key", () => trigger(G, "forget")) : null)) : null,
-    api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
+          keys.map((k) => h("div", { key: k, className: "citymcp-row" }, act("Use " + maker[k] + " key", () => trigger(G, "api", k)), act("Forget", () => trigger(G, "forget", k)))),
+          keys.length < 2 ? act(keys.length ? "Add API key" : "Use API key", () => setKey("")) : null,
+          act("Local model", () => setUrl(api.url || "")))) : null,
+    api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.at ? api.model + " at " + api.at : api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
       h("div", { className: "citymcp-row" },
         api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null)) : null,
     s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, say("Other programs with access: " + (s.clients - 1))) : null,

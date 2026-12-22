@@ -54,8 +54,8 @@ def run(text, *steps):
     return [(m["role"], m["text"]) for m in s["messages"][n:]], seen[q:], s
 def roles(ms, r): return [t for k, t in ms if k == r]
 try:
-    s = cmd(); ok("no key at the start", not s["api"]["key"] and not s["api"]["on"], s["api"])
-    cmd("key hello"); ok("something else is not taken as a key", "not a Claude API key" in cmd()["messages"][-1]["text"] and not models)
+    s = cmd(); ok("no key at the start", not s["api"]["keys"] and not s["api"]["on"], s["api"])
+    cmd("key hello"); ok("something else is not taken as a key", "not an API key of Claude or OpenAI" in cmd()["messages"][-1]["text"] and not models)
     cmd("key sk-ant-" + "admin01-" + "y" * 40); ok("an Admin key is refused", "Admin key" in cmd()["messages"][-1]["text"] and not models)
     cmd("key sk-ant-" + "wrong-" + "z" * 40); s = until(lambda s: "not accepted" in s["messages"][-1]["text"]); ok("a wrong key is refused and not saved", "not accepted" in s["messages"][-1]["text"] and not s["connected"] and not (d / "api-key.txt").exists(), s)
     cmd("key sk-ant-" + "redirect-" + "z" * 40); until(lambda s: "302" in s["messages"][-1]["text"]); ok("the key does not follow a redirect", hits["redirect"] == 0 and "302" in cmd()["messages"][-1]["text"])
@@ -107,7 +107,7 @@ try:
     cmd("limit 100"); run("big", reply(text(0, "Big."), inp=160000)); ms, rq, s = run("after", reply(text(0, "Small."))); t = rq[0]["messages"]; ok("a long chat goes on from its text", len(t) == 1 and t[0]["content"][0]["text"].startswith("[Earlier in this chat:]") and "Agent: Big." in t[0]["content"][0]["text"] and t[0]["content"][0]["text"].endswith("after"), t)
     plan[:] = [reply(tool(0, "steps", {}, "t7"), stop="tool_use")]; before = cmd()["steps"]; cmd("send work"); until(lambda s: s["steps"] > before + 1); cmd("revoke"); s = until(lambda s: not s["connected"] and not s["api"]["on"]); ok("Disconnect ends all", not s["connected"] and not s["busy"] and s["clients"] == 0 and not s["api"]["on"], s)
     cmd("api"); s = until(lambda s: s["connected"]); ms, rq, s = run("back", reply(text(0, "Here again."))); ok("the saved key connects again", s["api"]["on"] and roles(ms, "agent") == ["Here again."], ms)
-    cmd("forget"); s = until(lambda s: not s["connected"]); ok("Forget key deletes it and disconnects", not (d / "api-key.txt").exists() and not s["api"]["key"] and not s["connected"], s["api"])
+    cmd("forget"); s = until(lambda s: not s["connected"]); ok("Forget key deletes it and disconnects", not (d / "api-key.txt").exists() and not s["api"]["keys"] and not s["connected"], s["api"])
     cmd("flush"); errs.flush(); everything = "".join(p.read_text() for p in d.rglob("*") if p.is_file()); ok("the key is in no log and no chat", KEY not in everything and len(list((d / "chats").iterdir())) > 0); e = (d / "err").read_text(); ok("no unexpected errors", "Exception" not in e, e[-800:])
 finally: game.kill()
 print("failures:", bad); sys.exit(bool(bad))

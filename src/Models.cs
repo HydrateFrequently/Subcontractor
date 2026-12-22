@@ -5,21 +5,28 @@ using System.Text.RegularExpressions;
 namespace CityMcp
 {
     /// <summary>
-    /// The Claude models that the player can choose in the window. The API key and the Subcontractor app each keep their own choice:
-    /// one costs money per token, the other uses the plan and also has "Default", which leaves it to Claude Code.
+    /// The models that the player can choose in the window. The Claude key, the OpenAI key, the local server and the Subcontractor app each keep their own choice:
+    /// a key costs money per token, a local model is free, and the app uses the plan and also has "Default", which leaves it to Claude Code.
     /// A new choice counts from the next prompt. No game types, so it can be tested outside the game.
     /// </summary>
     public static class Models
     {
         public sealed class Model
         {
-            /// <summary>line: Claude Code's name for the newest model of its kind. id: for the API.</summary>
+            /// <summary>line: Claude Code's name for the newest model of its kind, or the middle of OpenAI's name. id: for the API.</summary>
             public string line, id, name;
-            public double input, output, write, read; // USD per million tokens, caching for 5 minutes
-            /// <summary>Requests with more input tokens than this cost 5 times as much. 0: one price.</summary>
+            public double input, output, write, read; // USD per million tokens, caching for the shortest time
+            /// <summary>Requests with more input tokens than this cost so many times as much. 0: one price.</summary>
             public long dearAbove;
+            public double dearIn = 1, dearOut = 1;
             /// <summary>The API can send its notes between tool calls apart from its thinking. Others write them as normal text.</summary>
             public bool notes = true;
+
+            public double Cost(long fresh, long written, long cached, long answer)
+            {
+                bool dear = dearAbove > 0 && fresh + written + cached > dearAbove;
+                return ((fresh * input + written * write + cached * read) * (dear ? dearIn : 1) + answer * output * (dear ? dearOut : 1)) / 1e6;
+            }
         }
 
         // Prices and names: platform.claude.com, 2026-12-22.
@@ -28,11 +35,34 @@ namespace CityMcp
             new Model { line = "fable", id = "claude-fable-5-2", name = "Fable 5.2", input = 8, output = 40, write = 10, read = 0.2 },
             new Model { line = "opus", id = "claude-opus-5-6", name = "Opus 5.6", input = 4, output = 20, write = 5, read = 0.2 },
             new Model { line = "sonnet", id = "claude-sonnet-5-6", name = "Sonnet 5.6", input = 2, output = 10, write = 2.5, read = 0.1 },
-            new Model { line = "haiku", id = "claude-haiku-5-5", name = "Haiku 5.5", input = 0.1, output = 0.5, write = 0.125, read = 0.01, dearAbove = 100000, notes = false },
+            new Model { line = "haiku", id = "claude-haiku-5-5", name = "Haiku 5.5", input = 0.1, output = 0.5, write = 0.125, read = 0.01, dearAbove = 100000, dearIn = 5, dearOut = 5, notes = false },
+        };
+        // Prices and names: developers.openai.com, 2026-12-22.
+        public static readonly Model[] OpenAi =
+        {
+            new Model { line = "astra", id = "gpt-6.3-astra", name = "GPT-6.3 Astra", input = 8, output = 40, write = 10, read = 0.4, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
+            new Model { line = "sol", id = "gpt-6.2-sol", name = "GPT-6.2 Sol", input = 2, output = 10, write = 2.5, read = 0.1, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
+            new Model { line = "terra", id = "gpt-6.1-terra", name = "GPT-6.1 Terra", input = 1, output = 5, write = 1.25, read = 0.05, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
+            new Model { line = "luna", id = "gpt-6-luna", name = "GPT-6 Luna", input = 0.1, output = 0.5, write = 0.125, read = 0.01, dearAbove = 272000, dearIn = 2, dearOut = 1.5 },
         };
         private static readonly Model Usual = All.First(m => m.line == "opus");
 
-        /// <summary>For the agent with an API key. A model of an earlier version of the mod becomes the newest of its kind, so that a cheap choice stays cheap.</summary>
+        /// <summary>The choice for the agent inside the game. by: claude, openai or local.</summary>
+        public static Model Now(string by)
+        {
+            if (by == "openai") return OpenAi.FirstOrDefault(m => m.id == Mod.config.openAiModel) ?? OpenAi.FirstOrDefault(m => (Mod.config.openAiModel ?? "").EndsWith("-" + m.line)) ?? OpenAi.First(m => m.line == "sol");
+            if (by == "local") { string id = Mod.config.localModel ?? ""; return new Model { line = id, id = id, name = Short(id), notes = false }; }
+            return Api;
+        }
+
+        /// <summary>llama.cpp names a model by its file, with the whole path.</summary>
+        internal static string Short(string id)
+        {
+            string s = Regex.Replace(id.Substring(id.LastIndexOfAny(new[] { '/', '\\' }) + 1), @"(-\d{5}-of-\d{5})?\.gguf$", "");
+            return s.Length > 40 ? s.Substring(0, 39) + "…" : s == "" ? "local model" : s;
+        }
+
+        /// <summary>For the Claude API. A model of an earlier version of the mod becomes the newest of its kind, so that a cheap choice stays cheap.</summary>
         public static Model Api => Find(Mod.config.model);
         public static Model Find(string id) => All.FirstOrDefault(m => m.id == id) ?? All.FirstOrDefault(m => (id ?? "").StartsWith("claude-" + m.line + "-")) ?? Usual;
 
@@ -43,8 +73,11 @@ namespace CityMcp
         /// <summary>The player chose a line in the window.</summary>
         public static void Choose(string line)
         {
+            string by = Direct.By;
             var m = All.FirstOrDefault(x => x.line == line);
-            if (Direct.On) { if (m == null) return; Mod.config.model = m.id; }
+            if (by == "openai") { var o = OpenAi.FirstOrDefault(x => x.line == line); if (o == null) return; Mod.config.openAiModel = o.id; }
+            else if (by == "local") { if (!Direct.Served.Contains(line)) return; Mod.config.localModel = line; }
+            else if (by == "claude") { if (m == null) return; Mod.config.model = m.id; }
             else if (m == null && line != "") return;
             else if (line != App) { Mod.config.appModel = line; s_Used = ""; }
             Mod.config.Save();
@@ -62,10 +95,11 @@ namespace CityMcp
         /// <summary>For the window. used is empty until it is known.</summary>
         public static object Snapshot()
         {
-            bool api = Direct.On;
-            var list = All.Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
-            if (!api) list = new[] { new { line = "", name = "Default" } }.Concat(list);
-            return new { now = api ? Api.line : App, used = api ? Api.name : s_Used, list = list.ToArray() };
+            string by = Direct.By;
+            if (by == "local") return new { now = Now(by).line, used = Now(by).name, list = Direct.Served.Take(30).Select(id => new { line = id, name = Short(id) }).ToArray() };
+            var list = (by == "openai" ? OpenAi : All).Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
+            if (by == "") list = new[] { new { line = "", name = "Default" } }.Concat(list);
+            return new { now = by == "" ? App : Now(by).line, used = by == "" ? s_Used : Now(by).name, list = list.ToArray() };
         }
     }
 }
