@@ -54,6 +54,9 @@ namespace CityMcp
         public static int Version => Volatile.Read(ref s_Version);
         public static bool Connected { get { lock (s_Lock) return s_Watch.Elapsed.TotalSeconds - s_LastPoll < 35; } }
 
+        /// <summary>Asks the companion for the player's earlier conversations.</summary>
+        public static void AskAgents() { lock (s_Lock) Push(new JObject { ["type"] = "agents" }); }
+
         public static void Touch() => Changed();
         private static void Changed() { Interlocked.Increment(ref s_Version); }
 
@@ -97,6 +100,7 @@ namespace CityMcp
                 if (past != "") o["past"] = past;
                 if (prefabs != null) o["prefabs"] = prefabs;
                 if (rules != "") o["rules"] = rules;
+                if (Agents.Chosen != "") o["agent"] = Agents.Chosen; // this too
                 if (Models.App != "") o["model"] = Models.App; // only the companion reads it
                 Push(o);
             }
@@ -212,6 +216,7 @@ namespace CityMcp
             {
                 s_Out.Clear();
                 s_LastPoll = double.MinValue;
+                Agents.Gone();
                 bridge = s_Bridge;
                 s_Bridge = default;
                 s_Hold = s_Queue.Count > 0;
@@ -285,6 +290,8 @@ namespace CityMcp
                     case "fee": Fee.Bill(e); break;
                     case "tokens": Usage.Tokens(e); break;
                     case "model": Models.Used(Json.Str(e["text"]), Json.Str(e["choice"])); break;
+                    case "who": Agents.Who(text); break;
+                    case "agents": Agents.Listed(e); break;
                     case "limits": Usage.Limits(e["windows"]); break;
                     case "status": s_Status = Cut(text, MaxStatus); break;
                     case "error": if (s_Busy) Add("error", text); s_Busy = false; s_Status = ""; ended = true; break;
@@ -306,7 +313,7 @@ namespace CityMcp
         public static string Snapshot(bool connected)
         {
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { connected, api = Direct.State, model = Models.Snapshot(), clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
+                return JsonConvert.SerializeObject(new { connected, api = Direct.State, model = Models.Snapshot(), agent = Agents.Snapshot(), clients = Pairing.Clients, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
         }
     }
 }

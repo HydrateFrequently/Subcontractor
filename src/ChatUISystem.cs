@@ -36,6 +36,9 @@ namespace CityMcp
             AddBinding(new TriggerBinding("cityMcp", "api", Direct.Connect));
             AddBinding(new TriggerBinding("cityMcp", "forget", Direct.Forget));
             AddBinding(new TriggerBinding<string>("cityMcp", "model", Models.Choose));
+            AddBinding(new TriggerBinding("cityMcp", "openAgents", Agents.Look));
+            AddBinding(new TriggerBinding<string>("cityMcp", "agent", Agents.Choose));
+            AddBinding(new TriggerBinding("cityMcp", "copyJoin", () => UnityEngine.GUIUtility.systemCopyBuffer = Agents.JoinText));
             AddBinding(new TriggerBinding("cityMcp", "more", Direct.More));
             AddBinding(new TriggerBinding("cityMcp", "deselect", () => Selection.Set(null)));
             AddBinding(new TriggerBinding("cityMcp", "stay", Selection.ToggleStay));

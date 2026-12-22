@@ -126,7 +126,34 @@ function Rules({ act }) {
           sure === f.name ? act("No", () => setSure("")) : act("Remove", () => setSure(f.name)))))
         : h("div", { className: "citymcp-msg citymcp-old" }, "No files yet. Click New file to write a CLAUDE.md.")));
 }
-let rulesOpen = false; // the window shows the files, not the chat
+let pageOpen = ""; // what the window shows in place of the chat: "rules" for the files, "agents" for the choice of agent
+
+// Who answers in the chat: a new agent, a copy of an earlier Claude Code conversation, or a session that is open and joins.
+const day = (s) => { const d = new Date(s * 1000), now = new Date(); return (d.toDateString() === now.toDateString() ? "today" : d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === now.getFullYear() ? "" : " " + d.getFullYear())) + " " + two(d.getHours()) + ":" + two(d.getMinutes()); };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function Agents({ a, act, busy, onDone }) {
+  const [how, setHow] = React.useState(false), [copied, setCopied] = React.useState(false);
+  React.useEffect(() => { trigger(G, "openAgents"); }, []);
+  const choose = (id) => { trigger(G, "agent", id); onDone(); };
+  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === a.now ? " citymcp-on" : "") },
+    h("div", { className: "citymcp-text" }, name, h("div", { className: "citymcp-old" }, more)),
+    id === a.now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
+  if (how) return h("div", { className: "citymcp-rules" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say("A Claude Code session that is open now can answer here, with all that it knows, its files and its tools.")),
+    ["1. Exit the Subcontractor app: right-click its tray icon.", "2. Send this to Claude in that session:"].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
+    h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-text citymcp-quote" }, a.join), act(copied ? "Copied" : "Copy", () => { trigger(G, "copyJoin"); setCopied(true); })),
+    ["3. Go back to the chat here, click Connect app, compare the digits and click Allow.", "Stop then ends its work in the city, but cannot interrupt its thinking. To get the usual agent back, close that session or ask it to leave, and open the app again."].map((t) => h("div", { key: t, className: "citymcp-row citymcp-sel citymcp-step" }, say(t))),
+    h("div", { className: "citymcp-row citymcp-sel" }, say(""), act("Back", () => setHow(false))));
+  return h("div", { className: "citymcp-rules" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say("Who answers in this chat?" + (busy ? " A change counts from the next prompt." : ""))),
+    h(Scrollable || "div", Scrollable ? { className: "citymcp-files", trackVisibility: "always" } : { className: "citymcp-files citymcp-plain" },
+      row("", "New agent", "Knows this chat and your instructions."),
+      a.now && !a.list.some((t) => t.id === a.now) ? row(a.now, a.name, "") : null,
+      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or a copy of an earlier Claude Code conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
+      a.list.length ? a.list.map((t) => row(t.id, t.title, (t.folder ? t.folder + ", " : "") + day(t.at)))
+        : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
+    a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code session that is open now."), act("How", () => setHow(true))) : null);
+}
 
 // Not in the window's state: closing the window or opening a menu must not lose the text.
 let draft = "", pending = null, sentBefore = null;
@@ -139,9 +166,9 @@ function Window({ onClose }) {
   const write = (t) => { draft = t = t.slice(0, MAX); setText(t); };
   const [sure, setSure] = React.useState(""); // the backup that the player was asked about
   React.useEffect(() => { setSure(""); }, [s.backup, s.busy]);
-  const [page, setPage] = React.useState(rulesOpen);
-  const turn = () => { rulesOpen = !page; setPage(rulesOpen); };
-  const files = page && !s.digits; // the digits must always be seen
+  const [page, setPage] = React.useState(pageOpen);
+  const turn = (p) => { pageOpen = p; setPage(p); };
+  const files = s.digits ? "" : page; // the digits must always be seen
   const log = React.useRef(null);
   const rows = Math.min(6, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 54)), 0));
   // New text scrolls the log only when the player is at its end.
@@ -201,7 +228,8 @@ function Window({ onClose }) {
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
   const api = s.api || {};
-  const model = s.connected ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
+  const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
+  const model = s.connected && agent.who !== "session" ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   React.useEffect(() => { if (s.connected) setKey(null); }, [s.connected]);
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
@@ -211,11 +239,11 @@ function Window({ onClose }) {
     h("div", { className: "citymcp-head", onMouseDown: drag, onDoubleClick: unplace, title: "Drag to move" },
       h("div", { className: "citymcp-text" }, "Subcontractor"),
       h("div", { className: "citymcp-row" },
-        act(files ? "Chat" : "Instructions", turn),
+        act(files ? "Chat" : "Instructions", () => turn(files ? "" : "rules")),
         s.clients ? act("Disconnect", () => trigger(G, "disconnect")) : null,
         s.busy ? act("Stop", () => trigger(G, "stop")) : act("Clear", () => trigger(G, "clear")),
         act("Close", onClose))),
-    files ? h(Rules, { act }) : h(React.Fragment, null,
+    files === "rules" ? h(Rules, { act }) : files ? h(Agents, { a: agent, act, busy: s.busy, onDone: () => turn("") }) : h(React.Fragment, null,
     h(Scrollable || "div", Scrollable ? { className: "citymcp-log", ref: log, trackVisibility: "always", onScroll: scrolled } : { className: "citymcp-log citymcp-plain", ref: log, onScroll: scrolled },
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
       (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.role === "agent" ? md(m.text) : m.text))),
@@ -225,6 +253,8 @@ function Window({ onClose }) {
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
       model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
     model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
+    s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (agent.who === "session" ? "your open Claude Code session" : agent.now ? agent.name : "New agent")),
+      agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
     s.selection ? h("div", { className: "citymcp-row citymcp-sel" }, say("Area: " + s.selection),
       h("div", { className: "citymcp-row" },
         act("Stay inside: " + (s.stay ? "on" : "off"), () => trigger(G, "stay")),

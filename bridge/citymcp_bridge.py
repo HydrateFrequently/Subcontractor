@@ -5,7 +5,7 @@ Run it on the same computer as the game: python3 citymcp_bridge.py, or once with
 In the game, click Agent, then Connect, compare the six digits and click Allow. The session token stays in this program's memory.
 Claude gets only the city tools, through this program: no token, no shell, no files, no other MCP servers.
 """
-import argparse, hashlib, hmac, http.client, importlib.util, json, math, os, queue, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, hmac, http.client, importlib.util, json, math, os, queue, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 SYSTEM = ("You are the city agent inside a running Cities: Skylines II game. The player types in a small in-game window and knows the game very well. "
@@ -326,7 +326,7 @@ class Game:
 
     def event(self, kind, text="", **more):
         """True when the game has it."""
-        for _ in range(3 if kind in ("done", "error", "fee") else 1):  # without these the window would stay busy
+        for _ in range(3 if kind in ("done", "error", "fee", "who", "agents") else 1):  # without these the window would stay busy
             try:
                 self.call("/chat/event", {"type": kind, "text": text, **more})
                 return True
@@ -505,10 +505,11 @@ MODELS = ("fable", "opus", "sonnet", "haiku")  # Claude Code's names for the new
 
 
 class Job:
-    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules=""):
+    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None):
         self.text, self.shown = text, shown or text
         self.chat, self.past = chat, past  # the conversation in the game, and its text until now
         self.prefabs = prefabs  # what can be built now
+        self.agent = agent if type(agent) is str and part("conversations").ID.fullmatch(agent) else None  # the earlier conversation whose copy answers
         self.rules = rules  # the player's standing instructions, all files as one text
         self.model = model if model in MODELS else None  # chosen in the game's window; None leaves it to --model or Claude Code
         self.stopped, self.over, self.started = False, False, False
@@ -608,6 +609,10 @@ def standing(known, now):
     return ("[The player changed the standing instructions. These replace the earlier ones:]\n" if known else "[The player's standing instructions, from files that they wrote for you:]\n") + now + "\n"
 
 
+COPY = ("[You are now a copy of this conversation, and the player's city agent in the game. Use what you know from it. Only the city tools work here: "
+        "no files, no commands and no messages to others. The original conversation does not learn what happens here.]\n")
+
+
 class Agent:
     """Runs Claude Code without a window. Its tool calls come to this process through its own pipes (MCP type "sdk")."""
 
@@ -618,7 +623,7 @@ class Agent:
         self.session, self.proc = None, None
         self.doing = ""  # the city tool in use, for the window
         self.number = 0  # of the last piece of a reply
-        self.chat = None  # the game's id of the conversation in self.session
+        self.chat = None  # the game's id of the conversation in self.session, and the agent chosen for it
         self.known = None  # the prefab list as that conversation has it
         self.rules = ""  # and the player's standing instructions
         self.total = 0.0  # what Claude Code has reported for this conversation so far
@@ -627,8 +632,8 @@ class Agent:
         self.lock, self.open, self.jobs = threading.Lock(), [], queue.Queue()
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules=""):
-        job = Job(text, shown, chat, past, prefabs, model, rules)
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None):
+        job = Job(text, shown, chat, past, prefabs, model, rules, agent)
         with self.lock:
             self.open.append(job)
         self.jobs.put(job)
@@ -708,17 +713,24 @@ class Agent:
                "--disable-slash-commands", "--system-prompt", SYSTEM]
         if job.model or self.args.model:
             cmd += ["--model", job.model or self.args.model]
-        if job.chat != self.chat:
-            self.chat, self.session = job.chat, None  # the game was restarted, or another chat was loaded
+        if (job.chat, job.agent) != self.chat:
+            self.chat, self.session = (job.chat, job.agent), None  # the game was restarted, another chat was loaded, or another agent was chosen
         resumed = self.session
         if not resumed:
             self.known, self.rules = None, ""
         before = standing(self.rules, job.rules) + listing(self.known, job.prefabs) + (f"[Earlier in this chat:]\n{job.past}\n" if job.past and not resumed else "")
+        if job.agent:
+            cmd += ["--system-prompt-snapshot", "off"]  # else Claude Code uses the system prompt of the earlier conversation, also in the copy
+            if not resumed:
+                before = COPY + before
         fresh = f"{before}[New message:]\n{job.text}" if before else job.text
         if resumed:
             cmd += ["--resume", resumed]
         else:
             self.total = 0.0
+            if job.agent:
+                cmd += ["--resume", job.agent, "--fork-session"]
+                self.total = part("conversations").spent(job.agent)
         job.started = job.over = False
         self.limits = None  # sent again with every prompt, so that a game started again gets them too
         self.doing = ""
@@ -756,7 +768,10 @@ class Agent:
                 self.run(job)
             else:
                 err.seek(0)
-                self.game.event("error", why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}.")
+                why = why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}."
+                if job.agent and not job.started:
+                    why = f"The chosen conversation could not be opened. Choose another agent. Claude Code said: {why}"
+                self.game.event("error", why)
 
     def talk(self, p, job, prompt):
         """Returns None when Claude finished, else the reason or an empty string."""
@@ -1144,7 +1159,19 @@ def run(args, tell):
         os.ftruncate(alone.file, 0)
 
 
+def offer(game):
+    """The earlier conversations that the player can choose, and how to let an open one join."""
+    try:
+        talks = part("conversations").newest()
+    except Exception as e:  # the files belong to Claude Code and can change
+        print(f"No list of conversations: {type(e).__name__}: {e}", flush=True)
+        talks = []
+    join = f"Join my game: run python3 {shlex.quote(os.path.abspath(__file__))} --join help and do what it says." if sys.platform == "linux" else ""
+    game.event("agents", list=talks, join=join)
+
+
 def chat(game, agent, tell):
+    game.event("who", "app")
     while True:
         try:
             m = game.call("/chat/next", timeout=40)
@@ -1157,6 +1184,7 @@ def chat(game, agent, tell):
             else:
                 print("Session ended in the game." if isinstance(e, Unauthorized) else "The game closed.", flush=True)
             game.wait_for_player(tell)
+            game.event("who", "app")
             agent.pay()
             continue
         except NETWORK:
@@ -1164,10 +1192,12 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "")
+            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"))
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window
+        elif kind == "agents":
+            threading.Thread(target=offer, args=(game,), daemon=True).start()
         elif kind == "reset":
             agent.session = None
 
