@@ -100,6 +100,9 @@ namespace CityMcp
             return a > 1e-6 ? 1 : a < -1e-6 ? -1 : 0;
         }
 
+        /// <summary>The game's own data centre buildings, where protesters gather too.</summary>
+        public static bool IsDataCentre(string prefab) => prefab != null && (prefab.StartsWith("ServerFarm", System.StringComparison.OrdinalIgnoreCase) || prefab.StartsWith("DataCenter", System.StringComparison.OrdinalIgnoreCase)) && !prefab.Contains("_LOD");
+
         public const string NotYours = "Only you can build or remove the " + OfficeName + ".";
     }
 }

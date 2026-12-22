@@ -4,7 +4,7 @@ Needs: a city with residents, traffic, zoning and buildings; a working (powered,
 Connect and Allow in the game (once per game start); a Box selection over a lived-in part of the city with junctions,
 houses and trees in it. The office part needs the player to switch the office off and on in its info panel.
 Writes every call and result to tests/live-moves-<time>.log, and the mod's own log lines (Protest, Probe) at the end.
-Run: python3 tests/live_moves.py [--no-office]   (no keyboard needed: it waits for the game to show each step)"""
+Run: python3 tests/live_moves.py [--no-office] [--no-protest]   (no keyboard needed: it waits for the game to show each step)"""
 import json, math, pathlib, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import call as c
@@ -134,6 +134,18 @@ try:
         unpowered = lambda: "electricity" in json.dumps(write_probe()).lower() or "power" in json.dumps(write_probe()).lower()
         ok("without power it stops changes", wait("Cut the office's power: bulldoze the power line or switch off the power plant. (5 minutes)", unpowered), write_probe())
         ok("with power again it lets changes through", wait("Give it power again.", lambda: write_probe().get("ok")), write_probe())
+    # Protesters: at the office and at each data centre (ServerFarm01), once at least one prompt was sent in this game.
+    import re
+    def standing(where):
+        try: lines = [l for l in GAME_LOG.read_text(errors="replace").splitlines() if "Protest at " + where in l]
+        except OSError: return 0
+        m = re.search(r"standing there (\d+)", lines[-1]) if lines else None
+        return int(m.group(1)) if m else 0
+    if "--no-protest" not in sys.argv:
+        t("run_simulation", minutes=60, speed=3)
+        ok("protesters stand at the office", wait("Protesters: a prompt must have been sent in this game. Waiting for them at the office.", lambda: standing("the office") > 0, 240))
+        t("screenshot", width=1280)
+        ok("protesters stand at a data centre", wait("And at a data centre, if the city has one.", lambda: standing("data centre") > 0, 240))
 finally:
     if mine > 0: r = t("undo_last", count=min(20, mine)); ok("left-over changes taken back", r.get("ok"), r)
     s = t("get_mod_stats"); say(f"main thread: {s}")

@@ -31,15 +31,22 @@ namespace CityMcp
         private const float Hours = 3f;
 
         private static float s_Next;
-        private static string s_Last;
-        private static EntityQuery s_Sent, s_Free, s_Walkers;
+                private static EntityQuery s_Sent, s_Free, s_Walkers;
         private static World s_World;
         private static uint s_Seed = 1;
 
-        /// <summary>Main thread, from the window's tick. Cheap when nothing is missing: two small queries every five seconds.</summary>
+        /// <summary>The game's data centres that got a protest strip (Office.DataCentres).</summary>
+        public static readonly List<PrefabBase> DataCentres = new List<PrefabBase>();
+        private static EntityQuery s_Buildings;
+        private static readonly Dictionary<Entity, string> s_LastAt = new Dictionary<Entity, string>();
+
+        /// <summary>
+        /// Main thread, from the window's tick. Protests at the working office (office is Null when it does not work) and at every data centre
+        /// of the game, each with the same number of protesters. Cheap when nothing is missing: a few small queries every five seconds.
+        /// </summary>
         public static void Tick(Entity office, float3 at)
         {
-            if (Spots == null || office == Entity.Null || !MainThreadSystem.InCity) return;
+            if (!MainThreadSystem.InCity) return;
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now < s_Next) return;
             s_Next = now + Every;
@@ -48,16 +55,38 @@ namespace CityMcp
                 var em = City.EM;
                 Queries(em);
                 int want = Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed));
-                int sent = 0;
+                var sites = new List<(Entity e, float3 at, string what)>();
+                if (Spots != null && office != Entity.Null) sites.Add((office, at, "the office"));
+                if (DataCentres.Count > 0 && want > 0)
+                {
+                    var ps = City.Sys<PrefabSystem>();
+                    var kinds = new HashSet<Entity>(DataCentres.Select(p => ps.TryGetEntity(p, out var pe) ? pe : Entity.Null).Where(pe => pe != Entity.Null));
+                    using (var es = s_Buildings.ToEntityArray(Allocator.Temp))
+                        foreach (var e in es)
+                            if (kinds.Contains(em.GetComponentData<PrefabRef>(e).m_Prefab)) sites.Add((e, em.GetComponentData<Game.Objects.Transform>(e).m_Position, "data centre " + e.Index));
+                }
+                if (sites.Count == 0) return;
+                var sentTo = new Dictionary<Entity, int>();
                 using (var es = s_Sent.ToEntityArray(Allocator.Temp))
-                    foreach (var e in es) if (em.GetComponentData<Leisure>(e).m_TargetAgent == office) sent++;
-                int add = Contract.Recruit(want, sent, PerTick);
-                int added = add > 0 ? Send(em, office, at, add) : 0;
-                int there = Anger(em, office, at);
-                string line = $"Protest: want {want}, sent {sent + added} (new {added}), standing at the office {there}";
-                if (line != s_Last) { s_Last = line; Mod.log.Info(line); }
+                    foreach (var e in es) { var t = em.GetComponentData<Leisure>(e).m_TargetAgent; sentTo[t] = (sentTo.TryGetValue(t, out var n) ? n : 0) + 1; }
+                foreach (var (site, pos, what) in sites)
+                {
+                    int sent = sentTo.TryGetValue(site, out var n) ? n : 0;
+                    int add = Contract.Recruit(want, sent, PerTick);
+                    int added = add > 0 ? Send(em, site, pos, add) : 0;
+                    int there = Anger(em, site, pos, Reach(em, site) + 15f);
+                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), standing there {there}";
+                    if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
+                }
             }
             catch (Exception e) { s_Next = now + 60f; Mod.log.Warn("Protest: " + e.Message); }
+        }
+
+        /// <summary>Half the diagonal of a building's lot, in metres.</summary>
+        private static float Reach(EntityManager em, Entity building)
+        {
+            var prefab = em.GetComponentData<PrefabRef>(building).m_Prefab;
+            return em.HasComponent<BuildingData>(prefab) ? math.length((float2)em.GetComponentData<BuildingData>(prefab).m_LotSize) * 4f : 20f;
         }
 
         private static void Queries(EntityManager em)
@@ -70,6 +99,7 @@ namespace CityMcp
                 All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<HouseholdMember>(), ComponentType.ReadOnly<CurrentBuilding>(), ComponentType.ReadOnly<TripNeeded>() },
                 None = new[] { ComponentType.ReadOnly<Leisure>(), ComponentType.ReadOnly<TravelPurpose>(), ComponentType.ReadOnly<Target>(), ComponentType.ReadOnly<HealthProblem>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() }
             });
+            s_Buildings = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Game.Objects.Transform>() }, None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() } });
             s_Walkers = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<Human>(), ComponentType.ReadOnly<Game.Creatures.Resident>(), ComponentType.ReadOnly<Target>(), ComponentType.ReadOnly<Game.Objects.Transform>() }, None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() } });
         }
 
@@ -106,10 +136,9 @@ namespace CityMcp
         }
 
         /// <summary>The cims standing at the office are angry: the game then plays its agitated and impatient moods. Returns how many are there.</summary>
-        private static int Anger(EntityManager em, Entity office, float3 at)
+        private static int Anger(EntityManager em, Entity office, float3 at, float reach)
         {
             int there = 0;
-            float reach = Office.Reach + 15f;
             using (var es = s_Walkers.ToEntityArray(Allocator.Temp))
                 foreach (var e in es)
                 {

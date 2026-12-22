@@ -54,6 +54,7 @@ namespace CityMcp
         {
             if (s_Tried) return;
             s_Tried = true;
+            try { DataCentres(City.Sys<PrefabSystem>()); } catch (Exception e) { Mod.log.Warn("Data centres: " + e.Message); }
             try
             {
                 var ps = City.Sys<PrefabSystem>();
@@ -125,45 +126,71 @@ namespace CityMcp
         {
             try
             {
-                var all = AllPrefabs(ps);
-                // The hangaround area that parks use, with only Standing (or the default, which is Standing), and its winding.
-                AreaPrefab hang = null;
-                float3[] sample = null;
-                foreach (var b in all.OfType<BuildingPrefab>())
-                {
-                    if (!b.TryGet<ObjectSubAreas>(out var subs) || subs.m_SubAreas == null) continue;
-                    foreach (var a in subs.m_SubAreas)
-                    {
-                        if (a?.m_AreaPrefab == null || a.m_NodePositions == null || a.m_NodePositions.Length < 3 || !a.m_AreaPrefab.TryGet<HangaroundArea>(out var h)) continue;
-                        bool standing = h.m_Activities == null || h.m_Activities.Length == 0 || h.m_Activities.All(x => x == ActivityType.Standing);
-                        if (!standing || !(a.m_AreaPrefab is SpacePrefab)) continue;
-                        hang = a.m_AreaPrefab;
-                        sample = a.m_NodePositions;
-                        Mod.log.Info($"Procurement Office forecourt: hangaround area {hang.name}, seen in {b.name}");
-                        break;
-                    }
-                    if (hang != null) break;
-                }
-                if (hang == null) { Mod.log.Warn("Procurement Office forecourt: no hangaround area found, so no protesters."); return; }
-
                 int d = copy.m_LotDepth, w = copy.m_LotWidth;
-                copy.m_LotDepth = d + 2; // the lot stays centred: 8 m more at the front (+z) and at the back
                 float z0 = d * 4f + 1f, z1 = d * 4f + 7.5f, x = w * 4f - 1.5f;
-                var ring = new[] { new float3(-x, 0, z0), new float3(x, 0, z0), new float3(x, 0, z1), new float3(-x, 0, z1) };
-                if (Contract.Winding(sample.Select(p => new[] { p.x, p.z }).ToArray()) != Contract.Winding(ring.Select(p => new[] { p.x, p.z }).ToArray())) Array.Reverse(ring);
-                var subAreas = copy.GetComponent<ObjectSubAreas>() ?? copy.AddComponent<ObjectSubAreas>();
-                var list = (subAreas.m_SubAreas ?? new ObjectSubAreaInfo[0]).ToList(); // a new array: the source building keeps its own
-                list.Add(new ObjectSubAreaInfo { m_AreaPrefab = hang, m_NodePositions = ring });
-                subAreas.m_SubAreas = list.ToArray();
-
-                var leisure = copy.AddComponent<Game.Prefabs.LeisureProvider>();
-                leisure.m_Efficiency = 1; // the lowest: nobody comes for fun, the protesters are sent (Crowd)
-                leisure.m_LeisureType = LeisureType.Relaxation;
-                leisure.m_Resources = ResourceInEditor.NoResource;
+                if (!Strip(ps, copy, z0, z1, x)) return;
+                copy.m_LotDepth = d + 2; // the lot stays centred: 8 m more at the front (+z) and at the back
                 Crowd.Spots = (z0, z1, x);
                 Mod.log.Info($"Procurement Office forecourt: lot {w}x{d} -> {w}x{d + 2}, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
             }
             catch (Exception e) { Mod.log.Warn("Procurement Office forecourt not made, so no protesters: " + e.Message); }
+        }
+
+        /// <summary>
+        /// The game's own data centre (ServerFarm01) gets protesters too, as the owner chose: a standing strip at the front of its lot,
+        /// inside the lot as it is, so that no placed one grows into its neighbours. Only the prefab in memory changes; a save keeps the
+        /// area of each one built with the mod, and without the mod that area does nothing.
+        /// </summary>
+        public static void DataCentres(PrefabSystem ps)
+        {
+            try
+            {
+                foreach (var b in AllPrefabs(ps).OfType<BuildingPrefab>().Where(b => Contract.IsDataCentre(b.name)))
+                {
+                    int d = b.m_LotDepth, w = b.m_LotWidth;
+                    float z1 = d * 4f - 0.8f, z0 = z1 - 5f, x = w * 4f - 2f;
+                    if (!Strip(ps, b, z0, z1, x)) return;
+                    ps.UpdatePrefab(b);
+                    Crowd.DataCentres.Add(b);
+                    Mod.log.Info($"Data centre {b.name}: protest strip at the front of its {w}x{d} lot, x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                }
+            }
+            catch (Exception e) { Mod.log.Warn("Data centre protest strip not made: " + e.Message); }
+        }
+
+        private static AreaPrefab s_Hang;
+        private static float3[] s_HangSample;
+
+        /// <summary>Adds a hangaround strip (z0..z1 in front, ±x) and, when it has none, a leisure provider of the lowest kind. False when the game has no such area.</summary>
+        private static bool Strip(PrefabSystem ps, BuildingPrefab b, float z0, float z1, float x)
+        {
+            if (s_Hang == null)
+                foreach (var p in AllPrefabs(ps).OfType<BuildingPrefab>())
+                {
+                    if (!p.TryGet<ObjectSubAreas>(out var subs) || subs.m_SubAreas == null) continue;
+                    // The hangaround area that parks use, with only Standing (or the default, which is Standing), and its winding.
+                    var a = subs.m_SubAreas.FirstOrDefault(s => s?.m_AreaPrefab is SpacePrefab && s.m_NodePositions != null && s.m_NodePositions.Length >= 3 && s.m_AreaPrefab.TryGet<HangaroundArea>(out var h) &&
+                        (h.m_Activities == null || h.m_Activities.Length == 0 || h.m_Activities.All(t => t == ActivityType.Standing)));
+                    if (a == null) continue;
+                    s_Hang = a.m_AreaPrefab; s_HangSample = a.m_NodePositions;
+                    Mod.log.Info($"Protest strips: hangaround area {s_Hang.name}, seen in {p.name}");
+                    break;
+                }
+            if (s_Hang == null) { Mod.log.Warn("Protest strips: no hangaround area found, so no protesters."); return false; }
+            var ring = new[] { new float3(-x, 0, z0), new float3(x, 0, z0), new float3(x, 0, z1), new float3(-x, 0, z1) };
+            if (Contract.Winding(s_HangSample.Select(p => new[] { p.x, p.z }).ToArray()) != Contract.Winding(ring.Select(p => new[] { p.x, p.z }).ToArray())) Array.Reverse(ring);
+            var subAreas = b.GetComponent<ObjectSubAreas>() ?? b.AddComponent<ObjectSubAreas>();
+            var list = (subAreas.m_SubAreas ?? new ObjectSubAreaInfo[0]).ToList(); // a new array: a building it was copied from keeps its own
+            list.Add(new ObjectSubAreaInfo { m_AreaPrefab = s_Hang, m_NodePositions = ring });
+            subAreas.m_SubAreas = list.ToArray();
+            if (!b.TryGet<Game.Prefabs.LeisureProvider>(out _))
+            {
+                var leisure = b.AddComponent<Game.Prefabs.LeisureProvider>();
+                leisure.m_Efficiency = 1; // the lowest: nobody comes for fun, the protesters are sent (Crowd)
+                leisure.m_LeisureType = LeisureType.Relaxation;
+                leisure.m_Resources = ResourceInEditor.NoResource;
+            }
+            return true;
         }
 
         /// <summary>Every prefab the game has. The list is not public, so it is read by name; empty when that fails.</summary>
@@ -286,7 +313,7 @@ namespace CityMcp
             if (required && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
             Where = state == "ok" ? where : null;
             if (Where != null && City.EM.HasComponent<BuildingData>(PrefabEntity)) Reach = math.length((float2)City.EM.GetComponentData<BuildingData>(PrefabEntity).m_LotSize) * 4f;
-            if (Where != null) Crowd.Tick(building, Where.Value);
+            if (MainThreadSystem.InCity) Crowd.Tick(Where != null ? building : Entity.Null, Where ?? default);
             if (required == Contract.Required && state == Contract.Office) return;
             Contract.Required = required;
             Contract.Office = state;
