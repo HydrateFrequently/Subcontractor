@@ -67,6 +67,7 @@ namespace CityMcp
             if (text.Length > MaxPrompt) text = text.Substring(0, MaxPrompt);
             JObject sent, prefabs = null;
             if (!Busy) try { prefabs = Catalog?.Invoke(); } catch (Exception e) { Mod.log.Warn("prefab list: " + e.Message); } // the agent can still search
+            string rules = Busy ? "" : Rules.Text(); // a prompt that has to wait comes here again
             lock (s_Lock)
             {
                 bool closed = !goOn && !Contract.Open; // it waits until the office works
@@ -95,6 +96,7 @@ namespace CityMcp
                 o["chat"] = s_Id;
                 if (past != "") o["past"] = past;
                 if (prefabs != null) o["prefabs"] = prefabs;
+                if (rules != "") o["rules"] = rules;
                 if (Models.App != "") o["model"] = Models.App; // only the companion reads it
                 Push(o);
             }

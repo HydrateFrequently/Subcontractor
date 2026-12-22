@@ -43,3 +43,13 @@
 .citymcp-b { font-weight: bold; }
 .citymcp-i { font-style: italic; }
 .citymcp-code { background-color: rgba(255, 255, 255, 0.1); border-radius: 2rem; padding: 0 2rem; }
+
+/* The standing instructions. */
+.citymcp-rules { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; box-sizing: border-box; width: 100%; min-width: 0; padding-top: 8rem; }
+.citymcp-files { flex: 1 1 0; min-height: 0; }
+/* A fixed width: inside the scroll box the game's browser may make a row as wide as its longest line. */
+.citymcp-next.citymcp-file { width: 440rem; padding-top: 4rem; }
+.citymcp-rules .citymcp-office { color: #ff9d8a; }
+.citymcp-files .citymcp-old { padding: 4rem 12rem; }
+.citymcp-name { margin-bottom: 8rem; }
+.citymcp-page { flex: 1 1 0; min-height: 0; margin-bottom: 8rem; }
