@@ -11,7 +11,7 @@ h = socket.socket(); h.bind(("127.0.0.1", 0)); port = h.getsockname()[1]; h.clos
 npm = home / "AppData/Roaming/npm"; npm.mkdir(parents=True, exist_ok=True); log = npm / "log"; log.unlink(missing_ok=True); beat = npm / "beat"
 win = (lambda p: str(p)) if NATIVE else (lambda p: "Z:" + str(p).replace("/", "\\"))
 (npm / "claude.cmd").write_bytes(f'@ECHO off\r\n"{win(py / "python.exe")}" -I "%~dp0\\fake.py" %*\r\n'.encode())
-(npm / "fake.py").write_text('''import sys, json, time, ctypes, threading, pathlib
+(npm / "fake.py").write_text(encoding="utf-8", data='''import sys, json, time, ctypes, threading, pathlib
 d = pathlib.Path(__file__).parent; out = lambda o: print(json.dumps(o), flush=True)
 def beat():
     while True: (d / "beat").write_text(str(time.time())); time.sleep(0.1)
@@ -29,7 +29,7 @@ else:
         if "stubborn" not in text and json.loads(line).get("request", {}).get("subtype") == "interrupt": out({"type": "result", "session_id": "S1", "is_error": True, "subtype": "stopped"}); break
     while "stubborn" in text: time.sleep(1)
 ''')
-(npm / "look.py").write_text('''import ctypes as c, json, sys, time
+(npm / "look.py").write_text(encoding="utf-8", data='''import ctypes as c, json, sys, time
 from ctypes import wintypes as w
 u = c.windll.user32; PROC = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM); u.PostMessageW.argtypes = w.HWND, w.UINT, w.WPARAM, w.LPARAM; u.EnumChildWindows.argtypes = w.HWND, PROC, w.LPARAM; u.IsWindowVisible.argtypes = [w.HWND]; u.GetWindowRect.argtypes = w.HWND, c.POINTER(w.RECT); u.FindWindowW.restype = w.HWND
 u.GetClassNameW.argtypes = u.GetWindowTextW.argtypes = w.HWND, w.LPWSTR, c.c_int
@@ -46,7 +46,7 @@ for line in sys.stdin:
     if q == "exit": [u.PostMessageW(tray, 0x100, k, 0) for k in (0x28, 0x28, 0x0D)]
     print(json.dumps({"tray": bool(tray), "menu": any(x["class"] == "#32768" and x["visible"] for x in children(None)), "open": [x for x in tops if x["visible"]], "buttons": sorted((b["rect"] for x in tops if x["visible"] for b in children(x["h"]) if b["class"] == "Button" and b["visible"]), key=lambda r: r[0])}), flush=True)
 ''')
-srv = subprocess.Popen(([] if NATIVE else ["mono"]) + [sys.argv[1], str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); srv.stdout.readline()
+srv = subprocess.Popen(([] if NATIVE else ["mono"]) + [sys.argv[1], str(port), "Cities2.exe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"); srv.stdout.readline()
 eyes = subprocess.Popen(([] if NATIVE else ["wine"]) + [str(py / "python.exe"), "-I", win(npm / "look.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def ok(name, good, extra=""):
     global bad; bad += not good; print(("ok   " if good else "FAIL ") + name, "" if good else extra, flush=True)

@@ -307,7 +307,8 @@ function Window({ onClose }) {
     api.on ? h("div", { className: "citymcp-row citymcp-sel" }, say(api.at ? api.model + " at " + api.at : api.full ? "Spending limit reached: " + api.spent : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit)),
       h("div", { className: "citymcp-row" },
         api.full && !s.busy ? act("Allow " + api.more + " more", () => trigger(G, "more")) : null)) : null,
-    s.connected && s.clients > 1 ? h("div", { className: "citymcp-row citymcp-sel" }, say("Other programs with access: " + (s.clients - 1))) : null,
+    // A second program (a test, Claude Code in a terminal) also needs Connect: without this row it could only pair while the chat was not connected.
+    s.connected && !s.digits && !s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients > 1 ? "Other programs with access: " + (s.clients - 1) : "No other programs have access."), act("Connect another", () => trigger(G, "connect"))) : null,
     s.backup && !s.busy ? h("div", { className: "citymcp-row citymcp-sel" }, say(sure ? "Load it? Everything since " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2) + " is lost." : "Backup " + s.backup.slice(-6, -4) + ":" + s.backup.slice(-4, -2)),
       h("div", { className: "citymcp-row" },
         sure ? act("Yes, load", () => { setSure(""); trigger(G, "restore", sure); }) : act("Restore backup", () => setSure(s.backup)),

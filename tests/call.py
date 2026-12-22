@@ -7,7 +7,20 @@ game = None
 def connect():
     global game
     b.harden(); p = b.config_path(); game = b.Game(json.loads(p.read_text())["port"] if p else 8642); game.wait_for_player(b.Tell(), first=True)
+def via_session(name, args, out):
+    """With CITYMCP_SESSION set to the folder of a running tests/session.py: its one connection, no new pairing."""
+    import os
+    folder = pathlib.Path(os.environ["CITYMCP_SESSION"]); n = f"{os.getpid()}-{time.time_ns()}"; t = time.perf_counter()
+    (folder / (n + ".tmp")).write_text(json.dumps({"tool": name, "args": args or {}, "out": str(pathlib.Path(out).resolve()) if out else None})); (folder / (n + ".tmp")).rename(folder / (n + ".req"))
+    res = folder / (n + ".res")
+    while not res.exists(): time.sleep(0.05)
+    text = res.read_text(); res.unlink(); err = text.startswith("ERROR ")
+    if err: text = text[6:]
+    if text.startswith("["): text = text.split("] ", 1)[1]
+    return err, (time.perf_counter() - t) * 1e3, text
 def call(name, args=None, out=None):
+    import os
+    if os.environ.get("CITYMCP_SESSION"): return via_session(name, args, out)
     if not game: connect()
     t = time.perf_counter()
     r = game.call("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}}, timeout=240)
