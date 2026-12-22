@@ -26,7 +26,7 @@ static class F { static int bad; static void Ok(string n, bool c) { Console.Writ
   Ok("office tab: the City Hall's tab first, also when it opens later", Contract.ChooseTab(withHall, "Administration", "Police & Administration") == 1);
   Ok("office tab: without the City Hall's tab the earliest one", Contract.ChooseTab(withHall, null, null) == 2 && Contract.ChooseTab(withHall, "Gone", "Police & Administration") == 2);
   Contract.Required = true; Contract.Office = "locked"; Contract.Unlocks = "the Administration tab (milestone 3)";
-  Ok("office locked: no AI until then, with the milestone", !Contract.Open && Contract.Why == "No AI contracts yet: the Procurement Office unlocks with the Administration tab (milestone 3). Reads still work." && Contract.Refuse("x", true, null, false) != null && Contract.Refuse("x", false, null, false) == null);
+  Ok("office locked: no AI until then, with the milestone", !Contract.Open && Contract.Why == "No AI contracts yet: the Subcontracting Office unlocks with the Administration tab (milestone 3). Reads still work." && Contract.Refuse("x", true, null, false) != null && Contract.Refuse("x", false, null, false) == null);
   Contract.Required = false;
   Ok("office locked after a technical failure: not required", Contract.Open && Contract.Why == null && Contract.Refuse("x", true, null, false) == null);
   Contract.Required = false;

@@ -15,7 +15,7 @@ using Unity.Mathematics;
 namespace CityMcp
 {
     /// <summary>
-    /// Protesters at a working Procurement Office and at data centres: real cims of the city, 8 after the first prompt and one more per prompt, at
+    /// Protesters at a working Subcontracting Office and at data centres: real cims of the city, 8 after the first prompt and one more per prompt, at
     /// most 24 (Contract.Signs). The count is kept per city in ModsData, so a loaded city has its crowd again. They come while the agent works and
     /// for one game hour after; while they are wanted they stay, and anyone who leaves is replaced.
     /// They are sent the way the game sends a cim to a park: a leisure trip to the office, whose forecourt is a hangaround area (Office.Forecourt).
@@ -51,16 +51,21 @@ namespace CityMcp
             if (!MainThreadSystem.InCity) return;
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now < s_Next) return;
+            // Frames per second since the last tick, for the log: the owner found the office costly to draw up close.
+            int frames = UnityEngine.Time.frameCount - s_Frames; s_Frames = UnityEngine.Time.frameCount;
+            float fps = s_Next > 0 ? frames / Math.Max(0.001f, now - (s_Next - Every)) : 0f;
             s_Next = now + Every;
+            var tickWatch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 var em = City.EM;
                 Queries(em);
                 Remember();
                 uint frame = City.Sys<SimulationSystem>().frameIndex;
-                if (Chat.Busy) s_LastBusy = frame;
-                // While the agent works and for a game hour after: the crowd is there for what the AI does, not for ever.
-                bool active = s_LastBusy != 0 && frame - s_LastBusy < HourFrames;
+                if (Chat.Busy) { s_LastBusy = frame; s_LastBusyReal = now; }
+                // While the agent works and for a game hour after, but at least 5 real minutes: at the game's top speed an hour
+                // passes in about a minute (seen in the game on 2026-12-22). The crowd is there for what the AI does, not for ever.
+                bool active = s_LastBusy != 0 && (frame - s_LastBusy < HourFrames || now - s_LastBusyReal < AfterSeconds);
                 int want = active ? Contract.Signs(System.Threading.Volatile.Read(ref Contract.Signed)) : 0;
                 var sites = new List<(Entity e, float3 at, string what)>();
                 if (Spots != null && office != Entity.Null) sites.Add((office, at, "the office"));
@@ -87,7 +92,8 @@ namespace CityMcp
                     int added = add > 0 ? Send(em, site, pos, add) : 0;
                     var (held, inside, freed) = Hold(em, site, active);
                     int there = Anger(em, site, pos, Reach(em, site) + 15f);
-                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), held there {held}, went inside and let go {inside}, let go {freed}, standing there {there}";
+                    string line = $"Protest at {what}: want {want}, sent {sent + added} (new {added}), held there {held}, went inside and let go {inside}, let go {freed}, standing there {there}; {fps:0} fps, this tick {tickWatch.Elapsed.TotalMilliseconds:0.0} ms";
+                    lock (s_Now) s_Now[what] = new { place = what, wanted = want, sent = sent + added, held, standing = there };
                     if (!s_LastAt.TryGetValue(site, out var last) || last != line) { s_LastAt[site] = line; Mod.log.Info(line); }
                 }
             }
@@ -95,7 +101,14 @@ namespace CityMcp
         }
 
         private const uint HourFrames = 262144u / 24u;
+        private static int s_Frames;
+        private static readonly Dictionary<string, object> s_Now = new Dictionary<string, object>();
+
+        /// <summary>For get_city: whether a protest is on and how many cims are at each place, as of the last tick (5 s).</summary>
+        public static object Snapshot() { lock (s_Now) return new { on = s_Now.Values.Any(v => (int)v.GetType().GetProperty("wanted").GetValue(v) > 0), places = s_Now.Values.ToList() }; }
         private static uint s_LastBusy;
+        private static float s_LastBusyReal;
+        private const float AfterSeconds = 300f;
         private static string s_City;
         private static int s_Saved = -1;
 
@@ -185,7 +198,7 @@ namespace CityMcp
         /// save never holds a cim that only this mod would release. They keep their visit; the next tick, seconds later, holds them again.
         /// </summary>
         /// <summary>A city is unloaded: its cims are gone. A city never comes back held, as the hold is not saved.</summary>
-        public static void Forget() => s_Held.Clear();
+        public static void Forget() { s_Held.Clear(); lock (s_Now) s_Now.Clear(); }
 
         public static void BeforeSave()
         {

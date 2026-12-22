@@ -4,7 +4,7 @@ Subcontractor brings agentic interaction to Cities: Skylines II. Your imaginatio
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
 **Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
-- Tested in the game (Linux): the Procurement Office (its unlock and its pedestrian paths), the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree, and pipes and cables that no longer raise the ground (not yet under water).
+- Tested in the game (Linux): the Subcontracting Office (its unlock and its pedestrian paths), the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree, and pipes and cables that no longer raise the ground (not yet under water).
 - Not tested in the game yet: joining an open Claude Code or Codex session, OpenAI's real service (Codex or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
@@ -53,8 +53,8 @@ Start one of these servers with a model that can use tools, then click **Local m
 
 All three were tested with Qwen4 35B, outside the game. The tools and rules alone take about 7,000 tokens, so use a context of 32,000 or more. A small model makes more mistakes: keep **Stay inside** on. The chat shows no thinking, and hardmode takes no fee.
 
-## Procurement Office
-A prompt is a contract, and only a **Procurement Office** signs new ones. Build one before the first prompt. It is a plain grey office block that the mod makes from one of the game's own buildings, in the Police & Administration menu, Administration tab, next to the City Hall. It unlocks with that tab (milestone 3 in the current game). Until then there are no AI contracts: prompts wait, and the agent can only look. Cheap to build, with an upkeep and power use that a small town notices. One per city.
+## Subcontracting Office
+A prompt is a contract, and only a **Subcontracting Office** signs new ones. Build one before the first prompt. It is a plain grey office block that the mod makes from one of the game's own buildings, in the Police & Administration menu, Administration tab, next to the City Hall. It unlocks with that tab (milestone 3 in the current game). Until then there are no AI contracts: prompts wait, and the agent can only look. Cheap to build, with an upkeep and power use that a small town notices. One per city.
 - It must have electricity and must not be switched off. Without a working office new prompts wait in the queue and start when it works again; a prompt that is already running finishes.
 - Claude Code in a terminal (`--terminal`) can look at the city without an office, and try dry runs, but not change it.
 - Only you can build, move or remove it: the agent's tools refuse.

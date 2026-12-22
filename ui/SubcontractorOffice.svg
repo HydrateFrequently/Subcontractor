@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Procurement Office: a plain grey block with a contract in front. -->
+  <!-- Subcontracting Office: a plain grey block with a contract in front. -->
   <rect x="10" y="8" width="34" height="48" rx="1" fill="#8a9099"/>
   <rect x="10" y="8" width="34" height="5" fill="#6b7079"/>
   <g fill="#c9d3de">

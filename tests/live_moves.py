@@ -1,6 +1,6 @@
 """Live test in the running game: moving roads where people live, with traffic running; moving trees and props; and the
-Procurement Office as a gate. Changes the loaded city and takes every change back, but use a copy of a save or do not save.
-Needs: a city with residents, traffic, zoning and buildings; a working (powered, switched on) Procurement Office;
+Subcontracting Office as a gate. Changes the loaded city and takes every change back, but use a copy of a save or do not save.
+Needs: a city with residents, traffic, zoning and buildings; a working (powered, switched on) Subcontracting Office;
 Connect and Allow in the game (once per game start); a Box selection over a lived-in part of the city with junctions,
 houses and trees in it. The office part needs the player to switch the office off and on in its info panel.
 Writes every call and result to tests/live-moves-<time>.log, and the mod's own log lines (Protest, Probe) at the end.
@@ -161,7 +161,7 @@ try:
     if "--no-office" not in sys.argv:
         r = write_probe(); ok("with a working office the agent may change the city", r.get("ok"), r)
         off = lambda: "switched off" in json.dumps(write_probe())
-        ok("switching the office off stops changes", wait("Switch the Procurement Office off in its info panel (the power button).", off), write_probe())
+        ok("switching the office off stops changes", wait("Switch the Subcontracting Office off in its info panel (the power button).", off), write_probe())
         r = t("move_node", id=hubs[0], x=0, z=0, dry_run=True) if hubs else {"ok": True}; ok("  dry runs still work", r.get("ok"), r)
         ok("switching it on again lets changes through", wait("Switch the office on again.", lambda: write_probe().get("ok")), write_probe())
         unpowered = lambda: "electricity" in json.dumps(write_probe()).lower() or "power" in json.dumps(write_probe()).lower()

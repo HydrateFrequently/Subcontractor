@@ -3,14 +3,14 @@ using Newtonsoft.Json.Linq;
 namespace CityMcp
 {
     /// <summary>
-    /// A prompt is a contract, and only a working Procurement Office signs new ones. No game types, so it can be tested outside the game.
+    /// A prompt is a contract, and only a working Subcontracting Office signs new ones. No game types, so it can be tested outside the game.
     /// Office sets the state on the main thread; it is read from any thread.
     /// </summary>
     public static class Contract
     {
         /// <summary>The player's decisions, kept in one place so that they are easy to change.</summary>
         public const bool OnePerCity = true, AgentMayTouchOffice = false;
-        public const string OfficeName = "Procurement Office";
+        public const string OfficeName = "Subcontracting Office";
 
         /// <summary>False outside a city, and after a technical failure (the office or its tab could not be made or found): then nobody is locked out.</summary>
         public static volatile bool Required;

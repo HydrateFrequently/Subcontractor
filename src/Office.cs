@@ -17,7 +17,7 @@ using Unity.Mathematics;
 namespace CityMcp
 {
     /// <summary>
-    /// The Procurement Office: a building that the mod makes from one of the game's own, with its name and icon. See Contract.
+    /// The Subcontracting Office: a building that the mod makes from one of the game's own, with its name and icon. See Contract.
     /// It carries only the game's own components, so nothing of the mod is in a save. Without the mod, the game keeps it as an unknown building that can be bulldozed.
     /// Until a city has unlocked it, no AI (the owner's choice). When it cannot be made or its tab is gone (a game update), the requirement is off: the player is never locked out by a fault.
     /// </summary>
@@ -60,7 +60,7 @@ namespace CityMcp
             {
                 var ps = City.Sys<PrefabSystem>();
                 BuildingPrefab Get(string name) => ps.TryGetPrefab(new PrefabID(nameof(BuildingPrefab), name), out var p) ? p as BuildingPrefab : null;
-                if (Get(Name) is BuildingPrefab had) { s_Prefab = had; s_Gate = true; Mod.log.Info("Procurement Office: already there"); return; }
+                if (Get(Name) is BuildingPrefab had) { s_Prefab = had; s_Gate = true; Mod.log.Info("Subcontracting Office: already there"); return; }
                 var source = Sources.Select(Get).FirstOrDefault(p => p != null) ?? throw new Exception("none of these buildings exists: " + string.Join(", ", Sources));
                 // Its toolbar tab and budget line: the City Hall's (Contract.ChooseTab), or the earliest tab if a game update removed that.
                 var found = Tabs(ps);
@@ -70,12 +70,12 @@ namespace CityMcp
                 ServiceObject hs = null;
                 string hallTab = hall != null && hall.TryGet(out hu) ? hu.m_Group?.name : null, hallService = hall != null && hall.TryGet(out hs) ? hs.m_Service?.name : null;
                 bool atHall = hallTab != null && tabs.Any(t => t.Name == hallTab && t.Service == hallService);
-                if (!atHall) Mod.log.Warn($"Procurement Office: {Home} or its tab is gone (a game update?), so it joins the earliest tab and is not required: the AI works without it.");
+                if (!atHall) Mod.log.Warn($"Subcontracting Office: {Home} or its tab is gone (a game update?), so it joins the earliest tab and is not required: the AI works without it.");
                 int chosen = Contract.ChooseTab(tabs, hallTab, hallService);
                 if (chosen < 0) throw new Exception("no service building of the game has a toolbar tab");
                 var tab = found[chosen].Key.Item1;
                 var service = found[chosen].Key.Item2;
-                Mod.log.Info("Procurement Office, the tabs it could join (tab/service: milestone): " + string.Join(", ", tabs.OrderBy(t => t.Milestone).ThenBy(t => t.Name).Select(t => $"{t.Name}/{t.Service}: {t.Milestone}")));
+                Mod.log.Info("Subcontracting Office, the tabs it could join (tab/service: milestone): " + string.Join(", ", tabs.OrderBy(t => t.Milestone).ThenBy(t => t.Name).Select(t => $"{t.Name}/{t.Service}: {t.Milestone}")));
 
                 var copy = (BuildingPrefab)source.Clone(Name);
                 var dropped = copy.components.Where(c => !Keep.Contains(c.GetType().Name)).ToList();
@@ -107,16 +107,21 @@ namespace CityMcp
                 Contract.Unlocks = $"the {Text("SubServices.NAME[" + tab.name + "]")} tab (milestone {Milestone(copy)})";
                 Texts();
                 if (Probe) Crowd.ProbeProps(ps);
+                if (Probe) // the owner found the office costly to draw up close: its meshes and levels of detail against the game's own building
+                    foreach (var (tag, p) in new[] { ("game's", (ObjectGeometryPrefab)source), ("ours", copy) })
+                        Mod.log.Info($"Office meshes, {tag} {p.name}: " + string.Join("; ", (p.m_Meshes ?? new ObjectMeshInfo[0]).Select(m => m.m_Mesh is RenderPrefab r
+                            ? $"{r.name} vertices {r.vertexCount}, lods {(r.TryGet<LodProperties>(out var lp) && lp.m_LodMeshes != null ? string.Join("/", lp.m_LodMeshes.Select(x => x == null ? "-" : x.vertexCount.ToString())) : "none")}, state {m.m_RequireState}"
+                            : m.m_Mesh?.name ?? "-")) + $"; sub-objects {(p.TryGet<ObjectSubObjects>(out var so) && so.m_SubObjects != null ? string.Join(",", so.m_SubObjects.Select(o => o.m_Object?.name)) : "none")}");
 
                 string Numbers(PrefabBase p) => (p.TryGet<PlaceableObject>(out var po) ? $"cost {po.m_ConstructionCost}" : "no cost") + (p.TryGet<ServiceConsumption>(out var sc) ? $", upkeep {sc.m_Upkeep}, power {sc.m_ElectricityConsumption}" : "");
-                Mod.log.Info($"Procurement Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
+                Mod.log.Info($"Subcontracting Office made from {source.name}. Left out: {string.Join(", ", dropped.Select(c => c.GetType().Name))}. " +
                     $"It has: {string.Join(", ", copy.components.Select(c => c.GetType().Name))}. In the toolbar: menu \"{Text("Services.NAME[" + tab.m_Menu?.name + "]")}\", tab \"{Text("SubServices.NAME[" + tab.name + "]")}\" ({tab.name}), budget of {service.name}. " +
                     $"Its own: {Numbers(copy)}. Unlocks at milestone {Milestone(copy)}.");
             }
             catch (Exception e)
             {
                 s_Prefab = null;
-                Mod.log.Error(e, "The Procurement Office could not be made, so it is not required: the AI works without it.");
+                Mod.log.Error(e, "The Subcontracting Office could not be made, so it is not required: the AI works without it.");
             }
         }
 
@@ -134,11 +139,11 @@ namespace CityMcp
                 // Small and right at the front, so that the protesters stand close together and read as one crowd (the owner's wish).
                 float z1 = d * 4f - 0.7f, z0 = z1 - 3f, x = math.min(w * 4f - 1.5f, 4f);
                 if (!Strip(ps, copy, z0, z1, x)) return;
-                if (!Paths(copy, z0, z1, x)) { Mod.log.Warn("Procurement Office forecourt: no footpath found, so no protesters"); return; }
+                if (!Paths(copy, z0, z1, x)) { Mod.log.Warn("Subcontracting Office forecourt: no footpath found, so no protesters"); return; }
                 Crowd.Spots = (z0, z1, x);
-                Mod.log.Info($"Procurement Office forecourt: inside its {w}x{d} lot at the front, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
+                Mod.log.Info($"Subcontracting Office forecourt: inside its {w}x{d} lot at the front, area x ±{x:0.0} m, z {z0:0.0}..{z1:0.0} m");
             }
-            catch (Exception e) { Mod.log.Warn("Procurement Office forecourt not made, so no protesters: " + e.Message); }
+            catch (Exception e) { Mod.log.Warn("Subcontracting Office forecourt not made, so no protesters: " + e.Message); }
         }
 
         /// <summary>

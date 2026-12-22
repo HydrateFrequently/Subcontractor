@@ -266,9 +266,9 @@ try:
     while g.call("/chat/next").get("type") != "reset": pass
     k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /chat/next HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {g.token}\r\nContent-Length: 2\r\n\r\n{{}}".encode()); time.sleep(0.3); k.close(); time.sleep(0.1)
     cmd("send kept"); ok("a dead poll does not swallow the prompt", g.call("/chat/next").get("text") == "kept"); g.event("done")
-    # the Procurement Office: a prompt is a contract, and only a working office signs new ones
-    cmd("office none"); s = cmd("send no office"); ok("without an office a prompt waits and does not start", not s["busy"] and [q["text"] for q in s["queue"]] == ["no office"] and "no Procurement Office" in s["office"] and "waits" in s["messages"][-1]["text"], s)
-    cmd("send second"); ok("it is said once", sum("Procurement Office" in m["text"] for m in cmd("show")["messages"]) == 1)
+    # the Subcontracting Office: a prompt is a contract, and only a working office signs new ones
+    cmd("office none"); s = cmd("send no office"); ok("without an office a prompt waits and does not start", not s["busy"] and [q["text"] for q in s["queue"]] == ["no office"] and "no Subcontracting Office" in s["office"] and "waits" in s["messages"][-1]["text"], s)
+    cmd("send second"); ok("it is said once", sum("Subcontracting Office" in m["text"] for m in cmd("show")["messages"]) == 1)
     e, r = tool(g, "paint"); ok("a program outside the game cannot change the city", e and "can look at the city but not change it" in str(r), r)
     ok("but it can look and try a dry run", tool(g, "paint", dry_run=True) == (False, "painted") and not tool(g, "get_city")[0])
     cmd("office unpowered"); ok("the reason is shown", "no electricity" in cmd("show")["office"])
@@ -277,7 +277,7 @@ try:
     s = cmd("show"); ok("the next one waits again", not s["busy"] and [q["text"] for q in s["queue"]] == ["second"] and "switched off" in s["office"], s)
     ok("and so do changes from outside", tool(g, "paint")[0]); cmd("office free"); ok("no office needed outside a city", g.call("/chat/next").get("text") == "second" and tool(g, "paint") == (False, "painted")); g.event("done")
     cmd("office none"); cmd("send locked"); s = cmd("office locked")
-    ok("before the office unlocks, prompts wait", not s["busy"] and [q["text"] for q in s["queue"]] == ["locked"] and s["office"].startswith("No AI contracts yet: the Procurement Office unlocks with the Administration tab") and "Reads still work." in s["office"], s)
+    ok("before the office unlocks, prompts wait", not s["busy"] and [q["text"] for q in s["queue"]] == ["locked"] and s["office"].startswith("No AI contracts yet: the Subcontracting Office unlocks with the Administration tab") and "Reads still work." in s["office"], s)
     e, r = tool(g, "paint"); ok("and outside programs can look but not change the city", e and "can look at the city but not change it" in str(r) and not tool(g, "get_city")[0] and tool(g, "paint", dry_run=True) == (False, "painted"), r)
     s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
     for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
