@@ -18,13 +18,17 @@ namespace CityMcp
         /// <summary>When it takes long, it goes on after the answer. See Jobs.</summary>
         public bool queued;
         public Func<JObject, Task<object>> run;
+        /// <summary>The same without its own undo step, for do_steps, which makes one for all its steps. Null: not allowed there.</summary>
+        public Func<JObject, Task<object>> step;
     }
 
     /// <summary>MCP over streamable HTTP, JSON responses only.</summary>
     public static class Mcp
     {
         private static readonly string[] Versions = { "2025-11-25", "2025-06-18", "2025-03-26" };
-        private static readonly Dictionary<string, Tool> s_Tools = Tools.All().Concat(new[] { Jobs.Wait }).ToDictionary(t => t.name);
+        internal static Tool Find(string name) => s_Tools.TryGetValue(name ?? "", out var t) ? t : null;
+
+        private static readonly Dictionary<string, Tool> s_Tools = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToDictionary(t => t.name);
 
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
         public static Action<string, JObject, JObject, long> Called;
@@ -32,9 +36,13 @@ namespace CityMcp
         internal const string Instructions =
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
-            "A chat can begin with a list of what can be built, and later messages say what changed in it: take names from there and do not search for them. Use search_prefabs only for what is not in the list, such as trees, props, stops and transit lines, or when there is no list. Look at the area with query_area first, and use dry_run for anything large. " +
+            "Find the names of things to build with search_prefabs: by category (road, building, zone, utility...) or by words; it lists only what is unlocked, with cost and lot size. Search once per kind of thing and keep the names. Look at the area with query_area first. " +
+            "For an interchange or other standard road layout, look for a ready-made one (search_prefabs category stamp) and place it with place_building at x, z and rotation when it fits; its answer lists the open road ends to connect. Line its open ends up with the roads they join: InvalidShape means a sharp or folded join where its roads meet a road already there, so turn or move it to meet that road straighter rather than demolishing roads. Build by hand when none fits or the player wants that. Zones come once per theme: use the city's theme (get_city theme; search_prefabs lists it first) unless the player asks for another. " +
+            "Let the game work out coordinates instead of doing it yourself: build_grid for a street grid, build_shape for a circle, polygon or spiral ramp, parallel on build_road for roads side by side, smooth on a point for a curve that flows on, rel on a point for a place measured from an existing road, row_to on place_building for a row of trees or props. " +
+            "Build directly: each build checks itself (a road that fails half way is removed again) and undo_last takes it back. Use dry_run only for a price the player asks about, or before what undo cannot bring back, such as terraforming. Demolished roads cannot be brought back by undo either: before you bulldoze roads that were there before your work, ask the player, unless their message itself asks for that demolition. Your own new roads from this job you may remove freely. " +
+            "Every step of yours rereads the whole chat, so do much per step: call look-ups that do not depend on each other together in one step, give get_entity several ids, and build several roads or buildings in one call with more, or roads, zoning and buildings together with do_steps. " +
             "A failed build returns the game's own error names. A road that fails half way is removed again. In a list of ids, the ones that worked stay. undo_last takes back your own latest changes; use it when the player wants something undone, instead of demolishing by hand. One zone cell is 8 m. Building costs the city money. " +
-            "The player keeps playing while you work: never try to take over their view, tools or game speed. Building goes on while they have a road, placement, zoning or bulldoze tool open, and waits while they are in the middle of something. When an answer says pending, call wait_for_work with its work_id before you report the work as done. If it keeps waiting, tell the player what it waits for. " +
+            "The player keeps playing while you work: never try to take over their view, tools or game speed. Building goes on while they have a road, placement, zoning or bulldoze tool open, and waits while they are in the middle of something. When an answer says pending, call wait_for_work with its work_id before you report the work as done. If it keeps waiting, tell the player what it waits for, and that it is queued and will still be built: never that nothing is built. " +
             "Buildings take water, sewage and power from the pipes and cables along the road they face, so lay these along roads and never into a building or its lot. " +
             "After building water, sewage or power, check that it works before you call it fixed: the building has power (get_entity), it delivers (its output, or the city's supply and use), and nothing it needs is missing. Warning icons lag behind, so their absence alone proves nothing; say what you could not check. " +
             "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
@@ -65,7 +73,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.3.0" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.4.0" },
                         ["instructions"] = Instructions
                     });
                 case "ping": return Ok(id, new JObject());
@@ -77,7 +85,9 @@ namespace CityMcp
                             ["name"] = t.name,
                             ["description"] = t.description,
                             ["inputSchema"] = t.schema,
-                            ["annotations"] = new JObject { ["readOnlyHint"] = !t.writes, ["openWorldHint"] = false }
+                            ["annotations"] = new JObject { ["readOnlyHint"] = !t.writes, ["openWorldHint"] = false },
+                            // Claude Code: the rare tools are only named until the agent needs one, the rest are always there.
+                            ["_meta"] = new JObject { ["anthropic/alwaysLoad"] = !Tools.Rare.Contains(t.name) }
                         }))
                     });
                 case "tools/call":
@@ -104,7 +114,7 @@ namespace CityMcp
         /// Refuses arguments that the tool does not have, and wrong types where a wrong guess would change the city:
         /// a misspelt dry_run must not become a real change.
         /// </summary>
-        private static void Known(Tool tool, JObject args)
+        internal static void Known(Tool tool, JObject args)
         {
             var known = (JObject)tool.schema["properties"];
             if ((bool?)tool.schema["additionalProperties"] == true) return;
@@ -112,6 +122,7 @@ namespace CityMcp
             {
                 if (!(known[a.Name] is JObject p)) throw new ToolError($"{tool.name} has no argument \"{(a.Name.Length > 40 ? a.Name.Substring(0, 40) : a.Name)}\". It has: {(known.Count == 0 ? "none" : string.Join(", ", known.Properties().Select(x => x.Name)))}. Nothing was done.");
                 if (a.Value.Type != JTokenType.Null) Fits(a.Name, p, a.Value);
+                if (a.Name == "more" && a.Value is JArray more) foreach (var x in more.OfType<JObject>()) Known(tool, x); // each is a call of the same tool
             }
         }
 

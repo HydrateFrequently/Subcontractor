@@ -34,11 +34,12 @@ namespace CityMcp
         {
             float2? at = null;
             bool seen = false;
-            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape)
+            bool stamp = m_Op.kind == OpKind.Object && m_EM.HasComponent<AssetStampData>(m_Op.prefab); // its roads must be inside too
+            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || stamp)
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
                     foreach (var e in all)
                     {
-                        if (!Has<NetCourse>(e) || Has<OwnerDefinition>(e)) continue; // parts of a building are covered by its lot
+                        if (!Has<NetCourse>(e) || Has<OwnerDefinition>(e) && !stamp) continue; // parts of a building are covered by its lot
                         var d = Get<CreationDefinition>(e);
                         bool removed = (d.m_Flags & CreationFlags.Delete) != 0;
                         if (m_Op.kind == OpKind.Bulldoze ? !removed : m_Op.kind == OpKind.Net && d.m_Original != Entity.Null && !removed) continue;

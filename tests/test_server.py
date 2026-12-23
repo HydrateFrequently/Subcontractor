@@ -1,3 +1,4 @@
+import re
 import http.client, importlib.util, json, os, pathlib, socket, subprocess, sys, tempfile, threading, time, statistics, concurrent.futures as cf
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.dont_write_bytecode = True; os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp() # not the locks of a bridge that runs here
@@ -139,7 +140,8 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    ok("tools/list", len(rpc("tools/list")[1]["result"]["tools"]) == 13)
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 19)
+    ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
     ok("crash is contained", rpc("tools/call", {"name": "crash"})[1]["result"]["isError"])
@@ -148,6 +150,21 @@ try:
     ok("a wrong dry_run never runs the tool", all(bad(**a) for a in ({"dry_run": "true"}, {"dry_run": 1}, {"dryRun": True}, {"dry_run": ["x"]}, {"ids": "1:1"}, {"x": True}, {"name": {}})) and "dry_run" in st(dryRun=True)["content"][0]["text"])
     pt = lambda *l: bad(points=list(l)); ok("misspelt or wrong values inside a list are refused too", pt({"x": 1, "elevaton": -12}) and pt({"x": 1}, 5) and pt(None) and pt({"x": True}) and not pt({"x": 1, "elevation": None}))
     ok("right arguments do", not any(bad(**a) for a in ({}, {"dry_run": True}, {"dry_run": None, "ids": [], "x": 5, "name": "a"}, {"x": "5"})))
+    import base64; rc = lambda t: cmd("readconfig " + base64.b64encode(t.encode()).decode())["read"]
+    r = rc('{\n  "model": "claude-sonnet-5-6",\n  "effort": "high"\n  "spendLimitUsd": 7.5,\n  "port": 9000,\n  "codex": tru\n}'); ok("a typo in config.json loses only that setting: a missing comma keeps both lines, a bad value only itself", r["model"] == "claude-sonnet-5-6" and r["effort"] == "high" and r["spend"] == 7.5 and r["port"] == 9000 and r["codex"] is False and "line 6" in r["why"], r)
+    r = rc('{"model": "claude-sonnet-5-6", "spendLimitUsd": "lots", "port": 9000, "old": 1}'); ok("a value of the wrong kind is named and the rest is kept", r["model"] == "claude-sonnet-5-6" and r["spend"] == 2 and r["port"] == 9000 and r["why"] == "could not read spendLimitUsd", r)
+    ok("a good file reads with no problem", rc('{"model": "claude-haiku-5-5", "effort": "low"}') == {"model": "claude-haiku-5-5", "effort": "low", "spend": 2, "port": 0, "codex": False, "why": None})
+    import uuid; ka, kb, kc = (uuid.uuid4().hex for _ in range(3)); cmd(f"pcity {ka} Alpha"); [cmd("signone") for _ in range(5)]; cmd(f"pcity {ka} Alpha"); s1 = cmd("show")["signed"]; s2 = cmd(f"pcity {kb} Beta")["signed"]
+    cmd("signone"); s3 = cmd(f"pcity {ka} Alpha")["signed"]; s4 = cmd(f"pcity {kb} Beta")["signed"]; s5 = cmd(f"pcity {kc} Alpha")["signed"]
+    ok("protest counts are kept per city: another city starts at its own count, not the last city's", (s1, s2, s3, s4, s5) == (5, 0, 5, 1, 0), (s1, s2, s3, s4, s5))
+    cmd("pcity - OldName"); cmd("signone"); cmd("signone"); cmd("pcity - OldName"); cmd(f"pcity {kb} Beta"); ok("a count kept by name in an older version is found", cmd(f"pcity {uuid.uuid4().hex} OldName")["signed"] == 2)
+    bm = lambda **a: json.loads(rpc("tools/call", {"name": "build_many", "arguments": a})[1]["result"]["content"][0]["text"]); bme = lambda **a: rpc("tools/call", {"name": "build_many", "arguments": a})[1]["result"]
+    ok("more: one call does several, filling in prefab and dry_run", bm(prefab="R", n=1, dry_run=True, more=[{"n": 2}, {"n": 3, "prefab": "S"}]) == {"done": [{"built": "R1", "dry": True}, {"built": "R2", "dry": True}, {"built": "S3", "dry": True}]})
+    ok("more: stops at the first that fails and says what was done", bm(prefab="R", n=1, more=[{"n": 2, "fail": True}, {"n": 3}]) == {"done": [{"built": "R1", "dry": False}], "failed": 1, "error": "blocked", "not_tried": 1})
+    ok("more: a misspelt field in an item, mixed dry_run, or a nested more is refused and nothing runs", all(bme(prefab="R", more=m).get("isError") for m in ([{"nn": 2}], [{"n": 2, "dry_run": True}], [{"more": [{}]}], [5])), [bme(prefab="R", more=m) for m in ([{"nn": 2}], [{"n": 2, "dry_run": True}], [{"more": [{}]}], [5])])
+    ok("without more it is the same as before", bm(prefab="R", n=4) == {"built": "R4", "dry": False} and bm(prefab="R", n=4, more=[]) == {"built": "R4", "dry": False})
+    lk = lambda **a: json.loads(rpc("tools/call", {"name": "look", "arguments": a})[1]["result"]["content"][0]["text"])
+    ok("several ids in one call, a bad one does not stop the rest", lk(ids=["1:1", "bad", "2:1"]) == [{"id": "1:1", "ok": True}, {"id": "bad", "error": "gone"}, {"id": "2:1", "ok": True}] and lk(id="1:1") == "one")
     ok("unknown tool", rpc("tools/call", {"name": "zz"})[1]["error"]["code"] == -32602)
     c = http.client.HTTPConnection("127.0.0.1", port); t = []
     for _ in range(1000): a = time.perf_counter(); rpc("tools/call", {"name": "get_city"}, c); t.append((time.perf_counter() - a) * 1e3)
@@ -250,6 +267,19 @@ try:
     w = threading.Thread(target=lambda: tool(g, "change", n="k", parts=1, slow=True)); w.start(); end = time.time() + 5
     while "k1" not in built() and time.time() < end: time.sleep(.02)
     ok("a running change is not undone", U()[0] and "k1" in built()); w.join(); U()
+    und = lambda: U()[1]; bm = lambda **a: tool(g, "build_many", **a)[1]
+    b0 = set(filter(None, cmd("show")["many"].split(","))); bm(prefab="U", n=1, more=[{"n": 2}, {"n": 3}]); b1 = set(filter(None, cmd("show")["many"].split(","))); u = und(); b2 = set(filter(None, cmd("show")["many"].split(",")))
+    ok("undo after one call with more takes back all it built", b1 - b0 == {"U1", "U2", "U3"} and b2 == b0, (b1 - b0, b2 - b0, u))
+    bm(prefab="V", n=1, more=[{"n": 2}, {"n": 3, "fail": True}, {"n": 4}]); b3 = set(filter(None, cmd("show")["many"].split(","))); und(); b4 = set(filter(None, cmd("show")["many"].split(",")))
+    ok("and after a batch that stopped part way, what it did", b3 - b0 == {"V1", "V2"} and b4 == b0, (b3 - b0, b4 - b0))
+    ds = lambda **a: tool(g, "do_steps", **a)[1]; c0 = set(filter(None, cmd("show")["many"].split(",")))
+    r = ds(steps=[{"tool": "build_road", "args": {"what": "r1"}}, {"tool": "set_zoning", "args": {"what": "z1"}}]); c1 = set(filter(None, cmd("show")["many"].split(","))); und(); c2 = set(filter(None, cmd("show")["many"].split(",")))
+    ok("do_steps: roads and zoning in one call, and one undo takes back both", c1 - c0 == {"build_road:r1", "set_zoning:z1"} and c2 == c0 and [x["tool"] for x in r["done"]] == ["build_road", "set_zoning"], (r, c1 - c0, c2 - c0))
+    e1 = tool(g, "do_steps", steps=[{"tool": "build_road", "args": {"what": "r2"}}, {"tool": "get_entity", "args": {}}]); e2 = tool(g, "do_steps", steps=[{"tool": "build_road", "args": {"what": "r3"}}, {"tool": "set_zoning", "args": {"wat": "z"}}]); e3 = tool(g, "do_steps", steps=[{"tool": "build_road", "args": {"what": "r4", "dry_run": True}}])
+    ok("do_steps: a tool that only looks, a misspelt argument or a dry_run per step is refused before anything runs", e1[0] and e2[0] and e3[0] and "Step 2 (set_zoning)" in str(e2[1]) and set(filter(None, cmd("show")["many"].split(","))) == c0, (e1, e2, e3))
+    r = ds(steps=[{"tool": "build_road", "args": {"what": "r5"}}, {"tool": "set_zoning", "args": {"what": "z5", "fail": True}}, {"tool": "build_road", "args": {"what": "r6"}}]); c3 = set(filter(None, cmd("show")["many"].split(","))); und()
+    ok("do_steps: stops at the first that fails, says what was done, and undo takes that back", r["failed"] == 1 and r["not_tried"] == 1 and c3 - c0 == {"build_road:r5"} and set(filter(None, cmd("show")["many"].split(","))) == c0, (r, c3 - c0))
+    r = ds(steps=[{"tool": "build_road", "args": {"what": "r7"}}], dry_run=True); ok("do_steps: dry_run goes to every step and builds nothing", r["done"][0]["result"] == {"did": "build_road:r7", "dry": True} and set(filter(None, cmd("show")["many"].split(","))) == c0, r)
     tool(g, "change", n="m", parts=1); cmd("newcity"); ok("another city forgets the list", U()[0])
     # the hooks that the job log uses
     J = lambda: cmd("show")["job"]; n0 = len(J()); cmd("send log me"); g.event("delta", "first "); tool(g, "change", n="q", parts=1); tool(g, "wait_for_work", work_id="w999"); g.event("delta", "second"); g.event("done"); g.event("done"); U()
@@ -316,6 +346,7 @@ def call(name):
         if m.get("request", {}).get("subtype") == "interrupt": out({"type": "result", "session_id": sid, "is_error": True, "subtype": "error_during_execution", "total_cost_usd": base + 0.005}); sys.exit(0)
         if m["type"] == "control_response": return m["response"]["response"]["mcp_response"]
 asked = a[a.index("--model") + 1] if "--model" in a else "-"; open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked"), "a").write(asked + "\\n")
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "toolsarg"), "w").write(json.dumps([a[a.index("--tools") + 1], a[a.index("--allowedTools") + 1], os.environ.get("ENABLE_TOOL_SEARCH") + "," + os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "") + "," + os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", ""), a[a.index("--effort") + 1] if "--effort" in a else "-"]))
 assert read()["request"]["subtype"] == "initialize"
 text = read()["message"]["content"]; open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "got"), "w").write(text); past = "[Earlier in this chat:]" in text; text = text.split("[New message:]\\n")[-1]; res = a[a.index("--resume") + 1] if "--resume" in a else "-"
 env = "clean" if not [k for k in os.environ if "CITYMCP" in k] and p["mcpServers"]["city"] == {"type": "sdk", "name": "city"} and resource.getrlimit(resource.RLIMIT_CORE)[0] == 1 and os.listdir(".") == [] else "BAD"
@@ -330,8 +361,8 @@ if res.startswith("00000000"):
     base = 5.0
 out({"type": "system", "subtype": "init", "session_id": sid, "model": {"opus": "claude-opus-5-6[1m]", "haiku": "claude-haiku-4-5-20251001"}.get(asked, "claude-sonnet-5-6")})
 out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4000000000 - 1, "rateLimitType": "seven_day", "utilization": 0.92, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 3900000000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 3999999999, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}}, "session_id": sid})
-out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 4}}}})
-out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 649, "output_tokens": 40}}})
+out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text == "huge" else 649, "output_tokens": 4}}}})
+out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text == "huge" else 649, "output_tokens": 40}}})
 if text == "early": call("steps")
 if text == "shorten": out({"type": "system", "subtype": "compact_boundary", "session_id": sid, "compact_metadata": {"trigger": "auto"}})
 if text == "die": sys.stderr.write("not logged in"); sys.exit(1)
@@ -352,8 +383,9 @@ assert sys.stdin.read() == ""
         ok("bridge connects", until(lambda s: s["connected"])["connected"]); ok("the bridge shows the digits", x in (d / "said").read_text())
         two = subprocess.run([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], capture_output=True, text=True, timeout=10); ok("a second bridge says that one runs already", two.returncode == 1 and "already running" in two.stderr)
         cmd("send héllo"); s = until(lambda s: not s["busy"]); ok("prompt, tool call, reply; Claude gets no token", s["messages"][-1]["text"] == "héllo|clean|-|Testville", s["messages"][-1]["text"])
-        u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "session": 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
+        u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "cached": 649, "session": 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
         cmd("send two"); s = until(lambda s: not s["busy"]); ok("conversation resumes", "|S1|" in s["messages"][-1]["text"])
+        ok("Claude Code gets only the city tools and its tool search, which loads the rare ones", json.loads((d / "toolsarg").read_text()) == ["ToolSearch", "mcp__city,ToolSearch", "true,100000,5m", "medium"], (d / "toolsarg").read_text())
         u = until(lambda s: not s["busy"])["usage"]; ok("a new prompt counts from 0, the session goes on", u["input"] == 4230 and u["session"] == 8540, u)
         n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0 + 1); n1 = cmd("stop")["steps"]; s = until(lambda s: not s["busy"], 5); ok("stop works and ends the tool", s["messages"][-1]["text"] == "Stopped." and s["steps"] <= n1 + 1)
         cmd("send slow"); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("an immediate stop is not lost", s["messages"][-1]["text"] == "Stopped.")
@@ -361,14 +393,23 @@ assert sys.stdin.read() == ""
         cmd("sel"); cmd("send four"); s = until(lambda s: not s["busy"]); ok("selection sent with prompt", s["messages"][-1]["text"].startswith('[Selected area: {"shape": "box"}]\nfour') and s["selection"] == "box, 1.0 ha")
         ok("the stay inside switch is shown", cmd("show")["stay"] is True and cmd("open")["stay"] is False)
         cmd("unsel"); cmd("send five"); s = until(lambda s: not s["busy"]); ok("removed selection not sent", s["messages"][-1]["text"].startswith("five|"))
+        def sent(t): cmd("send " + t); return until(lambda s: not s["busy"])["messages"][-1]["text"]
+        cmd("contents"); cmd("sel"); x1 = sent("c1"); x2 = sent("c2"); cmd('select {"shape": "circle", "radius": 50}'); x3 = sent("c3"); cmd("clear"); x4 = sent("c4"); cmd("unsel")
+        ok("what is in the selection goes along once per area and chat", '"contents": {"roads": 1}' in x1 and "contents" not in x2 and '"contents": {"roads": 2}' in x3 and '"contents": {"roads": 3}' in x4, (x1[:120], x2[:80], x3[:120], x4[:120]))
         x = cmd("show")["messages"]; ok("tool calls are shown", {"role": "tool", "text": "get city"} in x, x[-4:])
         cmd("clear"); cmd("send slow"); cmd("send q1"); cmd("send q2"); s = until(lambda s: not s["busy"] and not s["queue"] and s["messages"][-1]["role"] == "agent", 20); ok("waiting prompts run in order, and their tools work", [m["text"].split("|")[0] for m in s["messages"] if m["role"] in ("user", "agent")] == ["slow", "slow", "q1", "q1", "q2", "q2"], s["messages"])
         n0 = cmd("send slow")["steps"]; cmd("send later"); until(lambda s: s["steps"] > n0); cmd("stop"); s = until(lambda s: not s["busy"], 5); time.sleep(0.3); s = cmd("show"); ok("Stop also holds the waiting prompts", s["hold"] and len(s["queue"]) == 1 and not s["busy"], s["queue"])
         cmd("continue"); s = until(lambda s: not s["queue"] and not s["busy"]); ok("Continue lets them run", s["messages"][-1]["text"].startswith("later|") and not s["hold"], s["messages"][-1])
         def asked(c): cmd(c); cmd("send which"); s = until(lambda s: not s["busy"]); return (d / "asked").read_text().split("\n")[-2], s["model"]["now"], s["model"]["used"], "|S1|" in s["messages"][-1]["text"]
-        x = [asked(c) for c in ("show", "model opus", "model haiku", "model gpt", "model ")]; ok("the model from the window goes to Claude Code, in the same chat, and what runs is shown", x == [("-", "", "Sonnet 5.6", True), ("opus", "opus", "Opus 5.6", True), ("haiku", "haiku", "Haiku 4.5", True), ("haiku", "haiku", "Haiku 4.5", True), ("-", "", "Sonnet 5.6", True)], x)
-        s = cmd("model opus"); ok("a new choice hides the old model, and the app has a Default", s["model"]["used"] == "" and s["model"]["list"][0] == {"line": "", "name": "Default"} and len(s["model"]["list"]) == 5, s["model"]); cmd("model ")
-        cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"])
+        full = cmd("show")["messages"]; p1 = cmd("parts")["read"]; p2 = cmd("parts")["read"]
+        ok("the window gets the earlier messages once and the last one apart, which together are the chat", len(full) > 2 and p1["earlier"] + p1["last"] == full and p1["from"] == len(full) - 1 and p2["earlier"] is None and p2["last"] == full[-1:], (len(full), p1["from"], p2["earlier"] is None))
+        cmd("send huge"); s = until(lambda s: not s["busy"]); cmd("send after"); s2 = until(lambda s: not s["busy"])
+        ok("past 60k tokens the next prompt starts a fresh conversation from the chat's text, and the window says so", any(m["role"] == "cost" and "fresh one" in m["text"] for m in s["messages"]) and "|S1|" in s["messages"][-1]["text"] and "|S1|" not in s2["messages"][-1]["text"] and "[Earlier in this chat:]" in (d / "got").read_text(), [m["text"][:60] for m in s2["messages"][-4:]])
+        e0 = cmd("show")["effort"]; cmd("effort high"); cmd("send which"); s = until(lambda s: not s["busy"]); e1 = json.loads((d / "toolsarg").read_text())[3]; cmd("effort huge"); e2 = cmd("show")["effort"]["now"]; cmd("effort "); cmd("send which"); until(lambda s: not s["busy"]); e3 = json.loads((d / "toolsarg").read_text())[3]
+        ok("the effort from the window goes to Claude Code; an unknown one is refused; none chosen is Medium", e0["now"] == "medium" and [x["level"] for x in e0["list"]] == ["low", "medium", "high", "xhigh", "max"] and e1 == "high" and e2 == "high" and e3 == "medium", (e0, e1, e2, e3))
+        x = [asked(c) for c in ("show", "model opus", "model haiku", "model gpt", "model ")]; ok("the model from the window goes to Claude Code, in the same chat, and what runs is shown", x == [("sonnet", "sonnet", "Sonnet 5.6", True), ("opus", "opus", "Opus 5.6", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("sonnet", "sonnet", "Sonnet 5.6", True)], x)
+        s = cmd("model opus"); ok("a new choice hides the old model; the app has no Default, none chosen is Sonnet", s["model"]["used"] == "" and [m["line"] for m in s["model"]["list"]] == ["fable", "opus", "sonnet", "haiku"], s["model"]); cmd("model ")
+        cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"], s["messages"][-1]["text"])
         def got(s, text): cmd("send " + text); until(lambda s: not s["busy"]); return (d / "got").read_text()
         A = {"road": ["Small Road|Two-Lane Road|32", "Alley|18"], "zone": ["Office Low"]}; B = {"road": ["Small Road|Two-Lane Road|32"], "zone": ["Office Low"], "building": ["Hospital01||1880000|23x10"]}
         cmd("prefabs " + json.dumps(A)); cmd("clear"); x = got(0, "a1"); ok("a new chat starts with the prefab list", x == "[From the game: all that can be built now, as name|title|cost|lot size]\nroad:\nSmall Road|Two-Lane Road|32\nAlley|18\nzone:\nOffice Low\n[New message:]\na1", x)
@@ -497,9 +538,10 @@ assert sys.stdin.read() == ""
     ok("plan limits: both windows", b.plan_limits(seen) == {"five_hour": {"used": 0.76, "resets": 1797810000}, "seven_day": {"used": 0.92, "resets": 1798196400}}, b.plan_limits(seen))
     ok("plan limits: an older event with one window", b.plan_limits({"rate_limit_info": {"rateLimitType": "five_hour", "utilization": 0.5, "resetsAt": 1797810000}}) == {"five_hour": {"used": 0.5, "resets": 1797810000}})
     ok("plan limits: missing or odd data gives none, so the bar hides", all(b.plan_limits(x) is None for x in (None, {}, {"rate_limit_info": {"status": "allowed"}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "76%", "resetsAt": 1}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": float("nan"), "resetsAt": 1797810000}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": True, "resetsAt": 1797810000}}}}, {"rate_limit_info": []})))
+    ok("after an hour the stored conversation is not resumed, unless it is a chosen earlier one", [b.expired("S1", 0, 3600, None), b.expired("S1", 0, 100, None), b.expired("S1", 0, 3600, "x"), b.expired(None, 0, 3600, None), b.expired("S1", None, 3600, None), b.expired("S1", 0, 290, None, 5), b.expired("S1", 0, 200, None, 5)] == [True, False, False, False, False, True, False])
     k = b.Tokens(); u0 = {"input_tokens": 2, "cache_creation_input_tokens": 3581, "cache_read_input_tokens": 649, "output_tokens": 4}
     fed = [k.feed({"type": "message_start", "message": {"id": "m1", "usage": u0}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_start", "message": {"id": "m2", "usage": {"input_tokens": 100, "cache_read_input_tokens": 4000, "output_tokens": 1}}}), k.feed({"type": "message_delta", "usage": {"output_tokens": 70}}), k.feed({"type": "content_block_delta"}), k.feed({"type": "message_delta", "usage": {"output_tokens": "9", "input_tokens": -5}})]
-    ok("tokens: running totals per answer, repeats not counted twice", k.totals() == (4232 + 4100, 100) and fed == [True, True, False, True, True, False, False], (k.totals(), fed))
+    ok("tokens: running totals per answer, repeats not counted twice", k.totals() == (4232 + 4100, 100, 649 + 4000) and fed == [True, True, False, True, True, False, False], (k.totals(), fed))
     # the real tool list, read from its source: the game's DLLs are needed to run it
     import re; src = (here.parent / "src/Tools.cs").read_text(); real = dict(re.findall(r'T\("(\w+)",\s*(?:true|false),\s*"(?:[^"\\]|\\.)*",\s*"((?:[^"\\]|\\.)*)"', src))
     sets = {k: set(re.findall(r'"(\w+)"', v)) for k, v in re.findall(r'HashSet<string> (s_\w+) = new HashSet<string>(?:\(s_\w+\))? \{([^}]*)\}', src)}
@@ -555,7 +597,7 @@ p.stdin.close(); p.wait(5)
             ok("join: the game is connected, and knows who answers", until(lambda s: s["connected"] and s["agent"]["who"] == "session")["agent"]["who"] == "session"); time.sleep(0.3)
             ok("join: another Claude Code session is refused", "Another session" in run_in(c2, "tool", "get_city") and "Another session" in run_in(c2, "next"))
             r = subprocess.run([*me, "next"], capture_output=True, text=True, timeout=20); ok("join: another program is refused", r.returncode == 1 and "Another session" in r.stdout, r.stdout)
-            ok("join: a waiting next prints nothing", nx.read_text() == ""); cmd("sel"); cmd("send build a pârk"); x = wait(nx); ok("join: the message comes with its area", x.endswith('[Selected area: {"shape": "box"}]\n[New message:]\nbuild a pârk'), x); cmd("unsel")
+            ok("join: a waiting next prints nothing", nx.read_text() == ""); cmd("sel"); cmd("send build a pârk"); x = wait(nx); ok("join: the message comes with its area", re.search(r'\[Selected area: \{"shape": "box"(, "contents": \{"roads": \d+\})?\}\]\n\[New message:\]\nbuild a pârk$', x), x); cmd("unsel")
             f = pathlib.Path(x.split("built now is in ")[1].split("]")[0]); ok("join: the building list is in a private file", "Hospital01||1880000" in f.read_text() and f.parent.stat().st_mode & 0o77 == 0)
             ok("join: next before the answer shows the message again", "Answer this message first" in run_in(c1, "next"))
             ok("join: the list of tools", "get_city:" in run_in(c1, "tools") and '"inputSchema"' in run_in(c1, "tools", "get_city")); ok("join: a tool call", "Testville" in run_in(c1, "tool", "get_city")); ok("join: bad arguments", "not JSON" in run_in(c1, "tool", "get_city", "{"))

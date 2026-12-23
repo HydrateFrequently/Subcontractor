@@ -30,3 +30,4 @@ build.sh
 publish.sh
 # Notes that stay on this computer
 TODO.md
+test-runs/

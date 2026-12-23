@@ -51,13 +51,7 @@ namespace CityMcp
         /// <summary>Only maths, so it can run beside the game.</summary>
         private static void Owned(List<List<float2>> foreign, float2 c, float r)
         {
-            if (math.any(math.abs(c) + r > 7168f)) throw new ToolError("ExceedsCityLimits: outside the map.");
-            foreach (var ring in foreign)
-            {
-                Shape.Bounds(ring, out var lo, out var hi);
-                if (math.any(c + r < lo) || math.any(c - r > hi)) continue;
-                if (Shape.Within(ring, c, r)) throw new ToolError($"ExceedsCityLimits: the circle of {r:0} m reaches land that the city does not own.");
-            }
+            if (Shape.Foreign(foreign, c, r) is string no) throw new ToolError(no);
         }
 
         /// <summary>Roads and buildings that stand where this is true.</summary>
@@ -252,6 +246,8 @@ namespace CityMcp
                     var old = e == Entity.Null ? new WaterSourceData { m_Modifier = 1f } : EM.GetComponentData<WaterSourceData>(e);
                     var was = e == Entity.Null ? default : EM.GetComponentData<Transform>(e);
                     if (e != Entity.Null) Inside(was.m_Position.xz, old.m_Radius);
+                    var foreign = Foreign();
+                    if (e != Entity.Null && Shape.WaterSource(foreign, (was.m_Position.xz, old.m_Radius), null) is string theirs) throw new ToolError(theirs); // also for a removal
                     if (remove)
                     {
                         if (check) return new { ok = true, dry_run = true };
@@ -261,7 +257,7 @@ namespace CityMcp
                     }
                     var at = e != Entity.Null && a["x"] == null && a["z"] == null ? was.m_Position.xz : Fmt.Pos(a);
                     float r = Fmt.In(a, "radius", 5f, 100f, e == Entity.Null ? 20f : old.m_Radius), h = Fmt.In(a, "height", 0.5f, 30f, e == Entity.Null ? (float?)null : old.m_Height);
-                    Inside(at, r); Owned(Foreign(), at, r);
+                    Inside(at, r); Owned(foreign, at, r);
                     var f = Flood(at, City.Ground(at) + h);
                     if ((f.open || f.built.roads + f.built.buildings > 0) && !Fmt.B(a, "allow_flooding"))
                         throw new ToolError((f.open ? "The water would spread over more than 5 square km or off the map" : $"The water would reach about {f.area:0} m2 with {Count(f.built)}") + ". Choose a lower height, or set allow_flooding only when the player wants that.");

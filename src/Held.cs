@@ -49,7 +49,7 @@ namespace CityMcp
         // Where the handle is held: the hand. The sign in the bone's own space: y up, the board facing +z (the protester's front).
         private const float HeldPoleBottom = -0.12f, HeldPoleLength = 0.80f, HeldBoardW = 0.50f, HeldBoardH = 0.36f;
 
-        private struct Grip { public int frame, frames, frameRate; public float3 at; public CAnim.AnimationType type; public CAnim.AnimationLayer layer; public int[] shapes; public ActivityPropPrefab.AnimationInfo info; }
+        private struct Grip { public int frame, frames, frameRate; public float3 at; public int[] seq; public float3[] path; public CAnim.AnimationType type; public CAnim.AnimationLayer layer; public int[] shapes; public ActivityPropPrefab.AnimationInfo info; }
 
         /// <summary>At startup: makes the held signs and the pose, or logs every step that failed (then there are no fake protesters).</summary>
         private static void MakeHeld(PrefabSystem ps)
@@ -89,18 +89,26 @@ namespace CityMcp
                     var clip = Load(src.GetAnimation(i), $"{a.name} ({a.gender})");
                     var an = clip.m_Animation;
                     int best = -1; float3 bestAt = default; var path = new List<string>();
+                    var ats = new float3[an.frameCount];
                     for (int f = 0; f < an.frameCount; f++)
                     {
                         var b = Bone(an, f, rest);
                         // The mesh's centre, from its rest pose to this frame (skinning: frame transform times inverse rest transform).
                         var at = b.position + math.mul(new quaternion(b.rotation), math.mul(math.inverse(new quaternion(rest.rotation)), centre - rest.position));
+                        ats[f] = at;
                         if (f % math.max(1, an.frameCount / 8) == 0) path.Add($"{f}: {at.x:0.00},{at.y:0.00},{at.z:0.00}");
                         if (best < 0 || at.y > bestAt.y) { best = f; bestAt = at; }
                     }
+                    var seq = Waving(ats, best);
+                    // The wave must store and read back like the still pose; if not, the still pose it is.
+                    try { if (seq.Length > 2) PropClip("check", an.type, an.layer, an.shapeIndices ?? new int[0], a.frameRate, seq.Select(f => ats[f]).ToArray()); }
+                    catch (Exception e) { log.Add("INFO the wave did not store right, so the sign is held still: " + e.Message); seq = new[] { best, best }; }
                     bool plausible = bestAt.y > 1.3f && bestAt.y < 2.3f && math.length(bestAt.xz) < 0.9f;
                     if (!plausible) fails.Add($"the {a.gender} hand is not where a raised hand would be");
                     log.Add($"{(plausible ? "PASS" : "FAIL")} {a.gender} hand: highest at frame {best} of {an.frameCount}, at {bestAt.x:0.00}, {bestAt.y:0.00}, {bestAt.z:0.00} m (x right, y up, z ahead); path {string.Join("; ", path)}");
-                    grips[a.gender] = new Grip { frame = best, frames = an.frameCount, frameRate = a.frameRate, at = bestAt, type = an.type, layer = an.layer, shapes = an.shapeIndices ?? new int[0], info = a };
+                    if (seq.Length > 2) log.Add($"PASS {a.gender} waving: frames {seq.Min()}..{seq.Max()} of the selfie there and back ({seq.Length} frames), hand {seq.Min(f => ats[f].y):0.00}..{seq.Max(f => ats[f].y):0.00} m high");
+                    else log.Add($"INFO {a.gender}: no waving (animatedProtesters is off, or the hand hardly moves near its highest point), the sign is held still");
+                    grips[a.gender] = new Grip { frame = best, frames = an.frameCount, frameRate = a.frameRate, at = bestAt, seq = seq, path = seq.Select(f => ats[f]).ToArray(), type = an.type, layer = an.layer, shapes = an.shapeIndices ?? new int[0], info = a };
                 }
                 if (!grips.ContainsKey(GenderMask.Male) || !grips.ContainsKey(GenderMask.Female)) Fail($"the phone has a selfie only for {string.Join(", ", grips.Keys)}, not for both men and women");
 
@@ -116,8 +124,8 @@ namespace CityMcp
                     var g = kv.Value;
                     var info = (ActivityPropPrefab.AnimationInfo)Copy(g.info);
                     info.name = "Subcontractor_SignHeld_" + kv.Key;
-                    info.animationAsset = AnimAsset(info.name, PropClip(info.name, g.type, g.layer, g.shapes, g.frameRate, 2, g.at));
-                    info.frameCount = 2; info.rootMotion = null; info.rootMotionBone = -1;
+                    info.animationAsset = AnimAsset(info.name, PropClip(info.name, g.type, g.layer, g.shapes, g.frameRate, g.path));
+                    info.frameCount = g.path.Length; info.rootMotion = null; info.rootMotionBone = -1;
                     info.activity = (ActivityType)HoldActivity; info.state = AnimationType.Idle; info.conditions = 0; info.playback = AnimationPlayback.RandomLoop;
                     info.gender = kv.Key;
                     infos.Add(info);
@@ -135,22 +143,26 @@ namespace CityMcp
                     var src2 = style.m_Animations[bi];
                     var body = Load(style.GetAnimation(bi), $"{src2.name} of {style.name}");
                     var an = body.m_Animation;
-                    int frame = an.frameCount == g.frames ? g.frame : (int)math.round(g.frame * (an.frameCount - 1f) / math.max(1, g.frames - 1));
+                    // The selfie's frames as the body has them (a body animation can have another frame count than the phone's).
+                    int Map(int f) => an.frameCount == g.frames ? f : (int)math.round(f * (an.frameCount - 1f) / math.max(1, g.frames - 1));
+                    int frame = Map(g.frame);
                     int per = an.boneIndices.Length * math.max(1, an.shapeIndices?.Length ?? 0);
                     int kept = Stored(an.type, an.frameCount);
                     if (an.elements == null || an.elements.Length != per * kept) { Fail($"{src2.name} of {style.name}: {an.elements?.Length} values, not {per} x {kept} ({an.frameCount} frames and the closing one)"); continue; }
-                    if (frame < 0 || frame >= kept) { Fail($"{src2.name} of {style.name}: frame {frame} is not among its {kept}"); continue; }
-                    // Two frames and the closing one, all the same: the pose held still.
-                    var still = new CAnim.Animation.Element[per * Stored(an.type, 2)];
-                    for (int k = 0; k < Stored(an.type, 2); k++) Array.Copy(an.elements, frame * per, still, k * per, per);
-                    an.elements = still; an.frameCount = 2; an.name = "Subcontractor_HoldSign_" + style.name.Replace(" ", "");
+                    var frames = g.seq.Select(Map).ToArray();
+                    if (frames.Any(f => f < 0 || f >= kept)) { Fail($"{src2.name} of {style.name}: frames {frames.Min()}..{frames.Max()} are not all among its {kept}"); continue; }
+                    // The selfie's frames in the order of the wave, then the closing one (the first again): a loop that the sign follows.
+                    // With two frames that are the same, the pose is held still.
+                    var moving = new CAnim.Animation.Element[per * Stored(an.type, frames.Length)];
+                    for (int k = 0; k < Stored(an.type, frames.Length); k++) Array.Copy(an.elements, frames[k % frames.Length] * per, moving, k * per, per);
+                    an.elements = moving; an.frameCount = frames.Length; an.name = "Subcontractor_HoldSign_" + style.name.Replace(" ", "");
                     var info = (CharacterStyle.AnimationInfo)Copy(src2);
                     info.name = an.name;
                     info.animationAsset = AnimAsset(an.name, new CAnim.AnimationClip { m_BoneHierarchy = body.m_BoneHierarchy, m_Animation = an });
-                    info.frameCount = 2; info.rootMotion = null; info.rootMotionBone = -1;
+                    info.frameCount = frames.Length; info.rootMotion = null; info.rootMotionBone = -1;
                     info.activity = (ActivityType)HoldActivity; info.state = AnimationType.Idle; info.conditions = 0; info.playback = AnimationPlayback.RandomLoop;
                     bodies.Add((style, info));
-                    log.Add($"PASS body {style.name} ({style.m_Gender}): {src2.name} held at frame {frame} of {body.m_Animation.frameCount} ({kept} kept), {per} bone values a frame");
+                    log.Add($"PASS body {style.name} ({style.m_Gender}): {src2.name} {(frames.Length > 2 ? $"frames {frames.Min()}..{frames.Max()} there and back" : $"held at frame {frame}")} of {body.m_Animation.frameCount} ({kept} kept), {per} bone values a frame");
                 }
                 if (bodies.Count == 0) Fail("no style of cim has the selfie");
                 if (fails.Count > 0) throw new Exception(fails.Count + " step(s) failed: " + string.Join("; ", fails));
@@ -273,18 +285,58 @@ namespace CityMcp
         private static int Stored(CAnim.AnimationType type, int frames) => type == CAnim.AnimationType.RestPose ? 1 : frames + 1;
 
         /// <summary>A one-bone animation that holds the bone at a place, facing ahead, upright.</summary>
-        private static CAnim.AnimationClip PropClip(string name, CAnim.AnimationType type, CAnim.AnimationLayer layer, int[] shapes, int frameRate, int frames, float3 at)
+        private static CAnim.AnimationClip PropClip(string name, CAnim.AnimationType type, CAnim.AnimationLayer layer, int[] shapes, int frameRate, int frames, float3 at) =>
+            PropClip(name, type, layer, shapes, frameRate, Enumerable.Repeat(at, frames).ToArray());
+
+        /// <summary>A one-bone animation that moves the bone along a path, one place a frame, facing ahead and upright; the closing frame is the first again.</summary>
+        private static CAnim.AnimationClip PropClip(string name, CAnim.AnimationType type, CAnim.AnimationLayer layer, int[] shapes, int frameRate, float3[] path)
         {
+            float3 lo = path[0], hi = path[0];
+            foreach (var p in path) { lo = math.min(lo, p); hi = math.max(hi, p); }
             var an = new CAnim.Animation
             {
-                name = name, type = type, layer = layer, shapeIndices = shapes, boneIndices = new[] { 0 }, frameCount = frames, frameRate = math.max(1, frameRate),
-                positionMin = at - 0.5f, positionRange = new float3(1f)
+                name = name, type = type, layer = layer, shapeIndices = shapes, boneIndices = new[] { 0 }, frameCount = path.Length, frameRate = math.max(1, frameRate),
+                positionMin = lo - 0.5f, positionRange = hi - lo + 1f
             };
-            var raw = new CAnim.Animation.ElementRaw { position = at, rotation = new float4(0, 0, 0, 1) };
-            an.elements = Enumerable.Range(0, Stored(type, frames) * math.max(1, shapes.Length)).Select(_ => CAnim.AnimationEncoding.EncodeElement(raw, an.positionMin, an.positionRange)).ToArray();
-            var back = an.DecodeElement(0);
-            if (math.distance(back.position, at) > 0.002f || math.abs(back.rotation.w) < 0.999f) throw new Exception($"{name}: stored as {back.position} {back.rotation}, not {at}");
+            int each = math.max(1, shapes.Length), stored = Stored(type, path.Length);
+            an.elements = new CAnim.Animation.Element[stored * each];
+            for (int k = 0; k < stored; k++)
+            {
+                var raw = new CAnim.Animation.ElementRaw { position = path[k % path.Length], rotation = new float4(0, 0, 0, 1) };
+                for (int s = 0; s < each; s++) an.elements[k * each + s] = CAnim.AnimationEncoding.EncodeElement(raw, an.positionMin, an.positionRange);
+            }
+            for (int k = 0; k < stored; k++)
+            {
+                var back = an.DecodeElement(k * each);
+                if (math.distance(back.position, path[k % path.Length]) > 0.003f || math.abs(back.rotation.w) < 0.999f) throw new Exception($"{name}: frame {k} stored as {back.position} {back.rotation}, not {path[k % path.Length]}");
+            }
             return new CAnim.AnimationClip { m_BoneHierarchy = new[] { -1 }, m_Animation = an };
+        }
+
+        /// <summary>
+        /// The selfie's frames for a wave of the sign: the stretch around the highest point where the hand stays up (within 0.25 m of
+        /// its highest), there and back. Two frames of the highest point (held still) when Config.animatedProtesters is off or that stretch is too short.
+        /// </summary>
+        private static float top0(float3[] ats, int a, int b) { float lo = float.MaxValue; for (int f = a; f <= b; f++) lo = math.min(lo, ats[f].y); return lo; }
+
+        internal static int[] Waving(float3[] ats, int best)
+        {
+            int a = best, b = best;
+            if (Mod.config?.animatedProtesters != false)
+            {
+                // Up and down by at most 0.25 m, and sideways or forwards by at most 0.2 m, so the sign stays clear of the neighbours in the crowd.
+                float top = ats[best].y;
+                bool Near(int f) => ats[f].y >= top - 0.25f && math.distance(ats[f].xz, ats[best].xz) <= 0.2f;
+                while (a > 0 && Near(a - 1)) a--;
+                while (b < ats.Length - 1 && Near(b + 1)) b++;
+            }
+            float low = top0(ats, a, b);
+            // Too short or too small to be seen from a normal zoom: held still, as before.
+            if (b - a < 4 || ats[best].y - low < 0.08f) return new[] { best, best };
+            var seq = new List<int>();
+            for (int f = a; f <= b; f++) seq.Add(f);
+            for (int f = b - 1; f > a; f--) seq.Add(f); // and back, without the ends twice: the closing frame is a again
+            return seq.ToArray();
         }
 
         /// <summary>Writes an animation as the game's own asset file, and reads it back once the way the game does.</summary>

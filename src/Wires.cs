@@ -58,8 +58,8 @@ namespace CityMcp
         public bool paid = true;
         /// <summary>No sign of life for so long means that the connection is dead.</summary>
         public virtual int SilenceMs => Direct.SilenceMs;
-        /// <summary>A chat with more tokens than this goes on from its text alone.</summary>
-        public virtual long LongChat(Models.Model m) => 150000;
+        /// <summary>A chat with more tokens than this goes on from its text alone: every step reads the whole chat again, so a long one is dear.</summary>
+        public virtual long LongChat(Models.Model m) => 60000;
         public virtual bool Sees(Models.Model m) => true;
         /// <summary>Another model cannot read this chat's items, so it goes on from the text.</summary>
         public virtual bool OwnItems => false;
@@ -125,13 +125,13 @@ namespace CityMcp
         public override JObject Body(Models.Model m, JArray messages) => new JObject
         {
             ["model"] = m.id,
-            ["max_tokens"] = MaxTokens,
+            ["max_tokens"] = Models.ApiEffort == "xhigh" || Models.ApiEffort == "max" ? 64000 : MaxTokens, // the docs: leave room for thinking at those levels
             ["stream"] = true,
             ["thinking"] = m.notes ? new JObject { ["type"] = "adaptive", ["display"] = "updates" } : new JObject { ["type"] = "adaptive" },
-            ["output_config"] = new JObject { ["effort"] = "medium" },
-            ["cache_control"] = new JObject { ["type"] = "ephemeral" }, // moves along with the end of the chat
+            ["output_config"] = new JObject { ["effort"] = Models.ApiEffort },
+            ["cache_control"] = Direct.CacheControl(), // moves along with the end of the chat
             ["tools"] = Mcp.ApiTools(),
-            ["system"] = new JArray(new JObject { ["type"] = "text", ["text"] = Direct.Brief, ["cache_control"] = new JObject { ["type"] = "ephemeral" } }),
+            ["system"] = new JArray(new JObject { ["type"] = "text", ["text"] = Direct.Brief, ["cache_control"] = Direct.CacheControl() }),
             ["messages"] = messages
         };
 

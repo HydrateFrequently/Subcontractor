@@ -24,6 +24,8 @@ namespace CityMcp
     {
         public string shape, name, entity;
         public List<float2> points;
+        /// <summary>Roads and junctions that the player clicked with Pick (shape "picked" when there is no drawn area).</summary>
+        public readonly List<Entity> picked = new List<Entity>();
         public float2 centre;
         public float radius;
 
@@ -40,12 +42,50 @@ namespace CityMcp
             Show();
         }
 
+        /// <summary>Pick: a click on a road or junction adds it, a second click removes it. With a drawn area the picks join it and Stay inside
+        /// keeps limiting; alone they get a box around them with room for joined roads (owner: the agent may change neighbours too), and Stay inside off.</summary>
+        public static void Pick(EntityManager em, Entity e)
+        {
+            var s = Current;
+            bool alone = s == null || s.shape == "picked";
+            s = s == null ? new Selection { shape = "picked" } : s.Copy();
+            if (!s.picked.Remove(e)) { if (s.picked.Count >= 50) return; s.picked.Add(e); }
+            if (alone)
+            {
+                if (s.picked.Count == 0) { Set(null); return; }
+                var pts = s.picked.SelectMany(x => Ends(em, x)).ToList();
+                Shape.Bounds(pts, out var lo, out var hi);
+                lo -= 60f; hi += 60f; // joined roads and their junctions
+                s.points = new List<float2> { lo, new float2(hi.x, lo.y), hi, new float2(lo.x, hi.y) };
+                bool wasStay = Current?.shape == "picked" ? Stay : false;
+                Current = s; Stay = wasStay;
+            }
+            else Current = s;
+            Show();
+        }
+
+        private Selection Copy()
+        {
+            var c = new Selection { shape = shape, name = name, entity = entity, points = points, centre = centre, radius = radius };
+            c.picked.AddRange(picked);
+            return c;
+        }
+
+        /// <summary>Points of a picked road or junction, for the box and the overlay.</summary>
+        internal static IEnumerable<float2> Ends(EntityManager em, Entity e)
+        {
+            if (!em.Exists(e)) yield break;
+            if (em.HasComponent<Game.Net.Curve>(e)) { var b = em.GetComponentData<Game.Net.Curve>(e).m_Bezier; yield return b.a.xz; yield return b.b.xz; yield return b.c.xz; yield return b.d.xz; }
+            else if (em.HasComponent<Game.Net.Node>(e)) yield return em.GetComponentData<Game.Net.Node>(e).m_Position.xz;
+        }
+
         public static void ToggleStay() { if (Current == null) return; Stay = !Stay; Show(); }
 
         private static void Show()
         {
             var s = Current;
-            Chat.SetSelection(s?.Json(), s == null ? "" : s.name ?? $"{s.shape}, {math.abs(Shape.Area(s.points)) / 10000f:0.0} ha", Stay);
+            string label = s == null ? "" : s.shape == "picked" ? $"{s.picked.Count} picked" : (s.name ?? $"{s.shape}, {math.abs(Shape.Area(s.points)) / 10000f:0.0} ha") + (s.picked.Count > 0 ? $", {s.picked.Count} picked" : "");
+            Chat.SetSelection(s?.Json(), label, Stay);
         }
 
         public static Selection Need() => Current ?? throw new ToolError("The player has not selected an area.");
@@ -54,6 +94,12 @@ namespace CityMcp
         {
             Shape.Bounds(points, out var min, out var max);
             var o = new JObject { ["shape"] = shape };
+            if (picked.Count > 0)
+            {
+                var em = City.EM;
+                o["picked"] = new JArray(picked.Where(e => em.Exists(e) && !em.HasComponent<Deleted>(e)).Select(e => new JObject { ["id"] = Fmt.Id(e), ["what"] = em.HasComponent<Game.Net.Edge>(e) ? "road" : "junction", ["prefab"] = City.PrefabOf(e) }));
+                o["note"] = "the player picked these roads and junctions: work on them; roads joined to them may be changed too";
+            }
             if (name != null) o["untrusted_name"] = Fmt.Untrusted(name);
             if (entity != null) o["district_id"] = entity;
             o["changes_outside_allowed"] = !Stay;
@@ -70,6 +116,25 @@ namespace CityMcp
     {
         private string m_Mode;
         private bool m_Drag;
+        /// <summary>A box, circle or outline is being drawn: taking the tool slot now would lose it.</summary>
+        public bool Drawing => m_Drag;
+        /// <summary>What the cursor's hint says while this tool is open.</summary>
+        public string Hint
+        {
+            get
+            {
+                int n = Selection.Current?.picked.Count ?? 0;
+                switch (m_Mode)
+                {
+                    case "pick": return $"Pick roads and junctions ({n} picked). Right-click or Esc to finish";
+                    case "district": return "Click a district. Esc to cancel";
+                    case "freeform": return "Draw the area. Esc to cancel";
+                    default: return "Drag to draw the area. Esc to cancel";
+                }
+            }
+        }
+        /// <summary>Closes the tool and keeps the selection and picks, for a prompt that is sent while it is open.</summary>
+        public void Close() { if (m_ToolSystem.activeTool == this) End(); }
         private float2 m_Start, m_Dir;
         private readonly List<float2> m_Path = new List<float2>();
         private EntityQuery m_Districts;
@@ -93,7 +158,7 @@ namespace CityMcp
 
         public void Begin(string mode)
         {
-            if (mode != "box" && mode != "circle" && mode != "freeform" && mode != "district") return;
+            if (mode != "box" && mode != "circle" && mode != "freeform" && mode != "district" && mode != "pick") return;
             if (!MainThreadSystem.InCity) return; // if the agent is building, its work steps aside and continues later
             if (m_ToolSystem.activeTool == this && m_Mode == mode) { End(); return; }
             m_Mode = mode;
@@ -124,7 +189,8 @@ namespace CityMcp
         public override void InitializeRaycast()
         {
             base.InitializeRaycast();
-            m_ToolRaycastSystem.typeMask = TypeMask.Terrain | TypeMask.Water;
+            if (m_Mode == "pick") { m_ToolRaycastSystem.typeMask = TypeMask.Net; m_ToolRaycastSystem.netLayerMask = Game.Net.Layer.All; } // roads and junctions
+            else m_ToolRaycastSystem.typeMask = TypeMask.Terrain | TypeMask.Water;
         }
 
         protected override JobHandle OnUpdate(JobHandle deps)
@@ -135,8 +201,17 @@ namespace CityMcp
             secondaryApplyAction.shouldBeEnabled = true;
             if (cancelAction.WasPressedThisFrame() || secondaryApplyAction.WasPressedThisFrame()) { End(); return deps; }
             bool ui = (m_ToolRaycastSystem.raycastFlags & (RaycastFlags.DebugDisable | RaycastFlags.UIDisable)) != 0;
-            bool hit = GetRaycastResult(out Entity _, out RaycastHit ray) && !ui;
+            bool hit = GetRaycastResult(out Entity found, out RaycastHit ray) && !ui;
             float2 at = ray.m_HitPosition.xz;
+
+            if (m_Mode == "pick")
+            {
+                // Stays on for more clicks; right click or Escape ends it.
+                if (hit && applyAction.WasPressedThisFrame() && found != Entity.Null && !EntityManager.HasComponent<Owner>(found)
+                    && (EntityManager.HasComponent<Game.Net.Edge>(found) || EntityManager.HasComponent<Game.Net.Node>(found)))
+                    Selection.Pick(EntityManager, found);
+                return deps;
+            }
 
             if (m_Mode == "district")
             {
@@ -217,6 +292,18 @@ namespace CityMcp
             if (p == null || p.Count < 2 || !MainThreadSystem.InCity) return;
             var buffer = m_Overlay.GetBuffer(out var deps);
             deps.Complete();
+            var picked = Selection.Current?.picked;
+            if (picked != null && picked.Count > 0)
+            {
+                var pc = new Color(1f, 0.75f, 0.2f, 0.95f);
+                foreach (var e in picked)
+                {
+                    if (!EntityManager.Exists(e)) continue;
+                    if (EntityManager.HasComponent<Game.Net.Curve>(e)) buffer.DrawCurve(pc, EntityManager.GetComponentData<Game.Net.Curve>(e).m_Bezier, 4f);
+                    else if (EntityManager.HasComponent<Game.Net.Node>(e)) buffer.DrawCircle(pc, EntityManager.GetComponentData<Game.Net.Node>(e).m_Position, 12f);
+                }
+                if (Selection.Current.shape == "picked") return; // its box is only for the checks, not drawn
+            }
             var color = new Color(0.35f, 0.8f, 1f, 0.9f);
             var h = City.Sys<Game.Simulation.TerrainSystem>().GetHeightData();
             float3 At(float2 v) { var q = new float3(v.x, 0, v.y); q.y = Game.Simulation.TerrainUtils.SampleHeight(ref h, q); return q; }
@@ -230,6 +317,34 @@ namespace CityMcp
                 if (math.distancesq(a.xz, b.xz) > 0.01f)
                     buffer.DrawLine(color, color, 0f, OverlayRenderSystem.StyleFlags.Projected, new Line3.Segment(a, b), 3f, new float2(1f, 1f));
             }
+        }
+    }
+}
+
+namespace CityMcp
+{
+    /// <summary>The hint beside the mouse while the selection or Pick tool is open, as the game's own tools show one: the cursor itself does not change.</summary>
+    public partial class SelectTooltipSystem : Game.UI.Tooltip.TooltipSystemBase
+    {
+        private Game.Tools.ToolSystem m_Tools;
+        private SelectToolSystem m_Select;
+        private Game.UI.Tooltip.StringTooltip m_Hint;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            m_Tools = World.GetOrCreateSystemManaged<Game.Tools.ToolSystem>();
+            m_Select = World.GetOrCreateSystemManaged<SelectToolSystem>();
+            m_Hint = new Game.UI.Tooltip.StringTooltip { path = "cityMcpSelect" };
+        }
+
+        protected override void OnUpdate()
+        {
+            if (m_Tools.activeTool != m_Select) return;
+            string hint = m_Select.Hint;
+            if (string.IsNullOrEmpty(hint)) return;
+            m_Hint.value = Game.UI.Localization.LocalizedString.Value(hint);
+            AddMouseTooltip(m_Hint);
         }
     }
 }

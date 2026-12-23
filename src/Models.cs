@@ -57,7 +57,7 @@ namespace CityMcp
             return some.Length > 0;
         }
 
-        private static readonly Model Usual = All.First(m => m.line == "opus");
+        private static readonly Model Usual = All.First(m => m.line == "sonnet"); // the owner's default, 2026-12-23: Sonnet at medium effort
 
         /// <summary>The choice for the agent inside the game. by: claude, openai or local.</summary>
         public static Model Now(string by)
@@ -78,8 +78,8 @@ namespace CityMcp
         public static Model Api => Find(Mod.config.model);
         public static Model Find(string id) => All.FirstOrDefault(m => m.id == id) ?? All.FirstOrDefault(m => (id ?? "").StartsWith("claude-" + m.line + "-")) ?? Usual;
 
-        /// <summary>For the Subcontractor app: a line, or "" for the default.</summary>
-        public static string App => Agents.Codex ? Mod.config.codexModel ?? "" : All.Any(m => m.line == Mod.config.appModel) ? Mod.config.appModel : "";
+        /// <summary>For the Subcontractor app: a line. With Claude Code, Sonnet when the player chose none; with Codex, "" leaves it to Codex.</summary>
+        public static string App => Agents.Codex ? Mod.config.codexModel ?? "" : All.Any(m => m.line == Mod.config.appModel) ? Mod.config.appModel : Usual.line;
         /// <summary>What Codex offers this player: ids and names.</summary>
         private static volatile string[][] s_Codex = new string[0][];
         private static volatile string s_Used = ""; // what Claude Code really runs for this choice
@@ -126,7 +126,41 @@ namespace CityMcp
             if (codex) { s_Used = s_Codex.FirstOrDefault(c => c[0] == id)?[1] ?? Short(id); return; }
             var x = Regex.Match(id, @"^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)");
             s_Used = x.Success ? char.ToUpperInvariant(x.Groups[1].Value[0]) + x.Groups[1].Value.Substring(1) + " " + x.Groups[2].Value + (x.Groups[3].Success ? "." + x.Groups[3].Value : "") : id.Length > 40 ? id.Substring(0, 40) : id;
+            // Claude Code's name ("opus") means the newest model that this Claude Code knows: an older Claude Code runs an older model.
+            var known = x.Success ? All.FirstOrDefault(m => m.line == x.Groups[1].Value) : null;
+            var k = known == null ? Match.Empty : Regex.Match(known.id, @"^claude-[a-z]+-(\d+)(?:-(\d{1,2}))?$");
+            if (k.Success && Version(x.Groups[2].Value, x.Groups[3].Value) < Version(k.Groups[1].Value, k.Groups[2].Value)) s_Used += " (update Claude Code for " + known.name + ")";
         }
+
+        /// <summary>Effort levels, as the Claude API and Claude Code take them; all of the Claude models offered here have all five (platform.claude.com, 2026-12-23).</summary>
+        public static readonly string[] Efforts = { "low", "medium", "high", "xhigh", "max" };
+
+        /// <summary>Where the player can choose the effort: Claude, with a key or through the app. Not Codex, OpenAI or a local model.</summary>
+        public static bool EffortOffered => Direct.By == "claude" || (Direct.By == "" && !Agents.Codex);
+
+        /// <summary>The chosen effort for the Claude API or for Claude Code in the app, "medium" when none.</summary>
+        public static string ApiEffort => Efforts.Contains(Mod.config.effort) ? Mod.config.effort : "medium";
+        public static string AppEffort => Agents.Codex ? "" : Efforts.Contains(Mod.config.appEffort) ? Mod.config.appEffort : "medium";
+
+        public static void ChooseEffort(string level)
+        {
+            if (!EffortOffered || (level != "" && !Efforts.Contains(level))) return;
+            if (Direct.By == "claude") Mod.config.effort = level == "" ? "" : level; else Mod.config.appEffort = level;
+            Mod.config.Save();
+            Chat.Touch();
+        }
+
+        /// <summary>For the window: the effort choice, or null where there is none.</summary>
+        public static object EffortSnapshot()
+        {
+            if (!EffortOffered) return null;
+            bool api = Direct.By == "claude";
+            string now = api ? ApiEffort : AppEffort;
+            var list = Efforts.Select(e => new { level = e, name = e == "xhigh" ? "Extra high" : char.ToUpperInvariant(e[0]) + e.Substring(1) }).ToArray();
+            return new { now, list };
+        }
+
+        private static int Version(string major, string minor) => int.Parse(major) * 100 + (minor == "" ? 0 : int.Parse(minor));
 
         /// <summary>For the window. used is empty until it is known.</summary>
         public static object Snapshot()
@@ -135,7 +169,6 @@ namespace CityMcp
             if (by == "local") return new { now = Now(by).line, used = Now(by).name, list = Direct.Served.Take(30).Select(id => new { line = id, name = Short(id) }).ToArray() };
             if (by == "" && Agents.Codex) return new { now = App, used = s_Used, list = new[] { new { line = "", name = "Default" } }.Concat(s_Codex.Select(x => new { line = x[0], name = x[1] })).ToArray() };
             var list = (by == "openai" ? s_OpenAi : All).Select(m => new { m.line, name = char.ToUpperInvariant(m.line[0]) + m.line.Substring(1) });
-            if (by == "") list = new[] { new { line = "", name = "Default" } }.Concat(list);
             return new { now = by == "" ? App : Now(by).line, used = by == "" ? s_Used : Now(by).name, list = list.ToArray() };
         }
     }

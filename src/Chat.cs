@@ -94,7 +94,26 @@ namespace CityMcp
                 s_Busy = true;
                 s_Status = "Thinking";
                 var o = new JObject { ["type"] = "prompt", ["text"] = text };
-                if (s_Selection != null) o["selection"] = s_Selection.DeepClone();
+                if (s_Selection != null)
+                {
+                    var sel = (JObject)s_Selection.DeepClone();
+                    // What is inside goes along once per area and chat: the agent keeps it. Stay inside on or off is not a new area.
+                    var key = (JObject)s_Selection.DeepClone(); key.Remove("changes_outside_allowed");
+                    string k = s_Id + key.ToString(Formatting.None);
+                    if (k == s_ContentsFor) { if (Mod.Diagnostics) Mod.log.Info("Selection contents: not sent again, same area and chat"); }
+                    else if (Contents == null) Mod.log.Warn("Selection contents: no way to read them");
+                    else
+                    {
+                        try
+                        {
+                            var c = Contents();
+                            if (c == null) Mod.log.Warn("Selection contents: nothing read (no city or no selection)");
+                            else { var t = JToken.FromObject(c); sel["contents"] = t; s_ContentsFor = k; if (Mod.Diagnostics) Mod.log.Info($"Selection contents: sent, {t.ToString(Formatting.None).Length} characters"); }
+                        }
+                        catch (Exception e) { Mod.log.Warn("Selection contents: " + e); }
+                    }
+                    o["selection"] = sel;
+                }
                 sent = (JObject)o.DeepClone();
                 // The companion uses the earlier text only when it does not have this conversation any more.
                 o["chat"] = s_Id;
@@ -104,6 +123,8 @@ namespace CityMcp
                 if (Agents.Codex) o["by"] = "codex";
                 if (Agents.Chosen != "") o["agent"] = Agents.Chosen; // this too
                 if (Models.App != "") o["model"] = Models.App; // only the companion reads it
+                if (Models.AppEffort != "") o["effort"] = Models.AppEffort; // this too
+                o["cache"] = Direct.CacheMinutes;
                 Push(o);
             }
             Started?.Invoke(sent);
@@ -174,6 +195,10 @@ namespace CityMcp
                 catch (Exception e) { Mod.log.Warn("chat log: " + e.Message); lock (s_Lock) if (s_Old == old) s_Old = null; Note("The last chat could not be read."); }
             });
         }
+
+        /// <summary>What is in the selection now (set in the game), or null.</summary>
+        public static Func<object> Contents;
+        private static string s_ContentsFor; // the chat and area whose contents went last
 
         public static void SetSelection(JObject s, string label, bool stay) { lock (s_Lock) { s_Selection = s; s_Label = label; s_Stay = stay; Changed(); } }
         /// <summary>The save that the Restore backup button loads, or "".</summary>
@@ -297,6 +322,7 @@ namespace CityMcp
                     case "agents": Agents.Listed(e); break;
                     case "limits": Usage.Limits(e["windows"]); break;
                     case "status": s_Status = Cut(text, MaxStatus); break;
+                    case "note": Add("cost", Cut(text, 400)); break; // a quiet line from the app, such as a fresh start of a long conversation
                     case "error": if (s_Busy) Add("error", text); s_Busy = false; s_Status = ""; ended = true; break;
                     case "done": s_Busy = false; s_Status = ""; ended = true; break;
                 }
@@ -313,10 +339,30 @@ namespace CityMcp
             finally { if (ended) lock (s_Lock) s_Ending = false; }
         }
 
-        public static string Snapshot(bool connected)
+        public static string Snapshot(bool connected) => Snapshot(connected, true);
+
+        /// <summary>All messages but the last, as JSON, or null when they are as they were at sig (which it updates).</summary>
+        public static string Earlier(ref long sig)
         {
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { connected, api = Direct.State, model = Models.Snapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = s_Messages });
+            {
+                int n = Math.Max(0, s_Messages.Count - 1);
+                long len = 0;
+                for (int i = 0; i < n; i++) len += s_Messages[i].text?.Length ?? 0;
+                // The earlier messages change only by being added, trimmed away or cleared: their count, ends and length show it.
+                long now = ((long)n * 1000003L) ^ (len * 7919L) ^ (n > 0 ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s_Messages[0]) * 31L + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s_Messages[n - 1]) : 17L);
+                if (now == sig) return null;
+                sig = now;
+                return JsonConvert.SerializeObject(s_Messages.GetRange(0, n));
+            }
+        }
+
+        /// <summary>all false: messages holds only the last message, and from is its index. The window gets the earlier ones from Earlier,
+        /// only when they change: while an answer comes in, only its last message grows, so a long chat is not sent again many times a second.</summary>
+        public static string Snapshot(bool connected, bool all)
+        {
+            lock (s_Lock)
+                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
         }
     }
 }

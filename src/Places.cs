@@ -209,11 +209,11 @@ namespace CityMcp
         public static object List()
         {
             var t = new Table("id", "untrusted_name", "centre", "area_m2", "active_policies");
-            using (var q = EM.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<District>(), ComponentType.ReadOnly<Geometry>() }, None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() } }))
+            using (var q = EM.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<District>(), ComponentType.ReadOnly<Game.Areas.Geometry>() }, None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() } }))
             using (var all = q.ToEntityArray(Allocator.Temp))
                 foreach (var e in all)
                 {
-                    var g = EM.GetComponentData<Geometry>(e);
+                    var g = EM.GetComponentData<Game.Areas.Geometry>(e);
                     var on = new List<string>();
                     if (EM.HasBuffer<Policy>(e)) foreach (var p in EM.GetBuffer<Policy>(e, true)) if ((p.m_Flags & PolicyFlags.Active) != 0) on.Add(City.PrefabName(p.m_Policy));
                     t.Add(200, Fmt.Id(e), Fmt.Untrusted(City.Sys<NameSystem>().GetRenderedLabelName(e)), Fmt.XZ(g.m_CenterPosition), math.round(g.m_SurfaceArea), on);

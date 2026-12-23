@@ -77,6 +77,8 @@ namespace CityMcp
             {
                 var em = City.EM;
                 Queries(em);
+                // Known before the first prompt too, so get_city tells the right count from the start (it was set only at the first prompt).
+                Chat.CityName = City.Sys<Game.City.CityConfigurationSystem>().cityName ?? "";
                 Remember();
                 uint frame = City.Sys<SimulationSystem>().frameIndex;
                 if (Chat.Busy) { s_LastBusy = frame; s_LastBusyReal = now; }
@@ -172,7 +174,7 @@ namespace CityMcp
             List<object> places;
             lock (s_Now) places = s_Now.Select(kv => (object)new { place = kv.Key, wanted = on ? size : 0, standing = kv.Value.standing }).ToList();
             string ends = busy ? "while the agent works, then a game hour after its last work (at least 5 real minutes)"
-                : after ? $"about {math.max(0f, AfterSeconds - (now - s_LastBusyReal)) / 60f:0} real minutes from now at the most, or when a game hour has passed since the agent's last work, whichever is later"
+                : after ? Ends(HourFrames - (frame - s_LastBusy), AfterSeconds - (now - s_LastBusyReal))
                 : "not on";
             return new
             {
@@ -184,39 +186,23 @@ namespace CityMcp
                 places
             };
         }
+        /// <summary>When the protest ends: both the game hour and the real minutes must be over, so the later of the two.</summary>
+        internal static string Ends(long framesLeft, float secondsLeft)
+        {
+            int gameMin = (int)Math.Ceiling(Math.Max(0, framesLeft) * 60.0 / HourFrames), realMin = (int)Math.Ceiling(Math.Max(0f, secondsLeft) / 60f);
+            string game = gameMin > 0 ? $"a game hour after the agent's last work (about {gameMin} game minutes from now)" : null;
+            string real = realMin > 0 ? $"about {realMin} real minute{(realMin == 1 ? "" : "s")} from now" : null;
+            return game != null && real != null ? $"when both have passed: {game}, and {real}" : "at " + (game ?? real ?? "the next check (within 5 s)");
+        }
+
         private static uint s_LastBusy;
         private static float s_LastBusyReal;
         private const float AfterSeconds = 300f;
-        private static string s_City;
-        private static int s_Saved = -1;
-
-        /// <summary>The prompt count of the loaded city: read when a city is loaded, written when it grows. One small file, not the save.</summary>
+        /// <summary>The prompt count of the loaded city, kept per city by its own id (see Contract.Remember).</summary>
         private static void Remember()
         {
-            string city = Chat.CityName ?? "";
-            string file = System.IO.Path.Combine(Config.Dir, "protests.json");
-            try
-            {
-                if (city != s_City)
-                {
-                    s_City = city; s_LastBusy = 0;
-                    var all = System.IO.File.Exists(file) ? Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(file)) : new Newtonsoft.Json.Linq.JObject();
-                    int had = (int?)all[city] ?? 0;
-                    // Prompts sent before the city was loaded (none, as a rule) count as well.
-                    s_Saved = had + System.Threading.Interlocked.Exchange(ref Contract.Signed, 0);
-                    System.Threading.Interlocked.Add(ref Contract.Signed, s_Saved);
-                    if (had > 0) Mod.log.Info($"Protest: {had} prompts in {city} before, so a crowd of {Contract.Signs(had)} once the agent works");
-                    return;
-                }
-                int now = System.Threading.Volatile.Read(ref Contract.Signed);
-                if (now == s_Saved || city == "") return;
-                var data = System.IO.File.Exists(file) ? Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(file)) : new Newtonsoft.Json.Linq.JObject();
-                data[city] = now;
-                System.IO.Directory.CreateDirectory(Config.Dir);
-                System.IO.File.WriteAllText(file, data.ToString());
-                s_Saved = now;
-            }
-            catch (Exception e) { s_Saved = System.Threading.Volatile.Read(ref Contract.Signed); Mod.log.Warn("Protest count not kept: " + e.Message); }
+            var id = Game.PSI.Telemetry.GetCurrentSession(); // the game's id of this city: new for a new game, kept in its saves
+            if (Contract.Remember(id == Guid.Empty ? "" : id.ToString("N"), Chat.CityName ?? "", System.IO.Path.Combine(Config.Dir, "protests.json"))) s_LastBusy = 0;
         }
 
         /// <summary>A city is unloaded: its fake protesters and chirps are forgotten.</summary>

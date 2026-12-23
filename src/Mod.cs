@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using Colossal.Logging;
@@ -24,8 +25,13 @@ namespace CityMcp
         public bool signs = true;
         /// <summary>Fake protesters (FakeCims): the game's own cims, holding our signs, outside the simulation. False turns them off.</summary>
         public bool fakeProtesters = true;
+        /// <summary>The fake protesters wave their signs (a stretch of the game's own selfie animation, there and back). False: held still.</summary>
+        public bool animatedProtesters = true;
         /// <summary>The most fake protesters at once at each protest place (the protest wants 8 per prompt, up to 96).</summary>
         public int fakeProtestersMax = 96;
+        /// <summary>Extra lines in CityMcp.log for finding faults: frame-rate drops with what was going on, the frame rate near a protest,
+        /// the protester checks. Off for players; turn it on in config.json and start the game again.</summary>
+        public bool diagnostics = false;
         /// <summary>The AI's cost is paid from the city's money.</summary>
         public bool hardmode = false;
         /// <summary>City money per US cent of AI cost.</summary>
@@ -42,17 +48,39 @@ namespace CityMcp
         /// <summary>For the Subcontractor app: OpenAI's Codex answers and not Claude Code, and its model, or empty for Codex's own choice.</summary>
         public bool codex;
         public string codexModel = "";
+        /// <summary>How much the Claude agent thinks and checks: low, medium, high, xhigh, max, or empty for the usual. effort: with the Claude
+        /// API key (the usual is medium). appEffort: for Claude Code in the Subcontractor app (the usual is Claude Code's own).</summary>
+        public string effort = "", appEffort = "";
+        /// <summary>How long the chat stays in the API's prompt cache: 5 (cheaper to store, the usual) or 60 minutes (for long pauses between prompts).</summary>
+        public int cacheMinutes = 5;
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
         public double spendLimitUsd = 2;
 
         public static string Dir => Path.Combine(EnvPath.kUserDataPath, "ModsData", "CityMcp");
+
+        /// <summary>What was wrong with config.json at the start, for the chat window, or null.</summary>
+        public static string Problem;
 
         public static Config Load()
         {
             Directory.CreateDirectory(Dir);
             string file = Path.Combine(Dir, "config.json");
             Config c = null;
-            try { if (File.Exists(file)) c = JsonConvert.DeserializeObject<Config>(File.ReadAllText(file)); }
+            try
+            {
+                if (File.Exists(file))
+                {
+                    c = ConfigFile.Read<Config>(File.ReadAllText(file), out string problem);
+                    if (problem != null)
+                    {
+                        // Keep the player's file as it was, beside the one written below, so a typo loses nothing.
+                        string copy = file + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                        try { File.Copy(file, copy, true); } catch (Exception e) { Mod.log.Warn("config.json could not be copied: " + e.Message); }
+                        Problem = "config.json has a mistake: " + problem + ". Those settings are back to their defaults; the others were kept. Your file is saved as " + Path.GetFileName(copy) + ".";
+                        Mod.log.Warn(Problem);
+                    }
+                }
+            }
             catch (Exception e) { Mod.log.Warn("config.json is not readable, using defaults: " + e.Message); }
             c ??= new Config();
             if (c.port < 1024 || c.port > 65535) c.port = 8642;
@@ -77,9 +105,9 @@ namespace CityMcp
 
     public sealed class Mod : IMod
     {
-        /// <summary>Test builds: the extra lines in CityMcp.log for finding faults in the game (frame rate near the protest, the phone's
-        /// mesh layout, the protester checks, heights). Off in a published build; errors and one-line summaries are always logged.</summary>
-        public const bool Diagnostics = false;
+        /// <summary>The extra lines in CityMcp.log for finding faults (frame-rate drops, frame rate near the protest, the phone's mesh layout,
+        /// the protester checks, heights): Config.diagnostics, off unless the player turns it on. Errors and one-line summaries are always logged.</summary>
+        public static bool Diagnostics => config?.diagnostics == true;
         public static readonly ILog log = LogManager.GetLogger("CityMcp").SetShowsErrorsInUI(false);
         public static Config config = new Config();
         private HttpServer m_Server;
@@ -96,6 +124,7 @@ namespace CityMcp
             updateSystem.UpdateAt<GiveBackSystem>(SystemUpdatePhase.PostTool);
             updateSystem.UpdateBefore<AnarchySystem, Game.Tools.ValidationSystem>(SystemUpdatePhase.ModificationEnd);
             updateSystem.UpdateAt<SelectToolSystem>(SystemUpdatePhase.ToolUpdate);
+            updateSystem.UpdateAt<SelectTooltipSystem>(SystemUpdatePhase.UITooltip);
             updateSystem.UpdateBefore<SelectionOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
@@ -115,7 +144,20 @@ namespace CityMcp
             Direct.Load();
             m_Server = new HttpServer(config);
             m_Server.Start();
-            log.Info("Subcontractor (CityMcp) 0.3.0 loaded");
+            log.Info("Subcontractor (CityMcp) 0.4.0 loaded");
+            try
+            {
+                // The game loads every folder whose name starts with "Mods" (a backup such as Mods-old too), and the first copy wins. Say which file runs.
+                var me = typeof(Mod).Assembly;
+                if (Game.SceneFlow.GameManager.instance?.modManager != null && Game.SceneFlow.GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset) && !string.IsNullOrEmpty(asset.path))
+                {
+                    var file = new FileInfo(asset.path); // the folder names only, not the whole path
+                    log.Info($"Running {file.Directory?.Parent?.Name}/{file.Directory?.Name}/{file.Name}, built {file.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
+                }
+                int copies = AppDomain.CurrentDomain.GetAssemblies().Count(x => x.GetName().Name == me.GetName().Name);
+                if (copies > 1) log.Warn($"{copies} copies of this mod are loaded, and only one runs. Move old copies out of the folders whose names start with Mods.");
+            }
+            catch (Exception e) { log.Warn("Which copy runs: " + e.Message); }
         }
 
         public void OnDispose()

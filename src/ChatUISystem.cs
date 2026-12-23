@@ -7,7 +7,9 @@ namespace CityMcp
     /// <summary>Pushes chat state to the UI only when it changed, at most 10 times per second.</summary>
     public partial class ChatUISystem : UISystemBase
     {
-        private ValueBinding<string> m_State, m_Rules; // m_Rules apart, so that its files are not sent again with every piece of a reply
+        private ValueBinding<string> m_State, m_Rules, m_Earlier; // m_Earlier: the chat but its last message, sent only when it changes
+        private long m_EarlierSig = -1;
+        private ValueBinding<string> m_Unused; // m_Rules apart, so that its files are not sent again with every piece of a reply
         private int m_Seen, m_RulesSeen;
         private bool m_Connected;
         private float m_Next;
@@ -15,16 +17,20 @@ namespace CityMcp
         protected override void OnCreate()
         {
             base.OnCreate();
-            Chat.Catalog = () => MainThreadSystem.InCity ? City.Catalog() : null;
-            AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false)));
+            Chat.Contents = () => MainThreadSystem.InCity ? Tools.SelectionContents() : null;
+            Chat.Catalog = () => { if (MainThreadSystem.InCity) City.Warm(); return null; }; // no list up front: the agent searches (saves ~8k tokens per new chat)
+            if (Config.Problem != null) Chat.Note(Config.Problem); // a typo in config.json: say so, and not only in the log
+            AddBinding(m_Earlier = new ValueBinding<string>("cityMcp", "earlier", Chat.Earlier(ref m_EarlierSig) ?? "[]"));
+            AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false, false)));
             AddBinding(m_Rules = new ValueBinding<string>("cityMcp", "rules", Rules.Snapshot()));
             AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
             AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
-            AddBinding(new TriggerBinding<string>("cityMcp", "send", Send));
+            AddBinding(new TriggerBinding<string>("cityMcp", "send", t => { World.GetOrCreateSystemManaged<SelectToolSystem>().Close(); Send(t); }));
             AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
             AddBinding(new TriggerBinding("cityMcp", "clear", Chat.Clear));
             AddBinding(new TriggerBinding<string>("cityMcp", "select", m => World.GetOrCreateSystemManaged<SelectToolSystem>().Begin(m)));
+            AddBinding(new TriggerBinding("cityMcp", "selectDone", () => World.GetOrCreateSystemManaged<SelectToolSystem>().Close()));
             AddBinding(new TriggerBinding("cityMcp", "history", Chat.LoadOld));
             AddBinding(new TriggerBinding<string>("cityMcp", "unqueue", Chat.Unqueue));
             AddBinding(new TriggerBinding("cityMcp", "continue", Chat.Continue));
@@ -37,6 +43,7 @@ namespace CityMcp
             AddBinding(new TriggerBinding<string>("cityMcp", "forget", Direct.Forget));
             AddBinding(new TriggerBinding<string>("cityMcp", "local", Direct.Local));
             AddBinding(new TriggerBinding<string>("cityMcp", "model", Models.Choose));
+            AddBinding(new TriggerBinding<string>("cityMcp", "effort", Models.ChooseEffort));
             AddBinding(new TriggerBinding("cityMcp", "openAgents", Agents.Look));
             AddBinding(new TriggerBinding<string>("cityMcp", "agent", Agents.Choose));
             AddBinding(new TriggerBinding("cityMcp", "copyJoin", () => UnityEngine.GUIUtility.systemCopyBuffer = Agents.JoinText));
@@ -83,6 +90,7 @@ namespace CityMcp
 
         protected override void OnUpdate()
         {
+            if (Mod.Diagnostics) Frames.Watch();
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now < m_Next) return;
             m_Next = now + 0.1f;
@@ -100,7 +108,9 @@ namespace CityMcp
             if (m_Connected && !c) { Chat.Drop(); v = Chat.Version; } // the bridge went away
             m_Seen = v;
             m_Connected = c;
-            m_State.Update(Chat.Snapshot(c));
+            string earlier = Chat.Earlier(ref m_EarlierSig);
+            if (earlier != null) m_Earlier.Update(earlier); // first, so the window never shows a last message without the ones before it
+            m_State.Update(Chat.Snapshot(c, false));
         }
     }
 }

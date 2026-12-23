@@ -46,7 +46,7 @@ namespace CityMcp
 
         public static async Task<object> Draw(JObject a)
         {
-            int size = Fmt.I(a, "size", 768, 256, 1280);
+            int size = Fmt.I(a, "size", 512, 256, 768); // a picture stays in the chat and is read again at every step: 512 is about 350 tokens, 768 about 800
             var (c, r, outline) = await MainThreadSystem.City(() =>
             {
                 var sel = Selection.Current?.points;

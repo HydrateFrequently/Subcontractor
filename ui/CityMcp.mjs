@@ -11,6 +11,7 @@ const { bindValue, useValue, trigger } = window["cs2/api"];
 const h = React.createElement;
 const G = "cityMcp";
 const state$ = bindValue(G, "state", '{"messages":[]}');
+const earlier$ = bindValue(G, "earlier", "[]"); // the chat but its last message: sent only when it changes, not with every piece of an answer
 const rules$ = bindValue(G, "rules", '{"files":[],"city":"","cityName":"","error":"","saved":0,"max":8000}'); // the .md files with standing instructions
 
 const { Scrollable, FloatingButton } = window["cs2/ui"] || {}; // the game's own: the scroll bar, and the round buttons at the top left
@@ -25,6 +26,7 @@ function useShown() {
 }
 // Text beside buttons. It wraps and gives way, so that the buttons stay inside the window: the game's browser does not shrink text by itself.
 const say = (t) => h("div", { className: "citymcp-text" }, t);
+const pickedCount = (label) => { const m = /(\d+) picked/.exec(label || ""); return m ? m[1] : "0"; };
 
 // The agent writes markdown; the window shows the plain kinds of it: **bold**, *italic*, `code`, lists and headings. Nothing else is read as markup.
 function inline(t, key) {
@@ -64,7 +66,7 @@ function Usage({ u, plan }) {
   const limits = plan ? (u.limits || []).filter((l) => l.resets * 1000 > Date.now()) : [];
   return h("div", { className: "citymcp-usage" },
     // In a row like the others: alone in the column, the text got no height in the game's browser and was drawn over the bar below.
-    u.session ? h("div", { className: "citymcp-row citymcp-tokens" }, say((u.input || u.output ? "Prompt " + short(u.input) + " in · " + short(u.output) + " out · " : "") + "session " + short(u.session))) : null,
+    u.session ? h("div", { className: "citymcp-row citymcp-tokens" }, say((u.input || u.output ? "Prompt " + short(u.input) + " in" + (u.cached ? " (" + short(u.cached) + " cached)" : "") + " · " + short(u.output) + " out · " : "") + "session " + short(u.session))) : null,
     limits.map((l) => h("div", { key: l.name, className: "citymcp-row citymcp-limit" },
       h("div", { className: "citymcp-limit-name" }, l.name),
       h("div", { className: "citymcp-bar" }, h("div", { className: "citymcp-fill" + (l.used >= 90 ? " citymcp-high" : l.used >= 75 ? " citymcp-mid" : ""), style: { width: Math.min(100, l.used) + "%" } })),
@@ -92,6 +94,46 @@ function useDrag(box) {
   // A double click on the title puts it back in its own place.
   const reset = (e) => { if (e.target.closest && e.target.closest(".citymcp-act")) return; place = null; set(null); try { localStorage.removeItem("citymcp.place"); } catch (x) { } };
   return [at ? { left: at.x + "px", top: at.y + "px" } : null, down, reset];
+}
+
+// The window's size in rem, set by dragging its lower right corner; null is its own size (460 x 480). Kept like its place.
+// Stored under a new name: a size saved by the first test build could be larger than the screen.
+const W0 = 460, H0 = 480;
+let size = null;
+try { size = JSON.parse(localStorage.getItem("citymcp.size2")) || null; } catch (e) { size = null; }
+if (!size || !(size.w >= 380 && size.w <= 1200 && size.h >= 320 && size.h <= 1200)) size = null;
+const W = () => (size ? size.w : W0);
+// Pixels per rem, measured on the window itself: the game scales rem with the screen, and its root font size is not that scale.
+const pxPerRem = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 ? r.width / W() : 1; };
+// The largest size that keeps the whole window on the screen from where it is now.
+const fitSize = (s, el) => {
+  if (!s || !el) return s;
+  const r = el.getBoundingClientRect(), px = pxPerRem(el);
+  const w = Math.round(Math.max(380, Math.min(s.w, (window.innerWidth - r.left) / px, 1200)));
+  const h = Math.round(Math.max(320, Math.min(s.h, (window.innerHeight - r.top) / px, 1200)));
+  return w === s.w && h === s.h ? s : { w, h };
+};
+function useResize(box) {
+  const [now, set] = React.useState(size);
+  // A kept size that no longer fits (a smaller screen, another place) shrinks to fit.
+  React.useEffect(() => { if (size && box.current) { const f = fitSize(size, box.current); if (f !== size) { size = f; set(f); } } }, []);
+  const down = (e) => {
+    if (e.button !== 0 || !box.current) return;
+    e.stopPropagation(); e.preventDefault();
+    const r = box.current.getBoundingClientRect(), px = pxPerRem(box.current), w0 = W(), h0 = size ? size.h : H0, x0 = e.clientX, y0 = e.clientY;
+    const move = (m) => {
+      // The corner follows the mouse: the change in pixels, turned into rem.
+      const want = { w: w0 + (m.clientX - x0) / px, h: h0 + (m.clientY - y0) / px };
+      const w = Math.round(Math.max(380, Math.min(want.w, (window.innerWidth - r.left) / px, 1200)));
+      const h = Math.round(Math.max(320, Math.min(want.h, (window.innerHeight - r.top) / px, 1200)));
+      size = { w, h }; set(size);
+    };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); try { localStorage.setItem("citymcp.size2", JSON.stringify(size)); } catch (x) { } };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  };
+  // A double click on the corner gives back the usual size.
+  const reset = (e) => { e.stopPropagation(); size = null; set(null); try { localStorage.removeItem("citymcp.size2"); } catch (x) { } };
+  return [now ? { width: now.w + "rem", height: now.h + "rem" } : null, down, reset];
 }
 
 // The player's standing instructions: a list of .md files, and one of them open to write in. The mod keeps them in one folder and gives them to the agent.
@@ -123,8 +165,8 @@ function Rules({ act }) {
   const set = (city, title) => {
     const own = r.files.filter((f) => f.city === city), first = !own.some((f) => f.name.toLowerCase() === "claude.md");
     return h(React.Fragment, { key: city || "all" },
-      h("div", { className: "citymcp-row citymcp-next citymcp-file citymcp-set" }, say(title), act("New file", () => open({ name: first ? "CLAUDE.md" : "", text: "", was: null, city }))),
-      own.length ? own.map((f) => h("div", { key: f.name, className: "citymcp-row citymcp-next citymcp-file" },
+      h("div", { className: "citymcp-row citymcp-next citymcp-file citymcp-set", style: { width: W() - 20 + "rem" } }, say(title), act("New file", () => open({ name: first ? "CLAUDE.md" : "", text: "", was: null, city }))),
+      own.length ? own.map((f) => h("div", { key: f.name, className: "citymcp-row citymcp-next citymcp-file", style: { width: W() - 20 + "rem" } },
         say(sure === id(f) ? "Remove " + f.name + "?" : f.name + (f.why ? " \u2013 " + f.why : "")),
         h("div", { className: "citymcp-row" },
           sure === id(f) ? act("Yes, remove", () => { setSure(""); trigger(G, "removeRule", JSON.stringify({ name: f.name, city })); }) : f.text !== null ? act("Edit", () => open({ name: f.name, text: f.text, was: f.text, city })) : null,
@@ -150,7 +192,7 @@ function Agents({ a, act, busy, onDone }) {
   React.useEffect(() => { trigger(G, "openAgents"); }, []);
   const now = a.now || (a.codex ? "codex" : ""), claude = a.claude !== false; // an older app has only Claude Code
   const choose = (id) => { trigger(G, "agent", id); onDone(); };
-  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === now ? " citymcp-on" : "") },
+  const row = (id, name, more) => h("div", { key: id, className: "citymcp-row citymcp-next citymcp-file" + (id === now ? " citymcp-on" : ""), style: { width: W() - 20 + "rem" } },
     h("div", { className: "citymcp-text" }, name, h("div", { className: "citymcp-old" }, more)),
     id === now ? h("div", { className: "citymcp-act" }, "Chosen") : act("Choose", () => choose(id)));
   if (how) return h("div", { className: "citymcp-rules" },
@@ -166,7 +208,7 @@ function Agents({ a, act, busy, onDone }) {
       a.hasCodex ? row("codex", "New agent: Codex (experimental)", "OpenAI's agent, with your ChatGPT plan. It was never tested with OpenAI's real service. Please report problems at " + REPORT + ".")
         : h("div", { className: "citymcp-msg citymcp-old" }, "With a ChatGPT plan (experimental): install OpenAI's Codex, run codex login in a terminal, and open the Subcontractor app again."),
       a.now && !a.list.some((t) => t.id === a.now) ? row(a.now, a.name, "") : null,
-      h("div", { className: "citymcp-msg citymcp-old citymcp-group" }, "Or continue in a copy of an earlier " + [claude && "Claude Code", a.hasCodex && "Codex"].filter(Boolean).join(" or ") + " conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
+      h("div", { className: "citymcp-msg citymcp-old citymcp-group", style: { width: W() - 44 + "rem" } }, "Or continue in a copy of an earlier " + [claude && "Claude Code", a.hasCodex && "Codex"].filter(Boolean).join(" or ") + " conversation. It knows what was said there, but has only the city tools. The original stays as it is. A long one uses more of your plan."),
       a.list.length ? a.list.map((t) => row(t.id, t.title, (t.codex ? "Codex, " : "") + (t.folder ? t.folder + ", " : "") + "last used " + day(t.at) + (t.last ? ". Last message: " + t.last : "")))
         : h("div", { className: "citymcp-msg citymcp-old" }, a.loading ? "Looking for your conversations..." : "No earlier conversations were found.")),
     a.join ? h("div", { className: "citymcp-row citymcp-sel" }, say("Or a Claude Code or Codex session that is open now: that one answers here itself."), act("How", () => setHow(true))) : null,
@@ -178,8 +220,9 @@ let draft = "", pending = null, sentBefore = null;
 const MAX = 4000; // characters in a prompt
 
 function Window({ onClose }) {
-  const raw = useValue(state$);
-  const s = React.useMemo(() => JSON.parse(raw), [raw]);
+  const raw = useValue(state$), rawEarlier = useValue(earlier$);
+  const earlier = React.useMemo(() => JSON.parse(rawEarlier), [rawEarlier]);
+  const s = React.useMemo(() => { const x = JSON.parse(raw); if (x.from > 0) x.messages = earlier.slice(0, x.from).concat(x.messages || []); return x; }, [raw, earlier]);
   const [text, setText] = React.useState(draft);
   const write = (t) => { draft = t = t.slice(0, MAX); setText(t); };
   const [sure, setSure] = React.useState(""); // the backup that the player was asked about
@@ -188,7 +231,7 @@ function Window({ onClose }) {
   const turn = (p) => { pageOpen = p; setPage(p); };
   const files = s.digits ? "" : page; // the digits must always be seen
   const log = React.useRef(null);
-  const rows = Math.min(6, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 54)), 0));
+  const rows = Math.min(6, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / Math.floor(54 * W() / 460))), 0));
   // New text scrolls the log only when the player is at its end.
   const follow = React.useRef(true);
   // The game's browser does not stop at the end by itself: scrolling further pushes the text out of view. So every change is kept inside.
@@ -243,21 +286,24 @@ function Window({ onClose }) {
   };
   const box = React.useRef(null);
   const [placed, drag, unplace] = useDrag(box);
+  const [sized, grow, ungrow] = useResize(box);
   const act = (label, fn) => h("div", { className: "citymcp-act", onClick: fn }, label);
-  const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, label);
+  const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, s.picking === mode ? "Done" : label);
   const api = s.api || {};
   const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
   const joined = agent.who === "session" || agent.who === "codex"; // an open session answers
   const model = s.connected && !joined ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
+  const effort = s.connected && !joined ? s.effort : null, [efforts, setEfforts] = React.useState(false); // the same for the effort
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   const [url, setUrl] = React.useState(null); // the address of a local model server while it is typed
   React.useEffect(() => { if (s.connected) { setKey(null); setUrl(null); } }, [s.connected]);
   const urlDone = () => { trigger(G, "local", url.trim()); setUrl(null); };
   const keys = api.keys || [], maker = { claude: "Claude", openai: "OpenAI" };
   const keyDone = () => { if (key_.trim()) trigger(G, "key", key_.trim()); setKey(null); };
-  const status = !s.connected ? "" : s.busy && s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
+  const status = !s.connected ? "" : s.waiting ? "Waiting: " + s.waiting : s.busy ? (s.status || "Working") + "..." : "";
 
-  return h("div", { className: "citymcp-window", ref: box, style: placed || undefined },
+  return h("div", { className: "citymcp-window", ref: box, style: placed || sized ? { ...placed, ...sized } : undefined },
+    h("div", { className: "citymcp-grip", onMouseDown: grow, onDoubleClick: ungrow, title: "Drag to resize; double-click for the usual size" }),
     h("div", { className: "citymcp-head", onMouseDown: drag, onDoubleClick: unplace, title: "Drag to move" },
       h("div", { className: "citymcp-text" }, "Subcontractor"),
       h("div", { className: "citymcp-row" },
@@ -270,10 +316,16 @@ function Window({ onClose }) {
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
       (s.messages || []).map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "tool" ? "> " + m.text : m.role === "agent" ? md(m.text) : m.text))),
     h("div", { className: "citymcp-row citymcp-tools" },
-      pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"),
-      model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => setModels(!models) }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null),
+      pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"), pick("pick", "Pick"),
+      model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => { setModels(!models); setEfforts(false); } }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null,
+      effort ? h("div", { className: "citymcp-act citymcp-model" + (efforts ? " citymcp-on" : ""), onClick: () => { setEfforts(!efforts); setModels(false); } }, "Effort: " + (effort.list.find((e) => e.level === effort.now) || {}).name) : null),
+    s.picking === "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say("Picking roads: " + pickedCount(s.selection) + " picked. Click roads and junctions to pick them; click again to drop one. The agent may also change roads joined to them. Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
+    s.picking && s.picking !== "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say((s.picking === "district" ? "Choosing a district" : "Drawing an area") + ". Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
       model.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === model.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "model", m.line); setModels(false); } }, m.name))) : null,
+    effort && efforts ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
+      effort.list.map((e) => h("div", { key: e.level, className: "citymcp-act" + (e.level === effort.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "effort", e.level); setEfforts(false); } }, e.name))) : null,
+    effort && efforts ? h("div", { className: "citymcp-row citymcp-sel" }, say("Higher thinks and checks more, and uses more tokens." + (s.busy ? " A change counts from the next prompt." : ""))) : null,
     model && models && (s.busy || model.used) ? h("div", { className: "citymcp-row citymcp-sel" }, say([model.used ? "Now " + model.used + "." : "", s.busy ? "A change counts from the next prompt." : ""].filter(Boolean).join(" "))) : null,
     s.connected && agent.who ? h("div", { className: "citymcp-row citymcp-sel" }, h("div", { className: "citymcp-cut" }, "Agent: " + (joined ? "your open " + (agent.who === "codex" ? "Codex" : "Claude Code") + " session" : agent.now ? agent.name + (agent.codex ? " (Codex, experimental)" : "") : agent.codex ? "Codex (experimental)" : "New agent")),
       agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
@@ -296,11 +348,11 @@ function Window({ onClose }) {
       : s.pairing ? h("div", { className: "citymcp-row citymcp-sel" }, say("Waiting for the Subcontractor app. Start it now if it is not open."), act("Cancel", () => trigger(G, "cancel")))
       : key_ !== null ? h("div", { className: "citymcp-pair" },
         h("div", { className: "citymcp-line" }, "Paste an API key of Claude (sk-ant-...) or OpenAI (sk-..., experimental: please report problems at " + REPORT + "). You pay for the use. It is saved in a file on this computer, where your other programs and mods can read it."),
-        h("input", { className: "citymcp-input citymcp-key", type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
+        h("input", { className: "citymcp-input citymcp-key", style: { width: W() - 40 + "rem" }, type: "password", autoFocus: true, value: key_, maxLength: 400, placeholder: "sk-...", onChange: (e) => setKey(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") keyDone(); } }),
         h("div", { className: "citymcp-row" }, act("Save and connect", keyDone), act("Cancel", () => setKey(null))))
       : url !== null ? h("div", { className: "citymcp-pair" },
         h("div", { className: "citymcp-line" }, "Start Colibri, llama.cpp or Ollama with a model first. Leave this empty to look for it on this computer, or enter its address. Your prompts and city data go there."),
-        h("input", { className: "citymcp-input citymcp-key citymcp-url", autoFocus: true, value: url, maxLength: 200, placeholder: "http://127.0.0.1:11434", onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") urlDone(); } }),
+        h("input", { className: "citymcp-input citymcp-key citymcp-url", style: { width: W() - 40 + "rem" }, autoFocus: true, value: url, maxLength: 200, placeholder: "http://127.0.0.1:11434", onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { e.stopPropagation(); if (e.key === "Enter") urlDone(); } }),
         h("div", { className: "citymcp-row" }, act("Connect", urlDone), act("Cancel", () => setUrl(null))))
       : !s.connected && api.checking ? h("div", { className: "citymcp-row citymcp-sel" }, say("Connecting..."))
       : !s.connected ? h("div", { className: "citymcp-row citymcp-sel" }, say(s.clients ? "A test or Claude Code in a terminal used the city in the last 10 minutes. To chat here, open the Subcontractor app and connect it too." : "Not connected. Open the Subcontractor app to use your Claude or ChatGPT plan, use an API key, or a model on your own computer."),
@@ -320,7 +372,9 @@ function Window({ onClose }) {
         sure ? act("No", () => setSure("")) : null)) : null,
     s.connected ? h(Usage, { u: s.usage, plan: !api.on }) : null,
     status ? h("div", { className: "citymcp-status" }, status) : null,
-    h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem" }, value: text, maxLength: MAX, placeholder: s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key })));
+    // A test or Claude Code in a terminal can use the city tools without the chat: say why a prompt here goes nowhere.
+    !s.connected && text.trim() ? h("div", { className: "citymcp-status" }, say(s.clients ? "Not sent: a direct tools connection cannot chat. Open the Subcontractor app, then click Connect chat above." : "Not sent: connect first, above.")) : null,
+    h("textarea", { className: "citymcp-input", rows, style: { height: rows * 16 + 18 + "rem", width: W() - 24 + "rem" }, value: text, maxLength: MAX, placeholder: !s.connected ? (s.clients ? "Chat needs the Subcontractor app: Connect chat above" : "Connect first, above") : s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key })));
 }
 
 function Chat() {

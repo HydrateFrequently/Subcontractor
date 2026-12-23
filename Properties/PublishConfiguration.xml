@@ -2,17 +2,27 @@
   <!-- Filled in after the first upload. Needed for every later one. -->
   <ModId Value="173110" />
   <DisplayName Value="Subcontractor" />
-  <ShortDescription Value="Brings agentic interaction to Cities: Skylines II: an AI agent that looks at your city and builds in it, from a chat window in the game. Use your Claude plan, an API key or a local model." />
+  <ShortDescription Value="An AI agent for repetitive building work and city analysis, in a chat window in the game. Works with a Claude plan, an API key or a local model." />
   <LongDescription>
 # Subcontractor
 
-Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
+Subcontractor adds an AI agent to Cities: Skylines II. It builds roads, street grids, interchanges, zoning, services, transit lines and terrain on request, and analyses traffic, services and budget.
 
-Select an area, type what you want, and the agent builds it: roads, zoning, services, districts, transit lines, terrain and more. It follows the game's own costs, unlocks and placement checks.
+It acts only when asked, can be kept inside a selected area, and follows the game's own costs, unlocks and placement checks. It can undo its own latest changes.
+
+## New in 0.4.0
+- Street grids, circles and spiral ramps in one step
+- Places the game's ready-made interchanges
+- **Pick** button: click roads and junctions, and the agent works on those
+- Zones in the city's own style, and asks before demolishing existing roads
+- Lower token use: an estimated 35 to 38% less for the same work
+- **Effort** button. The default is now Sonnet at Medium effort.
+- Resizable chat window with clearer buttons
 
 ## Early version
 - Played on Linux so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
-- Tested in the game: the Subcontracting Office and its own signs, the protesters with signs in their hands at the office and the data centre, the protest chirps, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving trees and props, underground pipes and cables (also under water), lanes with Traffic, speed limits with Traffic Manager, protecting with Anarchy, and saving during a protest. Not tested in the game yet: a save loaded without the mod, standing instructions, the Model and Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and Windows.
+- Not tested in the game yet: waving protest signs, rows of single trees, the parallel road option, a save loaded without the mod, standing instructions, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and Windows.
+- Demolished roads do not come back with undo.
 - Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
 ## Subcontracting Office
@@ -42,10 +52,11 @@ You choose. You need only one of them, and you can switch at any time.
 
 ## In the chat window
 - **Agent** chooses who you talk to: a new chat, an earlier conversation to go on with, or (Linux) a Claude Code or Codex session that is open now, which joins the game with its own knowledge and files.
-- **Model** switches the model, also in the middle of a chat.
+- **Model** and **Effort** switch the model and how long it thinks, also in the middle of a chat.
+- **Pick**, next to the area buttons, lets you click the roads and junctions the agent should work on.
 - **Instructions** writes standing instructions as .md files: one set for all cities and one for each city.
 - A bar shows the tokens of each prompt and of the session, and with your plan its 5-hour and weekly limits.
-- Drag the window by its title; a double click puts it back.
+- Drag the window by its title, and resize it by its bottom-right corner. A double click on the title puts it back in place, on the corner back to its usual size.
 
 ## Other mods
 With the Traffic or Traffic Manager mod the agent can set lanes, priorities, light phases, speed limits and vehicle rules. With Anarchy it can build where the game reports overlaps.
@@ -70,10 +81,10 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="0.3.0" />
+  <ModVersion Value="0.4.0" />
   <GameVersion Value="1.7.*" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="0.3.0: Subcontracting Office: build one before the first prompt (Administration tab, milestone 3; needs power; one per city). Protesters with signs in their hands at the office and the data centre while the agent works, 8 more with every prompt (up to 96). Standing instructions as .md files, for all cities and per city (Instructions button). Agent button: a new chat, an earlier conversation, or an open Claude Code or Codex session joins the game. Model button. Token and plan-limit bar. The window can be dragged. Lanes and junction rules with Traffic or Traffic Manager; Anarchy support. OpenAI (API key, or Codex with a ChatGPT plan) and local models (Colibri, llama.cpp, Ollama). The agent can move trees and props. Underground pipes and cables no longer raise the ground. Road moves say how many zoned buildings they may take away. The office no longer shows pedestrian warnings. Chat fixes: no empty gaps, no overlapping text. Protest chirps. Tested in the game: the office, the protesters with signs at the office and the data centre, the chirps, the token bar, road, tree and prop moves, pipes and cables (also under water), Traffic, Traffic Manager and Anarchy, saving during a protest. Not yet tested in the game: a save without the mod, standing instructions, Model and Agent choices, joining a session, OpenAI's real service (Codex sign-in or API key), local models, Windows." />
+  <ChangeLog Value="0.4.0: Street grids, circles and spiral ramps in one step. The agent can find and place the game's ready-made interchanges. Pick button: click the roads and junctions the agent should work on. Roads, zoning and buildings can be built together in one step. The agent zones in the city's own style and asks before demolishing existing roads. Lower token use, an estimated 35 to 38% for the same work. Effort button; the default is now Sonnet at Medium effort. Resizable chat window, clearer buttons. Fixes: an open selection tool no longer holds up the agent's builds, water sources outside your own map tiles can no longer be changed or removed, protests are counted per city, and a typing mistake in the settings file no longer resets the other settings. Not yet tested in the game: these fixes, waving protest signs, rows of single trees, the parallel road option, a save without the mod, standing instructions, joining a session, OpenAI's real service (Codex sign-in or API key), local models, Windows." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

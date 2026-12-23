@@ -47,6 +47,9 @@ namespace CityMcp
         public Dictionary<Entity, float3> moves;
         /// <summary>Reshape: segments with a given new curve. Other segments at a moved node follow it.</summary>
         public Dictionary<Entity, Bezier4x3> bends;
+        /// <summary>Reshape: the Elevation that roads had before the mod changed it for this op, to put back when the op is not applied. null: none.</summary>
+        public Dictionary<Entity, float2?> elevBefore;
+        public bool applied;
         /// <summary>Optional. A last check of the finished preview: an error text, or null.</summary>
         public Func<string> verify;
         public bool dryRun;
@@ -58,6 +61,15 @@ namespace CityMcp
         public float2? spot;
         /// <summary>Set by prepare when there is nothing to change.</summary>
         public bool skip;
+        /// <summary>Roads: the mode of the game's road tool. Null for a straight piece (2 points) or a simple curve (3).</summary>
+        public NetToolSystem.Mode? mode;
+        /// <summary>Roads: how many copies the game lays beside the road, left (x) and right (y), and the gap between them in metres.</summary>
+        public int2 parallel;
+        public float gap;
+        /// <summary>Objects: above 0, a row from the first point to the last with this many metres between them.</summary>
+        public float spacing;
+        /// <summary>The result counts what was made and does not list it: for grids and rows.</summary>
+        public bool brief;
         /// <summary>Where to note how to take this change back, or null.</summary>
         public Undo.Entry undo;
         /// <summary>Cancelled by Stop, Disconnect, or when the caller gave up waiting.</summary>
@@ -83,10 +95,16 @@ namespace CityMcp
         public bool? overlap_allowed;
         public int cost;
         public List<string> created;
+        /// <summary>In place of created, for a grid or a row.</summary>
+        public int? created_count;
+        /// <summary>The open ends of new roads: where the agent connects the next piece, without looking again.</summary>
+        public List<object> ends;
         /// <summary>Areas of a new building that set_work_area can draw.</summary>
         public List<string> work_areas;
         public List<string> errors;
         public List<string> warnings;
+        /// <summary>even_slope: the steepest piece after the change, from the heights the nodes really have.</summary>
+        public double? slope_percent;
     }
 
     /// <summary>
@@ -286,6 +304,7 @@ namespace CityMcp
                     if (m_Failed == null && m_Result.ok && !m_Op.dryRun)
                     {
                         applyMode = ApplyMode.Apply;
+                        m_Op.applied = true;
                         m_Phase = Phase.Applied;
                     }
                     else
@@ -384,6 +403,7 @@ namespace CityMcp
 
         private void Finish()
         {
+            if (m_Op.elevBefore != null && !m_Op.applied) Reshape.PutBack(m_Op);
             var b = m_Op.before;
             if (m_Failed != null) Fail(m_Op, m_Failed);
             else if (b != null && m_Result != b) // a later step was refused: report what is already built
@@ -403,6 +423,7 @@ namespace CityMcp
         {
             var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null };
             m_Created.Clear();
+            int made = 0;
             using (var entities = m_TempQuery.ToEntityArray(Allocator.Temp))
             using (var temps = m_TempQuery.ToComponentDataArray<Temp>(Allocator.Temp))
             {
@@ -411,21 +432,32 @@ namespace CityMcp
                     var t = temps[i];
                     if ((t.m_Flags & TempFlags.Cancel) != 0) continue;
                     r.cost += t.m_Cost;
-                    if ((t.m_Flags & TempFlags.Create) != 0 && m_Created.Count < 100 && !EntityManager.HasComponent<Owner>(entities[i])
+                    if ((t.m_Flags & TempFlags.Create) != 0 && !EntityManager.HasComponent<Owner>(entities[i])
                         && (EntityManager.HasComponent<Edge>(entities[i]) || EntityManager.HasComponent<Building>(entities[i]) || EntityManager.HasComponent<Transform>(entities[i])
                             || m_Op.kind == OpKind.Area && EntityManager.HasComponent<Game.Areas.Area>(entities[i]) || EntityManager.HasComponent<Game.Routes.Route>(entities[i])))
-                        m_Created.Add(entities[i]);
+                    {
+                        made++;
+                        if (m_Created.Count < 100) m_Created.Add(entities[i]);
+                    }
                 }
             }
+            if (m_Op.brief) r.created_count = made;
             var errors = new SortedSet<string>();
             var warnings = new SortedSet<string>();
             using (var prefabs = m_IconQuery.ToComponentDataArray<PrefabRef>(Allocator.Temp))
             using (var icons = m_IconQuery.ToComponentDataArray<Icon>(Allocator.Temp))
+            using (var iconEntities = m_IconQuery.ToEntityArray(Allocator.Temp))
                 for (int i = 0; i < icons.Length; i++)
                     if (EntityManager.HasComponent<ToolErrorData>(prefabs[i].m_Prefab))
                     {
                         var l = icons[i].m_Location;
                         string s = $"{EntityManager.GetComponentData<ToolErrorData>(prefabs[i].m_Prefab).m_Error} at {l.x:0},{l.z:0}";
+                        // The game names what is in the way (its ValidationSystem sets the icon's Target): say it, so the agent need not look.
+                        if (EntityManager.HasComponent<Target>(iconEntities[i]))
+                        {
+                            var hit = EntityManager.GetComponentData<Target>(iconEntities[i]).m_Target;
+                            if (hit != Entity.Null && EntityManager.Exists(hit) && !EntityManager.HasComponent<Temp>(hit)) s += $" (in the way: {City.PrefabOf(hit)} {Fmt.Id(hit)})";
+                        }
                         (icons[i].m_Priority >= IconPriority.Error ? errors : warnings).Add(s);
                     }
             r.ok = GetAllowApply();
@@ -453,13 +485,27 @@ namespace CityMcp
             m_Restore = null;
             if (m_Op.kind == OpKind.Object || m_Op.kind == OpKind.Move)
                 AnarchySystem.Keep(m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).ToList());
+            var ends = new Dictionary<Entity, int>();
             foreach (var e in m_Created)
                 if (EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e))
                 {
-                    (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
+                    if (!m_Op.brief) (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
+                    if (!m_Op.brief && EntityManager.HasComponent<Edge>(e))
+                    {
+                        var ed = EntityManager.GetComponentData<Edge>(e);
+                        foreach (var n in new[] { ed.m_Start, ed.m_End }) ends[n] = ends.TryGetValue(n, out int k) ? k + 1 : 1;
+                    }
                     if (m_Op.kind != OpKind.Object || !EntityManager.HasComponent<Building>(e)) continue;
                     foreach (var w in Areas.WorkAreas(e)) if (m_Result.work_areas?.Contains(Fmt.Id(w)) != true) (m_Result.work_areas ??= new List<string>()).Add(Fmt.Id(w));
                 }
+            // A node at one new road only is an end of the new piece; roads counts all roads there, so 1 is open and more is joined to the network.
+            foreach (var kv in ends)
+            {
+                if (kv.Value != 1 || !EntityManager.Exists(kv.Key) || !EntityManager.HasComponent<Node>(kv.Key) || (m_Result.ends?.Count ?? 0) >= 20) continue;
+                var p = EntityManager.GetComponentData<Node>(kv.Key).m_Position;
+                int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
+                (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
+            }
         }
 
         private JobHandle Emit(BuildOp op)
@@ -506,7 +552,8 @@ namespace CityMcp
             var handle = CreateDefinitions(op.prefab, Entity.Null, Entity.Null,
                 op.kind == OpKind.Upgrade ? op.target : Entity.Null, op.kind == OpKind.Move ? op.target : Entity.Null,
                 Entity.Null, m_CityConfig.defaultTheme, m_Points, attach, false, m_CityConfig.leftHandTraffic,
-                false, false, 0f, 0f, 0f, 0f, 0f, RandomSeed.Next(), Snap.None, default(Game.Tools.AgeMask), true, 0f, false, default(PlacementOverrides), default);
+                false, op.kind == OpKind.Object && EntityManager.HasComponent<AssetStampData>(op.prefab), // a stamp as the game's Stamp mode places it: its roads are the city's own, not parts of an object
+                0f, 0f, 0f, op.spacing, 0f, RandomSeed.Next(), Snap.None, default(Game.Tools.AgeMask), true, 0f, false, default(PlacementOverrides), default);
             if (attach.IsCreated) attach.Dispose(handle);
             return handle;
         }
@@ -653,7 +700,9 @@ namespace CityMcp
             {
                 m_LefthandTraffic = m_CityConfig.leftHandTraffic,
                 m_RemoveUpgrade = op.remove,
-                m_Mode = replace ? NetToolSystem.Mode.Replace : op.points.Length > 2 ? NetToolSystem.Mode.SimpleCurve : NetToolSystem.Mode.Straight,
+                m_Mode = replace ? NetToolSystem.Mode.Replace : op.mode ?? (op.points.Length > 2 ? NetToolSystem.Mode.SimpleCurve : NetToolSystem.Mode.Straight),
+                m_ParallelCount = replace ? default : op.parallel,
+                m_ParallelOffset = op.gap,
                 m_RandomSeed = RandomSeed.Next(),
                 m_ControlPoints = m_Points,
                 m_UpgradeStates = m_Upgrades,

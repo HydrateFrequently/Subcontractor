@@ -27,6 +27,13 @@ static class S { static int bad; static void Ok(string n, bool c, string x="") {
       if (!qs.Any(q=>MathUtils.Intersect(q,b4)&&MathUtils.Intersect(q,p))) skipped++; } }
   Ok("zoning skips no block", skipped==0 && blocks>3000, skipped+" of "+blocks);
   var sp=Shape.Spread(Shape.Circle(new float2(0,0),100,400),9f); Ok("outline points keep their distance", sp.Count>50 && Enumerable.Range(0,sp.Count).All(i=>math.distance(sp[i],sp[(i+1)%sp.Count])>=8.99f) && Math.Abs(Shape.Area(sp)/Shape.Area(Shape.Circle(new float2(0,0),100,400))-1)<0.02, sp.Count+" points"); Ok("a tiny outline collapses", Shape.Spread(Shape.Circle(new float2(0,0),3),9f).Count<3);
+  { var them=new List<List<float2>>{ new List<float2>{new float2(1000,1000),new float2(3000,1000),new float2(3000,3000),new float2(1000,3000)} }; // a tile the city does not own
+    Ok("a water source on a tile the city does not own cannot be removed", Shape.WaterSource(them,(new float2(2000,2000),50f),null)!=null);
+    Ok("nor one whose circle reaches it", Shape.WaterSource(them,(new float2(900,2000),150f),null)!=null);
+    Ok("nor moved off it, onto the city's land", Shape.WaterSource(them,(new float2(2000,2000),50f),(new float2(0,0),20f))!=null);
+    Ok("nor one at the map's edge, such as a sea", Shape.WaterSource(them,(new float2(7150,0),80f),null)!=null);
+    Ok("one on the city's own land can be removed and changed", Shape.WaterSource(them,(new float2(0,0),50f),null)==null && Shape.WaterSource(them,(new float2(0,0),50f),(new float2(100,0),30f))==null);
+    Ok("a new one only on the city's land", Shape.WaterSource(them,null,(new float2(0,0),20f))==null && Shape.WaterSource(them,null,(new float2(2000,2000),20f))!=null); }
   Func<int2,Shape.Cell> bowl=q=>Math.Abs(q.x)>9||Math.Abs(q.y)>9?Shape.Cell.Dry:Shape.Cell.Wet; bool op; var fl=Shape.Flood(bowl,20000,out op); Ok("flood fills a bowl and stops", fl.Count==19*19 && !op);
   fl=Shape.Flood(q=>q.y==0&&q.x>9?(q.x>50?Shape.Cell.Edge:Shape.Cell.Wet):bowl(q),20000,out op); Ok("flood finds the gap in the wall", op); fl=Shape.Flood(q=>Shape.Cell.Wet,5000,out op); Ok("flood on flat land gives up", op && fl.Count==5000);
   fl=Shape.Flood(q=>q.x==3?Shape.Cell.Stop:bowl(q),20000,out op); Ok("flood ends at other water", !op && fl.All(q=>q.x<3)); Ok("a source on high ground floods nothing", Shape.Flood(q=>Shape.Cell.Dry,9,out op).Count==0 && !op);

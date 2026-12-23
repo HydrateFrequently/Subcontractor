@@ -87,7 +87,9 @@ namespace CityMcp
                 }
                 case ZoneToolSystem _: return State(tool) != 0 ? "you are zoning" : null;
                 case BulldozeToolSystem _: return State(tool) != 0 ? "you are demolishing" : null;
-                default: return "you have another tool open";
+                // The mod's own selection and Pick tool: at rest unless a shape is being drawn. The picks and the selection are kept apart from the tool.
+                case SelectToolSystem sel: return sel.Drawing ? "you are drawing a selection" : null;
+                default: return "you have another tool open (close it with Esc)";
             }
         }
 

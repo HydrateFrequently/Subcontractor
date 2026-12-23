@@ -14,7 +14,7 @@ namespace CityMcp
         private const long MaxTokens = 10000000000;
         private static readonly object s_Lock = new object();
         /// <summary>Running totals per answer of the API: they are sent again as they grow, so only the newest counts.</summary>
-        private static readonly Dictionary<string, (long input, long output)> s_Prompt = new Dictionary<string, (long, long)>();
+        private static readonly Dictionary<string, (long input, long output, long cached)> s_Prompt = new Dictionary<string, (long, long, long)>();
         private static long s_SessionIn, s_SessionOut;
         private sealed class Window { public string name; public double used; public long resets; }
         private static readonly List<Window> s_Limits = new List<Window>();
@@ -25,22 +25,24 @@ namespace CityMcp
         /// <summary>
         /// The running totals of one answer, or of a whole prompt when the bridge counts. input: all tokens sent, cached or not. Only growth is added to the session.
         /// </summary>
-        public static void Set(string part, long input, long output)
+        public static void Set(string part, long input, long output, long cached = 0)
         {
             if (part == null || input < 0 || output < 0 || input > MaxTokens || output > MaxTokens) return;
+            if (cached < 0 || cached > input) cached = 0; // cached is a part of input
             lock (s_Lock)
             {
                 s_Prompt.TryGetValue(part, out var was);
                 s_SessionIn += Math.Max(0, input - was.input);
                 s_SessionOut += Math.Max(0, output - was.output);
-                s_Prompt[part] = (Math.Max(input, was.input), Math.Max(output, was.output));
+                s_Prompt[part] = (Math.Max(input, was.input), Math.Max(output, was.output), Math.Max(cached, was.cached));
             }
         }
 
-        /// <summary>From the bridge: {"input":n,"output":n}, the totals of the running prompt so far.</summary>
+        /// <summary>From the bridge: {"input":n,"output":n,"cached":n}, the totals of the running prompt so far; cached is the part of input read from the cache.</summary>
         public static void Tokens(JObject e)
         {
-            if (e["input"]?.Type == JTokenType.Integer && e["output"]?.Type == JTokenType.Integer) Set("bridge", Clamp(e["input"]), Clamp(e["output"]));
+            if (e["input"]?.Type == JTokenType.Integer && e["output"]?.Type == JTokenType.Integer)
+                Set("bridge", Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
         }
 
         private static long Clamp(JToken t) { try { return (long)t; } catch (OverflowException) { return -1; } }
@@ -73,9 +75,9 @@ namespace CityMcp
         {
             lock (s_Lock)
             {
-                long input = s_Prompt.Values.Sum(x => x.input), output = s_Prompt.Values.Sum(x => x.output);
+                long input = s_Prompt.Values.Sum(x => x.input), output = s_Prompt.Values.Sum(x => x.output), cached = s_Prompt.Values.Sum(x => x.cached);
                 if (s_SessionIn + s_SessionOut == 0 && s_Limits.Count == 0) return null;
-                return new { input, output, session = s_SessionIn + s_SessionOut, limits = s_Limits.Select(l => new { l.name, used = Math.Round(l.used * 100, 1), l.resets }).ToArray() };
+                return new { input, output, cached, session = s_SessionIn + s_SessionOut, limits = s_Limits.Select(l => new { l.name, used = Math.Round(l.used * 100, 1), l.resets }).ToArray() };
             }
         }
     }

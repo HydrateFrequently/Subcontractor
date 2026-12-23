@@ -46,6 +46,17 @@ namespace CityMcp
         /// </summary>
         public static EntityCommandBuffer Later => Sys<EndFrameBarrier>().CreateCommandBuffer();
         public static string PrefabName(Entity prefab) => Sys<PrefabSystem>().GetPrefabName(prefab);
+        /// <summary>The theme a prefab belongs to ("European", "North American"...), or null when it has none: zones and many buildings come in one per theme.</summary>
+        public static string ThemeOf(Entity prefab)
+        {
+            var em = EM;
+            if (!em.HasBuffer<ObjectRequirementElement>(prefab)) return null;
+            foreach (var r in em.GetBuffer<ObjectRequirementElement>(prefab, true))
+                if (r.m_Requirement != Entity.Null && em.HasComponent<ThemeData>(r.m_Requirement)) return PrefabName(r.m_Requirement);
+            return null;
+        }
+        /// <summary>The theme the city was started with.</summary>
+        public static string CityTheme { get { var t = Sys<Game.City.CityConfigurationSystem>().defaultTheme; return t != Entity.Null && EM.Exists(t) ? PrefabName(t) : null; } }
         public static string PrefabOf(Entity e) => EM.HasComponent<PrefabRef>(e) ? PrefabName(EM.GetComponentData<PrefabRef>(e).m_Prefab) : null;
 
         private static List<PrefabInfo> s_Prefabs;
@@ -168,7 +179,7 @@ namespace CityMcp
                 string cat = Category(e, out uint cost, out int2 lot);
                 if (cat == null) continue;
                 string name = PrefabName(e);
-                if (string.IsNullOrEmpty(name)) continue;
+                if (string.IsNullOrEmpty(name) || name == Shapes.Name) continue; // build_shape's own changing stamp is not for search or place_building
                 string title = Title(name);
                 var p = new PrefabInfo { entity = e, name = name, title = title == name ? null : title, category = cat, service = RoadServices.Is(e), cost = cost, lot = lot, key = (name + " " + title).ToLowerInvariant() };
                 s_NewList.Add(p);
@@ -193,6 +204,13 @@ namespace CityMcp
                     : em.HasComponent<PipelineData>(e) || em.HasComponent<ElectricityConnectionData>(e) ? "utility" : "path";
             }
             if (em.HasComponent<ServiceUpgradeData>(e)) { cost = em.GetComponentData<ServiceUpgradeData>(e).m_UpgradeCost; return "upgrade"; }
+            if (em.HasComponent<AssetStampData>(e))
+            {
+                // Ready-made road layouts such as interchanges: placed in one piece, their roads join the network (the game's Stamp mode).
+                lot = em.GetComponentData<AssetStampData>(e).m_Size;
+                if (em.HasComponent<PlaceableObjectData>(e)) cost = em.GetComponentData<PlaceableObjectData>(e).m_ConstructionCost;
+                return "stamp";
+            }
             if (!em.HasComponent<PlaceableObjectData>(e)) return null;
             cost = em.GetComponentData<PlaceableObjectData>(e).m_ConstructionCost;
             if (em.HasComponent<BuildingData>(e))

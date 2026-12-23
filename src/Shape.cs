@@ -43,6 +43,28 @@ namespace CityMcp
             return null;
         }
 
+        /// <summary>Why a circle of the map may not be changed, or null: off the map, or reaching a tile the city does not own (outlines in foreign).</summary>
+        public static string Foreign(IList<List<float2>> foreign, float2 c, float r)
+        {
+            if (math.any(math.abs(c) + r > 7168f)) return "ExceedsCityLimits: outside the map.";
+            foreach (var ring in foreign)
+            {
+                Bounds(ring, out var lo, out var hi);
+                if (math.any(c + r < lo) || math.any(c - r > hi)) continue;
+                if (Within(ring, c, r)) return $"ExceedsCityLimits: the circle of {r:0} m reaches land that the city does not own.";
+            }
+            return null;
+        }
+
+        /// <summary>A water source may be changed or removed only where the city may change the land: where it is now (its river or sea may
+        /// reach far beyond the city), and where it is to go. was is null for a new source, at null for a removal.</summary>
+        public static string WaterSource(IList<List<float2>> foreign, (float2 c, float r)? was, (float2 c, float r)? at)
+        {
+            string no = was.HasValue ? Foreign(foreign, was.Value.c, was.Value.r) : null;
+            if (no != null) return no.Replace("the circle of", "this water source, with its circle of") + " Rivers and sea outside the city's own tiles stay as they are.";
+            return at.HasValue ? Foreign(foreign, at.Value.c, at.Value.r) : null;
+        }
+
         public static void Bounds(IList<float2> p, out float2 min, out float2 max)
         {
             min = max = p[0];

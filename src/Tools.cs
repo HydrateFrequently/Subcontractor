@@ -36,15 +36,28 @@ namespace CityMcp
     {
         private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "get_entity", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
 
-        /// <summary>These wait for the player's tool, so they can take long.</summary>
-        private static readonly HashSet<string> s_Queued = new HashSet<string> { "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_object", "move_node", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+        /// <summary>Tools that most prompts do not need. Claude Code names them at the start and loads one only when the agent needs it.</summary>
+        public static readonly HashSet<string> Rare = new HashSet<string> { "set_lane_connections", "set_lane_priority", "set_lane_rules", "set_light_phases", "set_bus_boarding",
+            "terraform", "get_water_sources", "set_water_source", "set_line", "get_lines", "set_district", "get_districts", "set_work_area", "set_policy", "get_policies",
+            "rename", "save_game", "protect_object", "get_mod_stats" };
 
-        private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run) => new Tool
+        /// <summary>Tools that take "more": further calls in the same one.</summary>
+        public static readonly HashSet<string> Batched = new HashSet<string> { "build_road", "place_building" };
+
+        /// <summary>These wait for the player's tool, so they can take long.</summary>
+        private static readonly HashSet<string> s_Queued = new HashSet<string> { "do_steps", "build_grid", "build_shape", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_object", "move_node", "even_slope", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+
+        private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run)
+        {
+            var step = Batches.Wrap(name, s_NeedsIndex.Contains(name) ? async a => { await City.WarmIndex(); return await run(a); } : run);
+            return new Tool
         {
             name = name, writes = writes, description = description, queued = s_Queued.Contains(name),
-            run = Wrap(name, s_NeedsIndex.Contains(name) ? async a => { await City.WarmIndex(); return await run(a); } : run),
+            run = Wrap(name, step), // a batch is one undo step
+            step = Batches.Steppable.Contains(name) ? step : null,
             schema = JObject.Parse("{\"type\":\"object\",\"properties\":{" + props.Replace('\'', '"') + "},\"required\":[" + string.Join(",", required.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(r => "\"" + r + "\"")) + "]}")
         };
+        }
 
         /// <summary>Tools whose changes undo_last can take back.</summary>
         private static readonly HashSet<string> s_Undo = new HashSet<string>(s_Queued) { "set_tax", "set_service_budget", "set_policy", "rename", "set_water_source", "set_lane_connections", "set_lane_priority", "set_light_phases", "set_lane_rules", "set_bus_boarding", "protect_object" };
@@ -54,18 +67,18 @@ namespace CityMcp
         private static async Task<object> Write(Func<Undo.Entry, object> f) { var undo = Undo.Current; await Saves.BeforeWrite(); return await MainThreadSystem.City(() => f(undo)); }
 
         private const string Area = "'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres, max 4000'}";
-        private const string Dry = "'dry_run':{'type':'boolean','description':'validate and price only'}";
-        private const string Point = "{'type':'object','properties':{'x':{'type':'number'},'z':{'type':'number'},'elevation':{'type':'number','description':'metres above ground, negative for tunnels'},'entity':{'type':'string','description':'exact node or segment id to connect to, instead of x/z'},'t':{'type':'number','description':'position 0..1 on the segment'},'cx':{'type':'number'},'cz':{'type':'number'}}}";
+        private const string Dry = "'dry_run':{'type':'boolean','description':'check and price only, without building; not needed before normal building'}";
+        private const string Point = "{'type':'object','properties':{'x':{'type':'number'},'z':{'type':'number'},'elevation':{'type':'number','description':'metres above ground, negative for tunnels'},'entity':{'type':'string','description':'exact node or segment id to connect to, instead of x/z'},'t':{'type':'number','description':'position 0..1 on the segment'},'cx':{'type':'number'},'cz':{'type':'number'},'smooth':{'type':'boolean','description':'the segment that arrives here is an arc that flows on from the one before, or from the open road end it starts at; no cx/cz needed'}," + GeoBuild.RelSchema + "}}";
 
         public static IEnumerable<Tool> All() => new[]
         {
             T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, and this mod's protest: whether it is on, how many prompts this city has had, how many fake protesters each place wants and how many stand there, and when it ends.", "", "", a => Read(Overview)),
             T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
             T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
-            T("search_prefabs", false, "Find names of things to build that are not in the list at the start of the chat. Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
-            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops. Roads and buildings are grouped by prefab; nodes has the position of each road node.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
+            T("search_prefabs", false, "Find names of things to build, with cost and lot size: roads, buildings, zones, utilities, paths, trees, props, stops, lines, and stamps (ready-made road layouts such as interchanges; lot size in 8 m cells). Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line','stamp']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
+            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops. Roads and buildings are grouped by prefab; nodes_x_z_height has the position and height of each road node; slope_pct is shown from 1%.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
             T("get_selection", false, "The area the player selected on the map: box, circle, freeform outline or district.", "", "", a => Read(() => Selection.Need().Json())),
-            T("get_entity", false, "Details of one entity: prefab, position, connections, upgrades it has and can get, problems.", "'id':{'type':'string'}", "id", a => Read(() => Detail(a))),
+            T("get_entity", false, "Details of an entity: prefab, position, connections, upgrades it has and can get, problems. Give ids to look at several in one call.", "'id':{'type':'string'},'ids':{'type':'array','items':{'type':'string'},'maxItems':20,'description':'several entities at once, instead of id'}", "", a => Read(() => a["ids"] is JArray ids ? (object)Batches.Several(ids, Detail) : Detail(a))),
             T("get_lanes", false, "Lanes of a junction or segment, left to right for the driver: what each is for, speed limit, and at a junction where each one leads, who gives way and in which light phase it has green. Marks what the Traffic and Traffic Manager mods have set, and says whether those mods are on. Use it before and after changing a junction.", "'id':{'type':'string','description':'node or segment id'}", "id", a => Read(() => Lanes.Get(a))),
             T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
             T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
@@ -75,20 +88,24 @@ namespace CityMcp
             T("get_lines", false, "All transit lines, or with id the stops, settings and vehicles of one line.", "'id':{'type':'string'}", "", a => Read(() => Lines.List(a))),
             T("get_water_sources", false, "Water sources on the map, also those that feed its rivers and sea.", "", "", a => Read(Land.Sources)),
             T("get_camera", false, "Where the player is looking now. The camera belongs to the player and cannot be moved.", "", "", a => Read(Camera)),
-            T("map_image", false, "Map picture of any area: terrain, water, roads, buildings, zoning and the player's selection. Use query_area first: it is exact and cheaper. Use this when layout or shape matters, such as planning a street grid.", Area.Replace("4000", "2500") + ",'selection':{'type':'boolean','description':'show the player\\u0027s selected area instead of x, z and radius'},'size':{'type':'integer','description':'pixels, 256 to 1280, default 768'}", "", MapImage.Draw),
+            T("map_image", false, "Map picture of any area: terrain, water, roads, buildings, zoning and the player's selection. Use query_area first: it is exact and cheaper. Use this when layout or shape matters, such as planning a street grid.", Area.Replace("4000", "2500") + ",'selection':{'type':'boolean','description':'show the player\\u0027s selected area instead of x, z and radius'},'size':{'type':'integer','description':'pixels, 256 to 768, default 512; larger costs more tokens at every later step, so only for fine detail'}", "", MapImage.Draw),
             T("screenshot", false, "What the player sees on screen at this moment. It cannot be aimed; use map_image for other places.", "'width':{'type':'integer','description':'320 to 1600, default 960'}", "", Screenshot),
             T("set_speed", true, "Simulation speed: 0 pauses, 1 to 3 as in the game. Only when the player asks for it.", "'speed':{'type':'number'}", "speed", a => Read(() => SetSpeed(a))),
             T("run_simulation", true, "Run the simulation for some in-game minutes, then restore the old speed. Only when the player asks for it or agrees.", "'minutes':{'type':'integer','description':'1 to 1440 in-game minutes'},'speed':{'type':'number'}", "minutes", RunSimulation),
-            T("build_road", true, "Build roads, tracks, paths, pipes or power lines through a list of points. Ends snap to existing networks. cx/cz on a point curves the segment that arrives there.", "'prefab':{'type':'string'},'points':{'type':'array','minItems':2,'items':" + Point + "},'snap':{'type':'number','description':'snap distance, default 10, 0 disables'}," + Dry, "prefab points", BuildRoad),
+            T("build_road", true, "Build roads, tracks, paths, pipes or power lines through a list of points. Ends snap to existing networks. cx/cz on a point curves the segment that arrives there; smooth makes the curve for you. Several roads: one call with more.", "'prefab':{'type':'string'}," + GeoBuild.ParallelSchema + "" + (GeoBuild.EvenSlope ? "'even_slope':{'type':'boolean','description':'one even ramp from the first point to the last; the mod sets the heights in between, and the game makes cuttings, embankments, bridges or tunnels where the ground is far off. Points that join a road or have an elevation keep their height'}," : "") + "'points':{'type':'array','minItems':2,'items':" + Point + "},'snap':{'type':'number','description':'snap distance, default 10, 0 disables'}," + Batches.More("roads") + Dry, "prefab points", BuildRoad),
+            T("build_grid", true, "A rectangle of streets in one call, laid out by the game's grid tool: it chooses the block size that fits zoning. Give three corners, or selection for the player's box. One undo_last takes it all back.", "'prefab':{'type':'string'},'corner':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'along':{'type':'array','items':{'type':'number'},'description':'[x,z] the next corner: the first side'},'opposite':{'type':'array','items':{'type':'number'},'description':'[x,z] the corner across from corner'},'selection':{'type':'boolean','description':'use the box the player selected'},'snap':{'type':'number'}," + Dry, "prefab", GeoBuild.Grid),
+            T("build_shape", true, "A circle (a roundabout ring, a loop), a polygon or a spiral ramp of roads in one call, with exact heights. Placed like a ready-made interchange: its roads join the roads they meet, and the answer lists open ends. One undo_last takes it back.", "'prefab':{'type':'string'},'shape':{'type':'string','enum':['circle','polygon','spiral']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres to the middle of the road'},'sides':{'type':'integer','description':'polygon, default 6'},'turns':{'type':'number','description':'spiral, default 1'},'rise':{'type':'number','description':'spiral: metres it climbs, negative goes down'},'elevation':{'type':'number','description':'metres above the ground at x,z, default 0'},'clockwise':{'type':'boolean','description':'direction of one-way roads'},'rotation':{'type':'number','description':'degrees'}," + Dry, "prefab x z radius", Shapes.Build),
             T("replace_road", true, "Change existing segments to another road type.", "'prefab':{'type':'string'},'ids':{'type':'array','items':{'type':'string'}}," + Dry, "prefab ids", ReplaceRoad),
             T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Find names with search_prefabs category road_service. get_entity shows what a segment or junction has now.",
                 "'service':{'type':'string','description':'prefab name'},'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, or node ids for traffic lights and stop signs. A node id with a crosswalk or turn ban means every road at that junction'},'remove':{'type':'boolean','description':'take it away, also crosswalks and traffic lights that the game placed by itself'},'at_node':{'type':'string','description':'crosswalks and turn bans: only at this end of the segments. Default both ends'},'side':{'type':'string','enum':['left','right','both','middle'],'description':'side of the road, seen from start_node to end_node'}," + Dry, "service ids", a => RoadServices.Run(a, Ids(a), Build)),
-            T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'}," + Dry, "prefab", PlaceBuilding),
+            T("do_steps", true, "Several building steps in one call, as one change that one undo_last takes back: roads, zoning, buildings, road services, upgrades. Each step is {tool, args} with the args of that tool. Done in order; stops at the first that fails.", "'steps':{'type':'array','minItems':1,'maxItems':40,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['" + string.Join("','", Batches.Steppable) + "']},'args':{'type':'object'}}}}," + Dry, "steps", a => Batches.Steps(a, Mcp.Find, Mcp.Known)),
+            T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas. Several: one call with more.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'},'row_to':{'type':'array','items':{'type':'number'},'description':'trees and props: [x,z] where a row from x/z ends'},'spacing':{'type':'number','description':'metres between them in the row'}," + Batches.More("buildings") + Dry, "prefab", PlaceBuilding),
             T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
             T("move_object", true, "Move a tree or prop (not a building) to x,z, optionally with a new rotation. Works like the game's own move: a tree keeps its age, and the cost is the game's moving fee, at most the price of a new one.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveObject),
             T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. As in the game, zoning along a moved road is laid out again, so zoned buildings next to it can go; the result warns of them, and undo does not bring them back. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
             T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
+            GeoBuild.EvenSlope ? T("even_slope", true, "Give existing road segments one even slope: they must form one stretch, and its nodes in between go up or down onto the ramp from its first node to its last. Only heights change, ids stay. Free.", "'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, each joined to the next'}," + Dry, "ids", Reshape.Slope) : null,
             T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
             T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
             T("set_district", true, "Make a district, change its outline or name, or remove it. Without id it makes a new one.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
@@ -131,6 +148,7 @@ namespace CityMcp
             return new
             {
                 untrusted_name = Fmt.Untrusted(City.Sys<CityConfigurationSystem>().cityName),
+                theme = City.CityTheme,
                 time = City.Sys<TimeSystem>().GetCurrentDateTime().ToString("yyyy-MM-dd HH:mm"),
                 speed = sim.selectedSpeed,
                 money = City.Sys<CitySystem>().moneyAmount,
@@ -205,8 +223,13 @@ namespace CityMcp
             if (cat == null || cat == "road_service") cols.Add("category");
             if (cat == null || cat == "building") cols.Add("lot");
             if (locked) cols.Add("locked");
+            // Zones come once per theme. The city's own theme first, and each zone row says its theme, so that a European town gets European zones.
+            bool themes = cat == null || cat == "zone";
+            string home = themes ? City.CityTheme : null;
+            if (themes) cols.Add("theme");
             var t = new Table(cols.ToArray());
-            foreach (var p in City.Prefabs())
+            var all = themes ? City.Prefabs().OrderBy(p => { var th = p.category == "zone" ? City.ThemeOf(p.entity) : null; return th != null && th != home ? 1 : 0; }) : City.Prefabs().AsEnumerable();
+            foreach (var p in all)
             {
                 if (cat != null && p.category != cat && !(cat == "road_service" && p.service)) continue;
                 if (!words.All(w => p.key.Contains(w))) continue;
@@ -215,6 +238,7 @@ namespace CityMcp
                 var row = new List<object> { p.name, Fmt.Untrusted(City.NewTitle(p)), p.cost };
                 if (cols.Contains("category")) row.Add(p.category);
                 if (cols.Contains("lot")) row.Add(p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : null);
+                if (themes) row.Add(p.category == "zone" ? City.ThemeOf(p.entity) : null);
                 if (locked) row.Add(l);
                 t.Add(limit, row.ToArray());
             }
@@ -253,7 +277,7 @@ namespace CityMcp
             Dictionary<string, int[]> zones = null;
             if (Want("roads"))
             {
-                roads = new Grouped(limit, "id", "start_node", "end_node", "street_index", "length_if_curved", "elevation");
+                roads = new Grouped(limit, "id", "start_node", "end_node", "street_index", "length_if_curved", "elevation", "slope_pct");
                 var names = City.Sys<NameSystem>();
                 var found = City.Nets(box);
                 foreach (var e in found)
@@ -269,10 +293,11 @@ namespace CityMcp
                     if (em.HasComponent<Game.Net.Elevation>(e)) { var v = em.GetComponentData<Game.Net.Elevation>(e).m_Elevation; el = new[] { Fmt.R(v.x), Fmt.R(v.y) }; }
                     int street = streets.IndexOf(name);
                     if (street < 0 && !string.IsNullOrEmpty(name)) { street = streets.Count; streets.Add(name); }
-                    nodes[Fmt.Id(d.m_Start)] = Fmt.XZ(curve.m_Bezier.a);
-                    nodes[Fmt.Id(d.m_End)] = Fmt.XZ(curve.m_Bezier.d);
+                    nodes[Fmt.Id(d.m_Start)] = new[] { Fmt.R(curve.m_Bezier.a.x), Fmt.R(curve.m_Bezier.a.z), Fmt.R(curve.m_Bezier.a.y) };
+                    nodes[Fmt.Id(d.m_End)] = new[] { Fmt.R(curve.m_Bezier.d.x), Fmt.R(curve.m_Bezier.d.z), Fmt.R(curve.m_Bezier.d.y) };
+                    double slope = curve.m_Length > 1f ? Math.Round(100.0 * (curve.m_Bezier.d.y - curve.m_Bezier.a.y) / curve.m_Length, 1) : 0;
                     bool curved = curve.m_Length - math.distance(curve.m_Bezier.a.xz, curve.m_Bezier.d.xz) >= 1f;
-                    roads.Add(City.PrefabOf(e), Fmt.Id(e), Fmt.Id(d.m_Start), Fmt.Id(d.m_End), street < 0 ? null : (object)street, curved ? (object)Fmt.R(curve.m_Length) : null, el);
+                    roads.Add(City.PrefabOf(e), Fmt.Id(e), Fmt.Id(d.m_Start), Fmt.Id(d.m_End), street < 0 ? null : (object)street, curved ? (object)Fmt.R(curve.m_Length) : null, el, Math.Abs(slope) >= 1 ? (object)slope : null);
                 }
                 found.Dispose();
             }
@@ -322,7 +347,17 @@ namespace CityMcp
                 foreach (var kv in counts)
                     zones[kv.Key == 0 ? "none" : City.PrefabName(prefabs[new ZoneType { m_Index = kv.Key }])] = kv.Value;
             }
-            return new { roads, nodes = roads == null ? null : nodes, untrusted_streets = streets.Count > 0 ? streets : null, buildings, stops, zone_cells_total_and_occupied = zones };
+            return new { roads, nodes_x_z_height = roads == null ? null : nodes, untrusted_streets = streets.Count > 0 ? streets : null, buildings, stops, zone_cells_total_and_occupied = zones };
+        }
+
+        /// <summary>What is in the player's selection, sent with a prompt when the selection is new: the agent need not look first.
+        /// A large area gets fewer rows (the counts of the rest stay).</summary>
+        public static object SelectionContents()
+        {
+            var sel = Selection.Current;
+            if (sel == null) return null;
+            bool big = math.abs(Shape.Area(sel.points)) > 1000000f; // over 1 km2
+            return QueryArea(new JObject { ["selection"] = true, ["limit"] = big ? 8 : 30 });
         }
 
         private static double Yaw(quaternion q)
@@ -638,7 +673,31 @@ namespace CityMcp
             if (pts == null || pts.Length < 2 || pts.Length > 50) throw new ToolError("\"points\" needs 2 to 50 points.");
             float snap = math.clamp(Fmt.F(a, "snap", 10f), 0f, 50f);
             var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
-            if (await MainThreadSystem.City(() => City.Underground(prefab))) pts = Follow(pts);
+            var parallel = GeoBuild.Parallel(a);
+            // Places measured from existing roads become x/z once, before anything is built: the first segments can split the road they are measured from.
+            if (pts.Any(p => p["rel"] != null))
+                await MainThreadSystem.City<object>(() =>
+                {
+                    foreach (var p in pts)
+                    {
+                        if (!(p["rel"] is JObject rel)) continue;
+                        if (p["x"] != null || p["entity"] != null) throw new ToolError("A point has rel, or x/z, or entity: one of them.");
+                        var xz = GeoBuild.Relative(rel);
+                        p["x"] = xz.x; p["z"] = xz.y; p.Remove("rel");
+                    }
+                    return null;
+                });
+            bool under = await MainThreadSystem.City(() => City.Underground(prefab));
+            if (under) pts = Follow(pts);
+            double? steepest = null, limit = null;
+            if (Fmt.B(a, "even_slope") && !GeoBuild.EvenSlope) throw new ToolError("even_slope is not available in this version. Give points with an elevation instead.");
+            if (Fmt.B(a, "even_slope"))
+            {
+                if (under) throw new ToolError("even_slope is for roads, tracks and paths. Pipes and cables keep their depth.");
+                (pts, steepest) = await MainThreadSystem.City(() => GeoBuild.Grade(pts, p => City.NetPoint(prefab, p["entity"] != null ? default : Fmt.Pos(p), Fmt.In(p, "elevation", -1000f, 1000f, 0f), snap, Fmt.S(p, "entity"), Fmt.F(p, "t", 0.5f))));
+                limit = await MainThreadSystem.City(() => City.EM.HasComponent<NetGeometryData>(prefab) ? Math.Round(City.EM.GetComponentData<NetGeometryData>(prefab).m_MaxSlopeSteepness * 100.0, 1) : (double?)null);
+            }
+            var arrive = new float2?[pts.Length]; // the direction in which each segment reaches its end point
             if (pts.Length > 200) throw new ToolError("Too long in one call: build it in parts.");
             if (!dry) await Saves.BeforeWrite();
 
@@ -653,11 +712,26 @@ namespace CityMcp
                 JObject from = pts[i - 1], to = pts[i];
                 return await Build(new BuildOp
                 {
-                    kind = OpKind.Net, prefab = prefab, dryRun = only,
+                    kind = OpKind.Net, prefab = prefab, dryRun = only, parallel = parallel?.count ?? default, gap = parallel?.gap ?? 0f,
                     prepare = op =>
                     {
+                        arrive[i] = null;
                         ControlPoint s = P(from), e = P(to);
                         if (math.distance(s.m_Position.xz, e.m_Position.xz) < 4f) throw new ToolError("Two consecutive points are closer than 4 m after snapping.");
+                        bool smooth = Fmt.B(to, "smooth");
+                        if (smooth && to["cx"] != null) throw new ToolError("A point has smooth or cx/cz, not both.");
+                        float2 leave = smooth ? (i > 1 ? arrive[i - 1] : GeoBuild.OpenEnd(s))
+                                ?? throw new ToolError(i > 1 ? "The segment before failed, so this smooth one has no direction to flow on from."
+                                    : "The first segment can be smooth only when it starts at the open end of an existing road (entity: that node). Give cx/cz, or a straight first segment.")
+                            : math.normalize((to["cx"] != null ? Fmt.Pos(to, "cx", "cz") : e.m_Position.xz) - s.m_Position.xz);
+                        if (parallel != null && i > 1 && arrive[i - 1] != null && GeoBuild.Angle(arrive[i - 1].Value, leave) > GeoBuild.Corner)
+                            throw new ToolError($"Parallel roads do not join around a corner of {GeoBuild.Angle(arrive[i - 1].Value, leave):0} degrees. Make this point smooth, or build the two legs in separate calls.");
+                        if (smooth)
+                        {
+                            arrive[i] = GeoBuild.Smooth(op, s, e, leave);
+                            return;
+                        }
+                        arrive[i] = math.normalize(e.m_Position.xz - (to["cx"] != null ? Fmt.Pos(to, "cx", "cz") : s.m_Position.xz));
                         if (to["cx"] != null)
                         {
                             var m = City.NetPoint(prefab, Fmt.Pos(to, "cx", "cz"), 0f, 0f, null, 0f);
@@ -689,6 +763,25 @@ namespace CityMcp
             bool built = !dry && (results == null || results.All(r => r.ok));
             if (built) results = await Pass(false);
             bool ok = results.All(r => r.ok);
+            if (Mod.Diagnostics && steepest != null)
+                await MainThreadSystem.City(() =>
+                {
+                    // even_slope: the pieces as the game made them, for the slope faults seen in the game on 2026-12-23
+                    foreach (var r in results)
+                    {
+                        if (!r.ok) { Mod.log.Info($"even_slope refused: {string.Join("; ", r.errors ?? new List<string>())}"); continue; }
+                        foreach (var id in r.created ?? new List<string>())
+                        {
+                            Entity e; try { e = City.Live(id); } catch (ToolError) { continue; }
+                            if (!City.EM.HasComponent<Curve>(e)) continue;
+                            var b = City.EM.GetComponentData<Curve>(e).m_Bezier;
+                            float len = MathUtils.Length(b.xz);
+                            var el = City.EM.HasComponent<Game.Net.Elevation>(e) ? City.EM.GetComponentData<Game.Net.Elevation>(e).m_Elevation.ToString() : "none";
+                            Mod.log.Info($"even_slope piece {id}: {b.a.x:0.0},{b.a.z:0.0} y {b.a.y:0.00} to {b.d.x:0.0},{b.d.z:0.0} y {b.d.y:0.00}, {len:0.0} m, slope {(len > 0 ? (b.d.y - b.a.y) / len * 100 : 0):0.0}%, elevation {el}");
+                        }
+                    }
+                    return 0;
+                });
             int done = results.Count(r => r.ok), cost = results.Where(r => r.ok).Sum(r => r.cost);
             List<string> created = Join(results.Select(r => r.created)), stuck = null;
             bool back = built && !ok && done > 0 && !Work.Token.IsCancellationRequested;
@@ -701,7 +794,7 @@ namespace CityMcp
             return new
             {
                 ok, dry_run = dry ? true : (bool?)null,
-                segments_done = dry ? (int?)null : built ? done : 0, segments = pts.Length - 1,
+                segments_done = dry ? (int?)null : built ? done : 0, segments = pts.Length - 1, slope_percent = steepest, max_slope_percent = steepest != null && limit > 0 ? limit : null,
                 removed_again = back && stuck == null ? true : (bool?)null, not_removed = stuck,
                 overlap_allowed = results.Any(r => r.overlap_allowed == true) ? true : (bool?)null,
                 cost = built || dry ? cost : 0,
@@ -776,7 +869,8 @@ namespace CityMcp
         private static Task<object> PlaceBuilding(JObject a) => One(a, () =>
         {
             var em = City.EM;
-            var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop");
+            var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop", "stamp");
+            if (p.category == "stamp" && (Fmt.S(a, "road_id") != null || Fmt.S(a, "node_id") != null)) throw new ToolError("A stamp goes at x, z with rotation; its roads join the roads they meet.");
             Office.Mine(em, p.entity);
             ControlPoint c;
             if (p.category == "stop" && Fmt.S(a, "road_id") == null) throw new ToolError("A stop goes beside a road. Give road_id, t and side.");
@@ -805,6 +899,15 @@ namespace CityMcp
                 c = Spot(at + side * (width * 0.5f + p.lot.y * 4f), math.degrees(math.atan2(-side.x, -side.y)));
             }
             else c = Spot(Fmt.Pos(a), Fmt.Deg(a, "rotation", 0f));
+            if (a["row_to"] != null)
+            {
+                if (road != null || junction != null || p.category != "tree" && p.category != "prop") throw new ToolError("row_to makes a row of trees or props from x/z. It does not go with road_id, node_id or buildings.");
+                float2 from = Fmt.Pos(a), to = Fmt.Pos(a["row_to"]);
+                float spacing = Fmt.In(a, "spacing", 1f, 200f);
+                int n = Geo.RowCount(new Geo.V(from.x, from.y), new Geo.V(to.x, to.y), spacing);
+                if (n > 100) throw new ToolError($"That row has {n} objects. At most 100 in one call: a shorter row or a larger spacing.");
+                return new BuildOp { kind = OpKind.Object, prefab = p.entity, points = new[] { c, Spot(to, Fmt.Deg(a, "rotation", 0f)) }, spacing = spacing, brief = true };
+            }
             return new BuildOp { kind = OpKind.Object, prefab = p.entity, points = new[] { c } };
         });
 
@@ -889,10 +992,11 @@ namespace CityMcp
             return new BuildOp { kind = OpKind.Zone, prefab = zone, quads = quads, zoning = flags };
         });
 
-        private static Task<object> Bulldoze(JObject a)
+        private static async Task<object> Bulldoze(JObject a)
         {
             var ids = Ids(a);
-            return One(a, () =>
+            int roads = 0;
+            var r = await One(a, () =>
             {
                 var em = City.EM;
                 var l = ids.Select(City.Live).ToList();
@@ -901,8 +1005,17 @@ namespace CityMcp
                     if (!em.HasComponent<PrefabRef>(e) || !em.HasComponent<Edge>(e) && !em.HasComponent<Node>(e) && !em.HasComponent<Transform>(e)) throw new ToolError(Fmt.Id(e) + " is not a road, building or object.");
                     Office.Mine(em, e);
                 }
+                // The road segments that go, as Restore counts them: those named, and those that end at a named node. Undo cannot build them again (the owner's choice, 2026-12-23).
+                var gone = new HashSet<Entity>(l.Where(em.HasComponent<Edge>));
+                foreach (var n in l.Where(em.HasComponent<Node>))
+                    if (em.HasBuffer<ConnectedEdge>(n))
+                        foreach (var c in em.GetBuffer<ConnectedEdge>(n, true)) { var d = em.GetComponentData<Edge>(c.m_Edge); if (d.m_Start == n || d.m_End == n) gone.Add(c.m_Edge); }
+                roads = gone.Count;
                 return new BuildOp { kind = OpKind.Bulldoze, entities = l };
             });
+            if (roads > 0 && r is BuildResult b && (b.ok || b.dry_run == true))
+                (b.warnings ?? (b.warnings = new List<string>())).Add($"not undoable: {roads} road segment{(roads == 1 ? "" : "s")}{(b.dry_run == true ? " would be" : "")} demolished, and undo_last cannot build them again");
+            return r;
         }
 
         // ---- city management ----

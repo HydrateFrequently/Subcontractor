@@ -44,7 +44,7 @@ namespace CityMcp
         private static object Pending(string id, string tool)
         {
             string why = Work.Waiting;
-            return new { pending = true, work_id = id, tool, waiting_for = string.IsNullOrEmpty(why) ? null : "the player: " + why, next = "call wait_for_work" };
+            return new { pending = true, work_id = id, tool, waiting_for = string.IsNullOrEmpty(why) ? null : "the player: " + why, next = "call wait_for_work", note = "Queued: it will be built as soon as the player is free, also after your reply ends, unless the player presses Stop. Never report it as not built." };
         }
 
         /// <summary>The result of the work, its error, or pending once more.</summary>

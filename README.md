@@ -1,11 +1,12 @@
-# Subcontractor 0.3.0
+# Subcontractor 0.4.0
 
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
 **Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
 - Tested in the game (Linux): the Subcontracting Office (its unlock, its pedestrian paths, its own roof boards and round sign), the protesters with signs in their hands at the office and the data centre, the protest chirps, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree and a prop, pipes and cables that no longer raise the ground (also under water), lane changes with Traffic, speed limits with Traffic Manager, protecting an object with Anarchy, and saving during a protest (the protesters stay out of the save).
-- Not tested in the game yet: a save loaded without the mod, standing instructions (for all cities and per city), the Model and Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
+- Tested in the game in 0.4.0: the Pick button, a cloverleaf interchange built by the agent at picked highway segments, zoning in the city's own style, asking before demolishing roads, Sonnet at Medium as the default, the resizable window and its buttons.
+- Not tested in the game yet: the fix that keeps an open Pick or area tool from holding up the agent's builds, waving protest signs, rows of single trees (`row_to`), the parallel road option, points measured from an existing road (`rel`), a save loaded without the mod, standing instructions (for all cities and per city), the Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
@@ -24,7 +25,7 @@ Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
    The app is a small window with its status, the digits, the current prompt and **Stop**. Closing it leaves the app running in the tray.
    To end the app, right-click the tray icon and choose **Exit**, or run the bridge with `--quit`. On a desktop without tray icons, the window has an **Exit** button and closing only minimizes it.
    The app needs Python 3.10 or newer. The window needs Tkinter (on some Linux systems a separate package; the one from python.org has it), the tray icon on Linux needs PyGObject. Without Tkinter you get notifications only. `--uninstall` removes the icon.
-5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. With the app there is also **Default**: what Claude Code uses by itself, or the bridge's `--model`. Which models work depends on your plan or key. With OpenAI or a local model the button shows those models instead.
+5. The **Model** button in the window switches between Fable, Opus, Sonnet and Haiku, also in the middle of a chat. A change counts from the next prompt, and the first prompt after it costs more because the new model reads the whole chat again. The API key and the app each remember their own choice. Until you choose, Claude uses **Sonnet** at **Medium** effort, with the API key and with the app alike; the **Effort** button next to it sets how much the agent thinks and checks. Which models work depends on your plan or key. With OpenAI or a local model the button shows those models instead.
 6. To use the city tools in normal Claude Code (Linux), run `python3 citymcp_bridge.py --terminal` in the `app` folder instead. Read [SECURITY.md](SECURITY.md) first.
 7. With the app, the **Agent** line in the window says who answers. **Change** lets you choose:
    - **New agent**, the default. When OpenAI's Codex is installed too, you choose between Claude Code and Codex.
@@ -69,7 +70,10 @@ Above the status line the chat window shows the tokens of the running prompt and
 - With your own API key or a local model there are no plan limits: only the tokens are shown, next to the money spent.
 
 ## Selecting an area
-The chat window has Box, Circle, Freeform and District. Drag on the map (click for a district); right-click cancels.
+The chat window has Box, Circle, Freeform, District and Pick. Drag on the map (click for a district); right-click cancels.
+While one of them is open, its button reads **Done**, a line in the window and a hint beside the mouse say so, and **Esc** or **Done** closes it. Sending a prompt closes it too and keeps what you selected.
+**Pick** lets you click the roads and junctions the agent should work on; click one again to drop it. The window says how many are picked, and **Remove** clears them.
+The agent's builds do not wait for an open area tool or Pick, only while you draw. They do wait while you use one of the game's own tools other than roads, placing, zoning and bulldozing; the window then says "Waiting: …" until you close it with Esc.
 The area stays outlined and is sent with every prompt until you choose Remove.
 **Stay inside** is on for every new area: the mod then refuses to build, move, zone or demolish outside it, for every connected program. Click it to allow work outside, for example to connect a road.
 It looks at the middle line of roads, the lot of buildings and the centre of zone cells, with 1 m of tolerance. Trees that the game clears beside a new road or building may be up to 8 m outside. For transit lines it looks at the stops, for districts and work areas at the whole outline, and for terrain and water sources at the circle. Taxes, budgets, policies, names, line settings and saves have no place on the map, so it does not cover them.
@@ -110,14 +114,14 @@ The game has no checks for these, so the mod has its own:
 The agent can take back its own latest changes, newest first, up to 100 since the city was loaded. Ask it to.
 What you changed after the agent stays as you made it. When the agent's road was joined with another one, or its type was changed since, undo refuses and says so.
 A removed district or line comes back with a new id, its name, policies and services. A line starts again with new vehicles and no waiting passengers.
-Demolished things, terrain and money do not come back, and refunds follow the game's rules.
+Demolished things, roads included, terrain and money do not come back, and refunds follow the game's rules. That is why the agent asks before it demolishes roads that were there before its work.
 **Restore backup** in the chat window loads the latest backup. Its time is on the button row. After 30 idle minutes a new backup takes its place, and that one contains the agent's earlier work; the older ones are in the game's Load menu. Everything since the backup is lost, so it asks twice. Only you can press it.
 
 ## Chat window
 - **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
 - Each finished tool call is one grey line.
-- Drag the window by its title bar to move it; a double click on the title puts it back in its own place.
+- Drag the window by its title bar to move it, and resize it by its bottom-right corner. A double click on the title puts it back in its own place, and on the corner back to its usual size.
 
 ## Standing instructions
 Click **Instructions** in the chat window, then **New file**, to write a `CLAUDE.md` or other `.md` files with what the agent should always do, such as "Use roundabouts, not traffic lights".
@@ -138,6 +142,10 @@ The newest 50 chats are kept. **Clear** does not delete the log; delete the file
 Off by default. Set `"jobLogs": true` in `ModsData/CityMcp/config.json` and restart the game.
 Each prompt then gets a folder in `ModsData/CityMcp/jobs`, with the prompt, the area, the tool calls made while it ran (long arguments and results are cut), the answer, the city's money, and pictures of your screen and of the map before and after.
 Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent anywhere. One log holds up to 20 MB of text, and the oldest folders are deleted when the log is larger than 500 MB.
+
+## Diagnostics
+Off by default. Set `"diagnostics": true` in `ModsData/CityMcp/config.json` and restart the game when you want to report a frame-rate drop.
+`Logs/CityMcp.log` then gets a line for every slow frame (at most one every 10 s) with what was going on: whether the agent was working, how many protesters stood, the game speed, the camera position and the garbage collector. Once a minute it also notes the average frame rate. Nothing is sent anywhere.
 
 ## Overlaps and Anarchy
 The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.

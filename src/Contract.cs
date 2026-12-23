@@ -83,6 +83,48 @@ namespace CityMcp
             return Why + " Without it the agent can look at the city but not change it. Nothing was done.";
         }
 
+        private static string s_Key;
+        private static int s_Saved = -1;
+
+        /// <summary>
+        /// Keeps Signed per city in one small file (not the save). key: the city's own id ("" if unknown, then the name is used);
+        /// name: its name, which older versions used as the key. True when another city was loaded.
+        /// </summary>
+        public static bool Remember(string key, string name, string file)
+        {
+            if (string.IsNullOrEmpty(key)) key = name ?? "";
+            try
+            {
+                if (key != s_Key)
+                {
+                    int now = System.Threading.Volatile.Read(ref Signed);
+                    if (!string.IsNullOrEmpty(s_Key) && now != s_Saved) Write(Read(file), s_Key, now, file); // the last prompts of the city before
+                    var all = Read(file);
+                    int had = (int?)all[key] ?? (key != name && !string.IsNullOrEmpty(name) ? (int?)all[name] : null) ?? 0;
+                    s_Key = key;
+                    System.Threading.Volatile.Write(ref Signed, had); // only this city's count: none of the city before
+                    s_Saved = had;
+                    if (had > 0 && Mod.Diagnostics) Mod.log.Info($"Protest: {had} prompts in this city before, so a crowd of {Signs(had)} once the agent works");
+                    return true;
+                }
+                int n = System.Threading.Volatile.Read(ref Signed);
+                if (n == s_Saved || key == "") return false;
+                Write(Read(file), key, n, file);
+                s_Saved = n;
+            }
+            catch (System.Exception e) { s_Saved = System.Threading.Volatile.Read(ref Signed); Mod.log.Warn("Protest count not kept: " + e.Message); }
+            return false;
+        }
+
+        private static JObject Read(string file) => System.IO.File.Exists(file) ? JObject.Parse(System.IO.File.ReadAllText(file)) : new JObject();
+
+        private static void Write(JObject all, string key, int n, string file)
+        {
+            all[key] = n;
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+            System.IO.File.WriteAllText(file, all.ToString());
+        }
+
         /// <summary>How many protesters a place wants: none before the first prompt, then 8, 8 more per prompt, at most 96 (owner, 2026-12-22).</summary>
         public static int Signs(int signed) => signed <= 0 ? 0 : (int)System.Math.Min(96L, 8L * signed);
 
