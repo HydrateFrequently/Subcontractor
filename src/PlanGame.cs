@@ -35,6 +35,15 @@ namespace CityMcp
             Plans.OfficeOpen = () => Contract.Open;
             Plans.OfficeWhy = () => Contract.Why;
             Plans.CheckOutlines = CheckOutlines;
+            Plans.FromParts = n => MainThreadSystem.City(() =>
+            {
+                var parts = Selection.Current?.parts;
+                if (parts == null) throw new ToolError("The selection has no numbered parts: give each area an outline.");
+                var bad = n.FirstOrDefault(x => x > parts.Count);
+                if (bad > 0) throw new ToolError($"There is no part {bad}: the selection has parts 1 to {parts.Count}.");
+                var joined = Split.Join(n.Select(x => parts[x - 1]).ToList()) ?? throw new ToolError($"Parts {string.Join(", ", n)} do not make one piece: join only parts that share borders.");
+                return joined.Select(p => new double[] { p.x, p.y }).ToList();
+            }).GetAwaiter().GetResult();
             Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
             Plans.BuildRoads = BuildRoads;
@@ -229,6 +238,19 @@ namespace CityMcp
 
         protected override void OnCreate() { base.OnCreate(); m_Overlay = World.GetOrCreateSystemManaged<OverlayRenderSystem>(); }
 
+        /// <summary>A number 24 m high centred on c, as strokes for line.</summary>
+        internal static void Number(int n, float2 c, Action<float2, float2> line)
+        {
+            string digits = n.ToString();
+            float w = 12f, gap = 6f, x0 = c.x - (digits.Length * (w + gap) - gap) / 2f;
+            for (int d = 0; d < digits.Length; d++)
+                foreach (char s in s_Digits[digits[d] - '0'])
+                {
+                    var seg = s_Seg[s - 'a'];
+                    line(new float2(x0 + d * (w + gap) + seg.x * w, c.y - w + seg.y * w), new float2(x0 + d * (w + gap) + seg.z * w, c.y - w + seg.w * w));
+                }
+        }
+
         protected override void OnUpdate()
         {
             if (!MainThreadSystem.InCity) return;
@@ -244,17 +266,7 @@ namespace CityMcp
                     : state == "failed" ? new Color(1f, 0.35f, 0.3f, 0.95f) : state == "undone" ? new Color(0.6f, 0.6f, 0.6f, 0.7f) : new Color(0.75f, 0.55f, 1f, 0.9f);
                 var p = pts.Select(q => new float2((float)q[0], (float)q[1])).ToList();
                 for (int i = 0, j = p.Count - 1; i < p.Count; j = i++) Line(color, At(p[j]), At(p[i]), 3f);
-                // The number in the middle, 24 m high.
-                float2 c = p.Aggregate(float2.zero, (s, q) => s + q) / p.Count;
-                string digits = n.ToString();
-                float w = 12f, gap = 6f, x0 = c.x - (digits.Length * (w + gap) - gap) / 2f;
-                for (int d = 0; d < digits.Length; d++)
-                    foreach (char s in s_Digits[digits[d] - '0'])
-                    {
-                        var seg = s_Seg[s - 'a'];
-                        float2 a = new float2(x0 + d * (w + gap) + seg.x * w, c.y - w + seg.y * w), b = new float2(x0 + d * (w + gap) + seg.z * w, c.y - w + seg.w * w);
-                        Line(color, At(a), At(b), 2.5f);
-                    }
+                Number(n, Split.Centre(p), (a, b) => Line(color, At(a), At(b), 2.5f));
             }
 
             void Line(Color col, float3 a, float3 b, float width)

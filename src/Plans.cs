@@ -8,13 +8,13 @@ using Newtonsoft.Json.Linq;
 namespace CityMcp
 {
     /// <summary>
-    /// A split build: the planner proposes main roads and up to six areas (propose_plan). After the player's Build, the mod builds the main roads,
+    /// A split build: the planner proposes main roads and up to twelve areas (propose_plan). After the player's Build, the mod builds the main roads,
     /// then gives each area to a fresh helper conversation, one at a time, and checks each finished area without AI.
     /// No game types, so it can be tested outside the game. The game side fills in the delegates below.
     /// </summary>
     public static class Plans
     {
-        public const int MaxAreas = 6;
+        public const int MaxAreas = 12;
 
         public sealed class Area
         {
@@ -85,6 +85,9 @@ namespace CityMcp
         public static Func<JArray, Task<string>> BuildRoads;
         /// <summary>The id of the loaded city: a plan never goes on in another one.</summary>
         public static Func<string> City = () => "";
+        /// <summary>The outline of parts of the player's split selection, joined; throws a ToolError when there are no such parts or they do not join.</summary>
+        public static Func<int[], List<double[]>> FromParts = NoParts;
+        private static List<double[]> NoParts(int[] n) { if (n != null) throw new ToolError("The selection has no numbered parts: give each area an outline."); return null; }
         /// <summary>Whether a working office can sign the contract.</summary>
         public static Func<bool> OfficeOpen = () => true;
         public static Func<string> OfficeWhy = () => "";
@@ -97,6 +100,7 @@ namespace CityMcp
         /// <summary>The outline that every change must stay inside while an area is built, or null.</summary>
         public static List<double[]> Limit { get { lock (s_Lock) return s_Active?.points; } }
         public static int ActiveNumber { get { lock (s_Lock) return s_Active?.n ?? 0; } }
+        public static bool Exists { get { lock (s_Lock) return s_Plan != null; } }
         public static bool Running { get { lock (s_Lock) return s_Plan != null && (s_Plan.state == "roads" || s_Plan.state == "building"); } }
 
         // ---- the planner's tool ----
@@ -111,19 +115,35 @@ namespace CityMcp
             if (list.Count == 0) throw new ToolError("A plan needs at least one area. For a small job, build it directly instead.");
             if (list.Count > MaxAreas) throw new ToolError($"At most {MaxAreas} areas. Join some, or leave part of the work for a later plan.");
             var areas = new List<Area>();
+            var taken = new HashSet<int>();
+            bool byParts = list.OfType<JObject>().Any(o => o["parts"] != null || o["part"] != null);
             int i = 0;
             foreach (var x in list)
             {
                 if (!(x is JObject o)) throw new ToolError("Each area must be an object.");
                 i++;
-                var pts = (o["outline"] as JArray)?.Select(p => p as JArray).Where(p => p != null && p.Count >= 2).Select(p => new[] { (double)p[0], (double)p[1] }).ToList();
-                if (pts == null || pts.Count < 3) throw new ToolError($"Area {i}: outline needs at least 3 points [x, z].");
-                if (pts.Count > 24) throw new ToolError($"Area {i}: at most 24 outline points.");
+                List<double[]> pts;
+                int n = i;
+                if (byParts)
+                {
+                    // The player's selection was split into numbered parts: an area is one part or neighbouring parts joined, under the lowest number.
+                    var nums = ((o["parts"] as JArray)?.Select(p => p.Type == JTokenType.Integer ? (int)p : 0) ?? (o["part"]?.Type == JTokenType.Integer ? new[] { (int)o["part"] } : new int[0])).Distinct().ToArray();
+                    if (nums.Length == 0 || nums.Any(p => p < 1)) throw new ToolError($"Area {i}: give parts, the numbers of the selection's parts, as for the other areas.");
+                    foreach (var p in nums) if (!taken.Add(p)) throw new ToolError($"Part {p} is in two areas. Each part may be in one area only.");
+                    pts = FromParts(nums);
+                    n = nums.Min();
+                }
+                else
+                {
+                    pts = (o["outline"] as JArray)?.Select(p => p as JArray).Where(p => p != null && p.Count >= 2).Select(p => new[] { (double)p[0], (double)p[1] }).ToList();
+                    if (pts == null || pts.Count < 3) throw new ToolError($"Area {i}: outline needs at least 3 points [x, z].");
+                    if (pts.Count > 24) throw new ToolError($"Area {i}: at most 24 outline points.");
+                }
                 string purpose = (Json.Str(o["purpose"]) ?? "").Trim(), brief = (Json.Str(o["brief"]) ?? "").Trim();
                 if (purpose.Length == 0 || brief.Length == 0) throw new ToolError($"Area {i}: purpose and brief are needed.");
                 areas.Add(new Area
                 {
-                    n = i, points = pts, purpose = Cut(purpose, 60), brief = Cut(brief, 1500), zone = Cut((Json.Str(o["zone"]) ?? "").Trim(), 80),
+                    n = n, points = pts, purpose = Cut(purpose, 60), brief = Cut(brief, 1500), zone = Cut((Json.Str(o["zone"]) ?? "").Trim(), 80),
                     prefabs = (o["prefabs"] as JArray)?.Select(p => Cut(Json.Str(p) ?? "", 80)).Where(p => p != "").Take(20).ToList() ?? new List<string>(),
                     cost = Math.Max(0, (int?)o["cost"] ?? 0),
                 });

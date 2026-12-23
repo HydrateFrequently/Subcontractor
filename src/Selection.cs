@@ -28,6 +28,17 @@ namespace CityMcp
         public readonly List<Entity> picked = new List<Entity>();
         public float2 centre;
         public float radius;
+        /// <summary>The numbered parts a big drawn area is split into for a split build (Split), or null.</summary>
+        public List<List<float2>> parts;
+
+        /// <summary>Splits a drawn area or district; says in the chat when it is too big to split.</summary>
+        private static List<List<float2>> PartsOf(Selection s, bool say)
+        {
+            if (s == null || s.shape == "picked" || s.points == null) return null;
+            var r = Split.Divide(s.points, s.shape);
+            if (say && r.tooBig != null) Chat.Note(r.tooBig, "cost");
+            return r.parts.Count > 0 ? r.parts : null;
+        }
 
         public static Selection Current { get; private set; }
         /// <summary>While on, the build tool refuses every change outside the area, for every connected program. Only the player can change it.</summary>
@@ -37,6 +48,7 @@ namespace CityMcp
 
         public static void Set(Selection s)
         {
+            if (s != null && s.parts == null) s.parts = PartsOf(s, true);
             Current = s;
             Stay = true; // a new area always starts closed
             Show();
@@ -66,7 +78,7 @@ namespace CityMcp
 
         private Selection Copy()
         {
-            var c = new Selection { shape = shape, name = name, entity = entity, points = points, centre = centre, radius = radius };
+            var c = new Selection { shape = shape, name = name, entity = entity, points = points, centre = centre, radius = radius, parts = parts };
             c.picked.AddRange(picked);
             return c;
         }
@@ -84,7 +96,7 @@ namespace CityMcp
         private static void Show()
         {
             var s = Current;
-            string label = s == null ? "" : s.shape == "picked" ? $"{s.picked.Count} picked" : (s.name ?? $"{s.shape}, {math.abs(Shape.Area(s.points)) / 10000f:0.0} ha") + (s.picked.Count > 0 ? $", {s.picked.Count} picked" : "");
+            string label = s == null ? "" : s.shape == "picked" ? $"{s.picked.Count} picked" : (s.name ?? $"{s.shape}, {math.abs(Shape.Area(s.points)) / 10000f:0.0} ha") + (s.parts != null ? $", {s.parts.Count} parts" : "") + (s.picked.Count > 0 ? $", {s.picked.Count} picked" : "");
             Chat.SetSelection(s?.Json(), label, Stay);
         }
 
@@ -107,6 +119,14 @@ namespace CityMcp
             o["bounds"] = new JObject { ["min"] = new JArray(Fmt.R(min.x), Fmt.R(min.y)), ["max"] = new JArray(Fmt.R(max.x), Fmt.R(max.y)) };
             if (shape == "circle") { o["centre"] = new JArray(Fmt.R(centre.x), Fmt.R(centre.y)); o["radius"] = Fmt.R(radius); }
             else o["outline"] = new JArray(points.Select(p => new JArray(Fmt.R(p.x), Fmt.R(p.y))));
+            if (parts != null)
+            {
+                o["parts"] = new JArray(parts.Select((p, i) => new JObject
+                {
+                    ["n"] = i + 1, ["area_m2"] = Mathf.Round(math.abs(Shape.Area(p))), ["outline"] = new JArray(p.Select(q => new JArray(Fmt.R(q.x), Fmt.R(q.y)))),
+                }));
+                o["parts_note"] = "the mod split this selection into numbered parts, shown on the map. For a big build, propose_plan names parts by number; a small job is built directly in the selection";
+            }
             return o;
         }
     }
@@ -141,6 +161,9 @@ namespace CityMcp
 
         /// <summary>Outline being drawn now, or null.</summary>
         public List<float2> Preview { get; private set; }
+        /// <summary>How the outline being drawn would be split, or null.</summary>
+        public List<List<float2>> PreviewParts { get; private set; }
+        private int m_Frames;
         public override string toolID => "CityMcp Selection";
         public override PrefabBase GetPrefab() => null;
         public override bool TrySetPrefab(PrefabBase prefab) => false;
@@ -164,6 +187,7 @@ namespace CityMcp
             m_Mode = mode;
             m_Drag = false;
             Preview = null;
+            PreviewParts = null;
             requireAreas = mode == "district" ? AreaTypeMask.Districts | AreaTypeMask.OverlayDistricts : AreaTypeMask.None;
             m_ToolSystem.activeTool = this;
             Chat.SetPicking(mode);
@@ -176,6 +200,7 @@ namespace CityMcp
             base.OnStopRunning();
             m_Drag = false;
             Preview = null;
+            PreviewParts = null;
             m_Path.Clear();
             Chat.SetPicking("");
         }
@@ -239,11 +264,15 @@ namespace CityMcp
                     if (math.distance(m_Path[m_Path.Count - 1], at) >= 4f && m_Path.Count < 4000) m_Path.Add(at);
                     Preview = m_Path;
                 }
+                // The split shows while dragging; a drawn outline is split from a simpler copy, every few frames.
+                if (m_Mode != "freeform") PreviewParts = Split.Divide(Preview, m_Mode).parts;
+                else if (++m_Frames % 10 == 0 && m_Path.Count >= 3) PreviewParts = Split.Divide(Shape.Simplify(m_Path, 4f, 64), m_Mode).parts;
             }
             if (!applyAction.WasReleasedThisFrame()) return deps;
             m_Drag = false;
             var drawn = Preview;
             Preview = null;
+            PreviewParts = null;
             if (drawn == null || drawn.Count < 3 || math.abs(Shape.Area(drawn)) < 64f) return deps; // smaller than one zone cell
             var s = new Selection { shape = m_Mode, points = m_Mode == "freeform" ? Shape.Simplify(drawn, 2f, 64) : drawn };
             if (m_Mode == "circle") { s.centre = m_Start; s.radius = math.distance(m_Start, drawn[0]); }
@@ -311,11 +340,20 @@ namespace CityMcp
             float3 first = At(p[0]), last = first;
             for (int i = step; i < p.Count; i += step) { var q = At(p[i]); Line(last, q); last = q; }
             Line(last, first);
+            // The numbered parts of a split build, thinner than the edge; a plan draws its own areas instead.
+            var parts = m_Tool.Preview != null ? m_Tool.PreviewParts : Selection.Current?.parts;
+            if (parts != null && !Plans.Exists)
+                for (int k = 0; k < parts.Count; k++)
+                {
+                    var q = parts[k];
+                    for (int i = 0, j = q.Count - 1; i < q.Count; j = i++) Line(At(q[j]), At(q[i]), 1.5f);
+                    PlanOverlaySystem.Number(k + 1, Split.Centre(q), (a, b) => Line(At(a), At(b), 2f));
+                }
 
-            void Line(float3 a, float3 b)
+            void Line(float3 a, float3 b, float width = 3f)
             {
                 if (math.distancesq(a.xz, b.xz) > 0.01f)
-                    buffer.DrawLine(color, color, 0f, OverlayRenderSystem.StyleFlags.Projected, new Line3.Segment(a, b), 3f, new float2(1f, 1f));
+                    buffer.DrawLine(color, color, 0f, OverlayRenderSystem.StyleFlags.Projected, new Line3.Segment(a, b), width, new float2(1f, 1f));
             }
         }
     }

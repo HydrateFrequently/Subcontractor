@@ -318,7 +318,8 @@ try:
     s = cmd("show"); p = s["plan"]
     ok("propose_plan stores the plan and builds nothing", not e and "3 areas" in r["stored"] and p["state"] == "proposed" and p["total"] == 2400 and p["demolish"] == 1 and [a["purpose"] for a in p["areas"]] == ["homes", "shops", "park"] and not s["busy"], (r, p))
     e, r = tool(g, "propose_plan", summary="x", areas=[{"outline": [[0, 0], [1, 1]], "purpose": "a", "brief": "b"}]); ok("an outline needs three points", e and "outline" in r and cmd("show")["plan"]["total"] == 2400, r)
-    e, r = tool(g, "propose_plan", summary="x", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}] * 7); ok("at most six areas", e and "At most 6" in r, r)
+    e, r = tool(g, "propose_plan", summary="x", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}] * 13); ok("at most twelve areas", e and "At most 12" in r, r)
+    e, r = tool(g, "propose_plan", summary="x", areas=[{"parts": [1], "purpose": "a", "brief": "b"}]); ok("without numbered parts in the selection, parts are refused", e and "no numbered parts" in r, r)
     cmd("plan remove 3"); ok("an area can be removed before building", [a["state"] for a in cmd("show")["plan"]["areas"]] == ["waiting", "waiting", "removed"] and cmd("show")["plan"]["total"] == 2300)
     cmd("plan next"); m = g.call("/chat/next")
     ok("Build next: the main roads, then area 1 to a fresh helper with the helpers' model", m.get("type") == "prompt" and m.get("helper") is True and m.get("area") == 1 and m.get("model") == "sonnet" and m.get("effort") == "medium" and "past" not in m and "agent" not in m, m)
@@ -340,7 +341,14 @@ try:
     ok("main roads that fail go once to the planner to mend", m.get("helper") is False and "road 2 is in the way" in m.get("text", ""), m); g.event("done"); m = g.call("/chat/next")
     ok("then the areas follow", m.get("helper") is True and m.get("area") == 1, m); cmd("stop"); g.event("error", "Stopped."); s = until(lambda s: s["plan"]["state"] == "paused")
     ok("Stop pauses the plan and keeps it", s["plan"]["areas"][0]["state"] == "stopped" and "Continue" in s["plan"]["note"], s["plan"])
-    cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None); cmd("plan roadsok")
+    cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None); cmd("plan roadsok"); cmd("plan parts")
+    e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [3], "purpose": "shops", "brief": "a street"}, {"parts": [1, 2], "purpose": "homes", "brief": "a grid"}]); p = cmd("show")["plan"]
+    ok("areas named by the selection's parts keep the parts' numbers; joined parts take the lowest", not e and [(a["n"], a["purpose"]) for a in p["areas"]] == [(3, "shops"), (1, "homes")], (r, p))
+    cmd("plan remove 3"); ok("Remove works on the same numbers", [a["state"] for a in cmd("show")["plan"]["areas"]] == ["removed", "waiting"]); cmd("plan end")
+    e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [1], "purpose": "a", "brief": "b"}, {"parts": [1, 2], "purpose": "c", "brief": "d"}]); ok("a part in two areas is refused", e and "Part 1 is in two areas" in r, r)
+    e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [9], "purpose": "a", "brief": "b"}]); ok("a part that does not exist is refused", e and "no part 9" in r, r)
+    e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [1], "purpose": "a", "brief": "b"}, {"outline": sq(0, 0), "purpose": "c", "brief": "d"}]); ok("with parts, every area names parts", e and "give parts" in r, r)
+    ok("nothing of these was stored", cmd("show")["plan"] is None)
     m = g.call("/chat/next"); ok("Stop reaches the app", m.get("type") == "stop", m)
     for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
     # ---- another program on the port
