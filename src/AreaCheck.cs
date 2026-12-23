@@ -35,7 +35,7 @@ namespace CityMcp
         public string Run(EntityQuery definitions, EntityQuery temps)
         {
             float2? at = null;
-            bool seen = false;
+            bool seen = false, gone = false;
             bool stamp = m_Op.kind == OpKind.Object && m_EM.HasComponent<AssetStampData>(m_Op.prefab); // its roads must be inside too
             if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || m_Op.kind == OpKind.Courses || stamp)
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
@@ -85,18 +85,23 @@ namespace CityMcp
                         if (!building && Has<Owner>(e) && !(m_Op.kind == OpKind.Bulldoze && m_Op.entities.Contains(t.m_Original))) continue; // parts of something else; extensions that were asked for count
                         seen = true;
                         at = Footprint(e, building || m_Op.kind == OpKind.Bulldoze ? kSlack : kCleared);
+                        gone = at != null && building && m_Op.kind != OpKind.Bulldoze;
                         continue;
                     }
                     bool mine = m_Op.kind == OpKind.Move ? t.m_Original == m_Op.target
                         : (m_Op.kind == OpKind.Object || m_Op.kind == OpKind.Upgrade) && (t.m_Flags & TempFlags.Create) != 0 && (Get<PrefabRef>(e).m_Prefab == m_Op.prefab || m_Op.kind == OpKind.Object && !Has<Owner>(e)); // the game may choose a variant
                     if (mine) { seen = true; at = Footprint(e, kSlack); }
                 }
+            if (at != null && gone && m_Edge > 0f) return Outside(at.Value);
             if (at != null) return m_Edge > 0f
                 ? $"OutsideYourArea at {at.Value.x:0},{at.Value.y:0}: only your area of the plan is yours. A road may cross its edge only to end on an existing junction, road or road end up to {m_Edge:0} m past it."
                 : $"OutsideSelectedArea at {at.Value.x:0},{at.Value.y:0}: the player wants changes only inside the selected area";
             // Nothing recognised: refuse, because the place of the change is not known.
             return seen ? null : m_Edge > 0f ? "OutsideYourArea: the place of this change could not be checked against your area of the plan" : "OutsideSelectedArea: the place of this change could not be checked against the selected area";
         }
+
+        /// <summary>A helper's road would demolish a building outside its area, such as in the strip where it may join a road. Nothing was built.</summary>
+        internal static string Outside(float2 at) => Plans.ZonedOutside(at.x, at.y);
 
         /// <summary>Every part of the road outside the area is within m_Edge of it and of an end that joins a road that exists already.</summary>
         private bool Joins(NetCourse c)

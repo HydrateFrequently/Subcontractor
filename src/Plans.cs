@@ -86,6 +86,8 @@ namespace CityMcp
             /// <summary>The Claude plan's limit was reached: the pause text.</summary>
             public string limited;
             public int approved, spent;
+            /// <summary>Zoned buildings that the plan's roads replaced (the owner: allowed without asking, but the player is told how many).</summary>
+            public int zonedGone;
             public bool all, stopping, started;
             /// <summary>A highway piece needs the player: nothing is built on it until they press Continue.</summary>
             public bool held;
@@ -450,6 +452,11 @@ namespace CityMcp
         }
 
         private static int Total(Plan p) => p.roadsCost + p.areas.Where(x => x.state != "removed").Sum(x => x.cost);
+        /// <summary>A helper's road would demolish a building outside its own area (AreaCheck in the game). Nothing was built.</summary>
+        public static string ZonedOutside(double x, double z) => $"OutsideYourArea at {x:0},{z:0}: this road would demolish a building outside your area. Roads may replace zoned buildings only inside your own area of the plan: end the road before it, or go round it.";
+
+        private static string Replaced(Plan p) => p.zonedGone == 0 ? "" : $" Its roads replaced {p.zonedGone} zoned building{(p.zonedGone == 1 ? "" : "s")}.";
+
         /// <summary>How much more Continue approves when the approved cost is used up.</summary>
         private static int More(Plan p) => Math.Max(1000, p.approved / 5);
         private static string OverText(Plan p) => $"The plan has used {p.spent} of the {p.approved} approved. Continue approves {More(p)} more.";
@@ -760,7 +767,7 @@ namespace CityMcp
             if (needs.Count > 0) { Pause(p, $"All areas ran. Area{(needs.Count > 1 ? "s" : "")} {string.Join(", ", needs.Select(x => x.n))} need{(needs.Count > 1 ? "" : "s")} you: see the list. Continue tries the stopped ones again, Undo takes one back."); return; }
             p.state = "done";
             Undo.Keep = null;
-            Chat.Note($"The plan is built: {p.areas.Count(x => x.state == "done")} of {p.areas.Count(x => x.state != "removed")} areas, {p.spent} in city money.", "cost");
+            Chat.Note($"The plan is built: {p.areas.Count(x => x.state == "done")} of {p.areas.Count(x => x.state != "removed")} areas, {p.spent} in city money." + Replaced(p), "cost");
             Chat.PlanBusy(false);
             Chat.Touch();
         }
@@ -1030,7 +1037,7 @@ namespace CityMcp
         }
 
         /// <summary>A change was applied (on the main thread): its cost and what it made.</summary>
-        public static void Applied(object job, int cost, IEnumerable<string> created)
+        public static void Applied(object job, int cost, IEnumerable<string> created, int zonedGone = 0)
         {
             if (!(job is Job j)) return; // not a change of the plan
             lock (s_Lock)
@@ -1038,6 +1045,7 @@ namespace CityMcp
                 var p = j.plan;
                 if (p != s_Plan || p.state != "roads" && p.state != "building") return;
                 p.spent += Math.Max(0, cost);
+                p.zonedGone += Math.Max(0, zonedGone);
                 foreach (var c in created) { p.made.Add(c); if (j.area == null) p.roadIds.Add(c); }
                 if (p.spent > p.approved) p.over = true;
             }
@@ -1163,7 +1171,7 @@ namespace CityMcp
             Undo.Keep = null;
             if (s_Plan == p) s_Plan = null;
             Chat.PlanBusy(false);
-            if (why != null) Chat.Note(why, "cost");
+            if (why != null || p.zonedGone > 0) Chat.Note(((why ?? "The plan ended.") + Replaced(p)).Trim(), "cost");
             Chat.Touch();
         }
 
@@ -1182,7 +1190,7 @@ namespace CityMcp
                 if (p == null) return null;
                 return new
                 {
-                    p.id, p.state, note = p.note, total = Total(p), p.spent, p.approved, over = p.over, roads = p.roads.Count, roadsBuilt = p.roadsBuilt,
+                    p.id, p.state, note = p.note, total = Total(p), p.spent, p.approved, over = p.over, zoned_buildings_replaced = p.zonedGone, roads = p.roads.Count, roadsBuilt = p.roadsBuilt,
                     demolish = p.demolish.Count, running = s_Jobs.Count,
                     areas = p.areas.Select(x => new { x.n, x.highway, x.purpose, x.cost, x.state, x.note, x.action }).ToArray(),
                 };

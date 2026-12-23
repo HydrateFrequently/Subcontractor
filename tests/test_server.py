@@ -416,9 +416,12 @@ try:
     first, then = min(lost, 2), max(lost, 2)  # the area that ran out of money and area 2 touch: the lower number first
     cmd("plan all"); ms = nexts(2); areas = sorted(m.get("area") for m in ms); jobs = {m.get("area"): m.get("job") for m in ms}
     ok("Continue approves more, says how much, in number order: the first waiting area and stopped area 4, while the area beside it waits", areas == sorted([first, 4]) and cmd("show")["plan"]["approved"] > 1600 and any("Approved 1000 more" in x["text"] for x in cmd("show")["messages"][-4:]), ms)
-    e0, _ = tool(g, "build_grid", jobs[first], id=f"{first}:x"); g.event("jobend", job=jobs[first], how="done"); m3 = g.call("/chat/next")
-    ok("then the other fills in beside the finished ones", m3.get("area") == then, m3); e, r = tool(g, "build_grid", m3["job"], id=f"{then}:x"); e = e or e0; g.event("jobend", job=m3["job"], how="done"); g.event("jobend", job=jobs[4], how="done")
+    e0, _ = tool(g, "build_grid", jobs[first], id=f"{first}:x", zoned=2); g.event("jobend", job=jobs[first], how="done"); m3 = g.call("/chat/next")
+    ok("then the other fills in beside the finished ones", m3.get("area") == then, m3)
+    eo, ro = tool(g, "build_grid", m3["job"], id=f"{then}:out", outside=True); ok("a helper's road that would demolish a building outside its area is refused, and says why", eo and "demolish a building outside your area" in ro and "end the road before it" in ro, ro)
+    e, r = tool(g, "build_grid", m3["job"], id=f"{then}:x", zoned=1); e = e or e0; g.event("jobend", job=m3["job"], how="done"); g.event("jobend", job=jobs[4], how="done")
     s = until(lambda s: s["plan"]["state"] == "done"); ok("then the plan is built", not e and [a["state"] for a in s["plan"]["areas"]] == ["done"] * 4 and not s["busy"], s["plan"])
+    ok("and the player is told how many zoned buildings its roads replaced", s["plan"].get("zoned_buildings_replaced") == 3 and any("replaced 3 zoned buildings" in x["text"] for x in s["messages"][-4:]), (s["plan"].get("zoned_buildings_replaced"), [x["text"] for x in s["messages"][-4:]]))
     # undo per area, also when areas were built in between each other
     before = cmd("show")["laid"].split(","); cmd("plan undo 1"); s = until(lambda s: s["plan"]["areas"][0]["state"] == "undone"); after = s["laid"].split(",")
     ok("undo of area 1 takes back only its own builds, built in between those of 3 and 4", not any(x.startswith("1:") for x in after) and [x for x in before if not x.startswith("1:")] == after, (len(before), len(after)))

@@ -130,6 +130,8 @@ namespace CityMcp
         private BuildOp m_Op;
         private BuildResult m_Result;
         private Restore m_Restore;
+        /// <summary>Zoned buildings that the change being applied removes, for the plan's count.</summary>
+        private int m_Zoned;
         private Phase m_Phase;
         private readonly Turns m_Turns = new Turns();
         private ToolBaseSystem m_Player;
@@ -494,6 +496,21 @@ namespace CityMcp
             if (errors.Count > 0) r.errors = new List<string>(errors);
             if (warnings.Count > 0) r.warnings = new List<string>(warnings);
             m_Restore = r.ok && !m_Op.dryRun && m_Op.undo != null ? new Restore(m_Op, m_TempQuery) : null;
+            m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
+        }
+
+        /// <summary>Zoned buildings in the preview that go away: a road over them replaces them (allowed, but the plan tells the player how many).</summary>
+        private int ZonedGone()
+        {
+            int n = 0;
+            using (var all = m_TempQuery.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                {
+                    if (!EntityManager.HasComponent<Building>(e) || !EntityManager.HasComponent<Temp>(e) || !EntityManager.HasComponent<PrefabRef>(e)) continue;
+                    if ((EntityManager.GetComponentData<Temp>(e).m_Flags & TempFlags.Delete) == 0) continue;
+                    if (EntityManager.HasComponent<SpawnableBuildingData>(EntityManager.GetComponentData<PrefabRef>(e).m_Prefab)) n++;
+                }
+            return n;
         }
 
         private void Collect()
@@ -524,7 +541,8 @@ namespace CityMcp
                 int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
                 (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
             }
-            if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList());
+            if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
+            m_Zoned = 0;
         }
 
         private JobHandle Emit(BuildOp op)
