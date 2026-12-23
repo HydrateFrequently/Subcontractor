@@ -17,6 +17,7 @@ namespace CityMcp
         protected override void OnCreate()
         {
             base.OnCreate();
+            PlanGame.Init();
             Chat.Contents = () => MainThreadSystem.InCity ? Tools.SelectionContents() : null;
             Chat.Catalog = () => { if (MainThreadSystem.InCity) City.Warm(); return null; }; // no list up front: the agent searches (saves ~8k tokens per new chat)
             if (Config.Problem != null) Chat.Note(Config.Problem); // a typo in config.json: say so, and not only in the log
@@ -30,6 +31,8 @@ namespace CityMcp
             AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
             AddBinding(new TriggerBinding("cityMcp", "clear", Chat.Clear));
             AddBinding(new TriggerBinding<string>("cityMcp", "select", m => World.GetOrCreateSystemManaged<SelectToolSystem>().Begin(m)));
+            AddBinding(new TriggerBinding<string>("cityMcp", "plan", PlanButton));
+            AddBinding(new TriggerBinding<string>("cityMcp", "helpers", Models.ChooseHelper));
             AddBinding(new TriggerBinding("cityMcp", "selectDone", () => World.GetOrCreateSystemManaged<SelectToolSystem>().Close()));
             AddBinding(new TriggerBinding("cityMcp", "history", Chat.LoadOld));
             AddBinding(new TriggerBinding<string>("cityMcp", "unqueue", Chat.Unqueue));
@@ -54,6 +57,15 @@ namespace CityMcp
         }
 
         private static void Send(string text) => TrySend(text);
+
+        /// <summary>The plan list's buttons: all, next, end, undo, remove:N.</summary>
+        private static void PlanButton(string what)
+        {
+            if (what == "all" || what == "next") Plans.Build(what == "all");
+            else if (what == "end") Plans.Drop();
+            else if (what == "undo") Plans.UndoLast();
+            else if (what != null && what.StartsWith("remove:") && int.TryParse(what.Substring(7), out int n)) Plans.Remove(n);
+        }
 
         /// <summary>Each city can have its own instructions. The game keeps this id in all saves of a city.</summary>
         private static void TellCity()

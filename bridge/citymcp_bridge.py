@@ -534,7 +534,8 @@ def expired(session, ended, now, agent, minutes=60):
 
 
 class Job:
-    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5):
+    def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False):
+        self.helper = helper is True  # one area of a split build: a fresh conversation that leaves the planner's alone
         self.cache = 60 if cache == 60 else 5  # minutes in the prompt cache (config.json cacheMinutes); Claude Code takes 5m or 1h
         self.by = by if by == "codex" else "claude"
         self.text, self.shown = text, shown or text
@@ -711,8 +712,8 @@ class Agent:
         self.codex = part("codex").Codex(types.SimpleNamespace(**globals()), codex, self) if codex else None
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5):
-        job = Job(text, shown, chat, past, prefabs, model, rules, agent, by, effort, cache)
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False):
+        job = Job(text, shown, chat, past, prefabs, model, rules, agent, by, effort, cache, helper)
         with self.lock:
             self.open.append(job)
         self.jobs.put(job)
@@ -805,6 +806,8 @@ class Agent:
             cmd += ["--model", job.model or self.args.model]
         if job.effort:
             cmd += ["--effort", job.effort]
+        if job.helper:
+            return self.helper(job, cmd)
         if (job.chat, job.agent) != self.chat:
             self.chat, self.session = (job.chat, job.agent), None  # the game was restarted, another chat was loaded, or another agent was chosen
         if expired(self.session, self.ended, time.monotonic(), job.agent, job.cache):
@@ -868,6 +871,48 @@ class Agent:
                     why = f"The chosen conversation could not be opened. Choose another agent. Claude Code said: {why}"
                 self.game.event("error", why)
 
+    def helper(self, job, cmd):
+        """One area of a split build: always a fresh conversation, with the same system prompt and tools for every helper so that they share the cache.
+        The planner's conversation, lists, cost total and timer stay as they are."""
+        fresh = standing("", job.rules) + f"[New message:]\n{job.text}"
+        job.started = job.over = False
+        self.doing = ""
+        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+            with self.lock:
+                if job.stopped:
+                    p = None
+                else:
+                    self.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name, env=dict(AGENT_ENV, CLAUDE_CODE_PROMPT_CACHE_TTL="5m"),
+                                                     start_new_session=True, **HIDDEN)
+            if not p:
+                return self.game.event("error", "Stopped.")
+            try:
+                why = self.talk(p, job, fresh)
+            finally:
+                job.over = True
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+                self.end(p)
+                p.wait()
+                with self.lock:
+                    self.proc = None
+            self.pay()
+            if job.stopped:
+                self.game.event("error", "Stopped.")
+            elif why is None:
+                self.game.event("done")
+            else:
+                err.seek(0)
+                self.game.event("error", why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}.")
+
+    def bill(self, total):
+        """A helper's own conversation: its whole total is new."""
+        if type(total) in (int, float) and math.isfinite(total) and total > 0:
+            with self.paying:
+                self.bills.append({"usd": float(total), "id": secrets.token_hex(8)})
+
     def talk(self, p, job, prompt):
         """Returns None when Claude finished, else the reason or an empty string."""
         game, gate, out = self.game, threading.Lock(), Reply(self)
@@ -913,10 +958,12 @@ class Agent:
                 threading.Thread(target=answer, args=(m,), daemon=True).start()
             elif kind == "system" and m.get("subtype") == "init":
                 job.started = True
+                if job.helper:
+                    continue
                 self.session = m.get("session_id") or self.session  # now already, so a stopped prompt is remembered
                 if type(m.get("model")) is str:
                     game.event("model", m["model"], choice=job.model or "")
-            elif kind == "system" and m.get("subtype") == "compact_boundary":
+            elif kind == "system" and m.get("subtype") == "compact_boundary" and not job.helper:
                 job.forgot, self.known, self.rules = True, None, ""
             elif kind == "rate_limit_event":
                 lim = plan_limits(m)
@@ -936,6 +983,12 @@ class Agent:
                     game.event("status", self.doing)
             elif kind == "result":
                 game.event("tokens", **dict(zip(("input", "output", "cached"), job.tokens.totals())))  # the last numbers, also when they came quickly
+                if job.helper:
+                    self.bill(m.get("total_cost_usd"))
+                    why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None
+                    with gate:
+                        p.stdin.close()
+                    continue
                 self.session = m.get("session_id") or self.session
                 self.ended = time.monotonic()
                 if self.session and job.tokens.last() > FRESH:
@@ -1277,7 +1330,7 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"))
+            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True)
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window

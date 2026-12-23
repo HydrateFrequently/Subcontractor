@@ -160,6 +160,23 @@ namespace CityMcp
             return new { now, list };
         }
 
+        /// <summary>Helpers of a split build (Plans): Claude Code through the app only. Sonnet until the game test shows Haiku copes.</summary>
+        public static readonly string[] Helpers = { "haiku", "sonnet", "opus" };
+        public static bool HelpersOffered => Direct.By == "" && !Agents.Codex;
+        public static string Helper => !HelpersOffered ? "" : Helpers.Contains(Mod.config.helperModel) ? Mod.config.helperModel : "sonnet";
+        /// <summary>Medium for every helper: all three take the effort levels.</summary>
+        public static string HelperEffort => HelpersOffered ? "medium" : "";
+
+        public static void ChooseHelper(string line)
+        {
+            if (!HelpersOffered || !Helpers.Contains(line)) return;
+            Mod.config.helperModel = line;
+            Mod.config.Save();
+            Chat.Touch();
+        }
+
+        public static object HelperSnapshot() => HelpersOffered ? new { now = Helper, list = Helpers.Select(h => new { line = h, name = char.ToUpperInvariant(h[0]) + h.Substring(1) }).ToArray() } : null;
+
         private static int Version(string major, string minor) => int.Parse(major) * 100 + (minor == "" ? 0 : int.Parse(minor));
 
         /// <summary>For the window. used is empty until it is known.</summary>

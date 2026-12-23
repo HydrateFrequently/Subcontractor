@@ -234,6 +234,8 @@ namespace CityMcp
         {
             base.OnGamePreload(purpose, mode);
             Undo.Clear();
+            Plans.CityChanged();
+            PlanGame.Loaded();
             Reborn.Clear();
             Saves.Forget();
             Crowd.Forget();
@@ -466,7 +468,7 @@ namespace CityMcp
             var limit = Selection.Limit;
             if (limit != null && !m_TempQuery.IsEmptyIgnoreFilter)
             {
-                var outside = new AreaCheck(EntityManager, limit, m_Op).Run(m_DefinitionQuery, m_TempQuery);
+                var outside = new AreaCheck(EntityManager, limit, m_Op, Plans.Limit != null ? PlanGame.Edge : 0f).Run(m_DefinitionQuery, m_TempQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
             }
             string office = Office.Touched(EntityManager, m_TempQuery, m_Op.kind == OpKind.Move); // also when a road would go through it
@@ -506,6 +508,7 @@ namespace CityMcp
                 int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
                 (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
             }
+            if (!m_Op.dryRun) Plans.Applied(m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList());
         }
 
         private JobHandle Emit(BuildOp op)

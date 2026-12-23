@@ -130,6 +130,32 @@ namespace CityMcp
             Started?.Invoke(sent);
         }
 
+        /// <summary>
+        /// One job of a split build (Plans): a fresh helper conversation with the Helpers model, or (planner) the planner's model mending something.
+        /// Same contract, so no protesters and no office check; the token count goes on from the plan's start. Waits for the last prompt to close.
+        /// </summary>
+        public static void SendHelper(string shown, string text, int area, bool planner = false)
+        {
+            for (int i = 0; i < 100; i++) { lock (s_Lock) if (!s_Busy && !s_Ending) break; Thread.Sleep(50); }
+            lock (s_Lock)
+            {
+                if (s_Busy || s_Ending || !Connected) { Add("error", "The plan could not go on: the agent is busy or the app is not connected."); Changed(); Task.Run(() => Plans.Ended("error: not sent")); return; }
+                if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
+                Add("cost", shown);
+                Usage.NextPart();
+                s_Busy = true;
+                s_Status = "Thinking";
+                var o = new JObject { ["type"] = "prompt", ["text"] = text, ["chat"] = s_Id, ["helper"] = !planner, ["area"] = area, ["cache"] = Direct.CacheMinutes };
+                if (planner) { o["fresh"] = false; if (Models.App != "") o["model"] = Models.App; if (Models.AppEffort != "") o["effort"] = Models.AppEffort; }
+                else { if (Models.Helper != "") o["model"] = Models.Helper; if (Models.HelperEffort != "") o["effort"] = Models.HelperEffort; }
+                if (Agents.Chosen != "" && planner) o["agent"] = Agents.Chosen;
+                string rules = Rules.Text();
+                if (rules != "") o["rules"] = rules;
+                Push(o);
+            }
+            Started?.Invoke(new JObject { ["type"] = "prompt", ["text"] = shown, ["helper"] = !planner });
+        }
+
         /// <summary>The end of the conversation as plain text. Much shorter than what Claude Code keeps, which has every tool result.</summary>
         private static string Past()
         {
@@ -253,6 +279,7 @@ namespace CityMcp
             }
             Pairing.EndWork(bridge);
             if (reply != null) Ended?.Invoke("disconnected", reply);
+            Plans.Ended("disconnected");
         }
 
         private static void Push(JObject o) { if (s_Out.Count >= MaxOut) s_Out.Dequeue(); s_Out.Enqueue(o); Monitor.PulseAll(s_Lock); Changed(); }
@@ -335,6 +362,7 @@ namespace CityMcp
             {
                 if (ended) Pairing.EndWork(life);
                 if (how != null) Ended?.Invoke(how, reply);
+                if (how != null) Plans.Ended(how);
             }
             finally { if (ended) lock (s_Lock) s_Ending = false; }
         }
@@ -362,7 +390,7 @@ namespace CityMcp
         public static string Snapshot(bool connected, bool all)
         {
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
+                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan = Plans.Snapshot(), helpers = Models.HelperSnapshot(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
         }
     }
 }

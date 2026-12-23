@@ -20,7 +20,10 @@ namespace CityMcp
         private static readonly List<Window> s_Limits = new List<Window>();
 
         /// <summary>A new prompt starts: its count starts at 0, the session's goes on.</summary>
-        public static void Start() { lock (s_Lock) s_Prompt.Clear(); }
+        public static void Start() { lock (s_Lock) { s_Prompt.Clear(); s_Part = 0; } }
+        private static int s_Part;
+        /// <summary>A split build's next helper: its count starts at 0 in the app, so it is a part of its own and the prompt's total adds them up.</summary>
+        public static void NextPart() { lock (s_Lock) s_Part++; }
 
         /// <summary>
         /// The running totals of one answer, or of a whole prompt when the bridge counts. input: all tokens sent, cached or not. Only growth is added to the session.
@@ -42,7 +45,11 @@ namespace CityMcp
         public static void Tokens(JObject e)
         {
             if (e["input"]?.Type == JTokenType.Integer && e["output"]?.Type == JTokenType.Integer)
-                Set("bridge", Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
+            {
+                int part; lock (s_Lock) part = s_Part;
+                Set(part == 0 ? "bridge" : "bridge" + part, Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
+                Plans.Tokens(Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
+            }
         }
 
         private static long Clamp(JToken t) { try { return (long)t; } catch (OverflowException) { return -1; } }

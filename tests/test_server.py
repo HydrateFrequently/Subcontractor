@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 19)
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 21)
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
@@ -310,6 +310,38 @@ try:
     ok("before the office unlocks, prompts wait", not s["busy"] and [q["text"] for q in s["queue"]] == ["locked"] and s["office"].startswith("No AI contracts yet: the Subcontracting Office unlocks with the Administration tab") and "Reads still work." in s["office"], s)
     e, r = tool(g, "paint"); ok("and outside programs can look but not change the city", e and "can look at the city but not change it" in str(r) and not tool(g, "get_city")[0] and tool(g, "paint", dry_run=True) == (False, "painted"), r)
     s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
+    # ---- split build: the planner proposes, the mod builds the main roads, helpers fill in the areas one at a time
+    cmd("plan city one"); cmd("plan roadsok"); signed0 = cmd("show")["signed"]
+    sq = lambda x, y, w=300: [[x, y], [x + w, y], [x + w, y + w], [x, y + w]]
+    e, r = tool(g, "propose_plan", summary="a suburb", main_roads=[{"prefab": "Road", "points": []}], main_roads_cost=500, demolish=["9:1"],
+                areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid", "zone": "Residential", "prefabs": ["Small Road"], "cost": 1000}, {"outline": sq(300, 0), "purpose": "shops", "brief": "a street", "cost": 800}, {"outline": sq(600, 0), "purpose": "park", "brief": "trees", "cost": 100}])
+    s = cmd("show"); p = s["plan"]
+    ok("propose_plan stores the plan and builds nothing", not e and "3 areas" in r["stored"] and p["state"] == "proposed" and p["total"] == 2400 and p["demolish"] == 1 and [a["purpose"] for a in p["areas"]] == ["homes", "shops", "park"] and not s["busy"], (r, p))
+    e, r = tool(g, "propose_plan", summary="x", areas=[{"outline": [[0, 0], [1, 1]], "purpose": "a", "brief": "b"}]); ok("an outline needs three points", e and "outline" in r and cmd("show")["plan"]["total"] == 2400, r)
+    e, r = tool(g, "propose_plan", summary="x", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}] * 7); ok("at most six areas", e and "At most 6" in r, r)
+    cmd("plan remove 3"); ok("an area can be removed before building", [a["state"] for a in cmd("show")["plan"]["areas"]] == ["waiting", "waiting", "removed"] and cmd("show")["plan"]["total"] == 2300)
+    cmd("plan next"); m = g.call("/chat/next")
+    ok("Build next: the main roads, then area 1 to a fresh helper with the helpers' model", m.get("type") == "prompt" and m.get("helper") is True and m.get("area") == 1 and m.get("model") == "sonnet" and m.get("effort") == "medium" and "past" not in m and "agent" not in m, m)
+    job = m.get("text", ""); ok("the helper gets only its job: outline, brief, zone, prefabs, the whole plan in a line, and the 8 m and 40 m rules", '"brief":"a grid"' in job and '"zone":"Residential"' in job and "Small Road" in job and '"whole_plan":"a suburb"' in job and "8 m" in job and "40 m" in job and "shops" not in job, job)
+    names = [t["name"] for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"Authorization": "Bearer " + g.token})[1]["result"]["tools"]]
+    ok("a helper sees only the building tools", "build_road" in names and "propose_plan" not in names and "paint" not in names and "undo_last" not in names, names)
+    ok("and cannot use others", tool(g, "paint")[0] and tool(g, "propose_plan", summary="x", areas=[])[0])
+    e1, r1 = tool(g, "bulldoze", ids=["5:1"]); cmd("plan made 7:1 300"); e2, _ = tool(g, "bulldoze", ids=["7:1"]); e3, _ = tool(g, "bulldoze", ids=["9:1"])
+    ok("a helper demolishes only what this plan built or what the plan lists", e1 and "not on its demolition list" in r1 and not e2 and not e3, r1)
+    s = cmd("show"); ok("the area shows as building, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "building" and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
+    g.event("done"); s = until(lambda s: s["plan"]["state"] == "paused")
+    ok("Build next stops after one area that passed the check", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "removed"] and not s["busy"], s["plan"])
+    cmd("plan checkfail"); cmd("plan all"); m = g.call("/chat/next"); ok("Build all goes on with area 2", m.get("area") == 2 and m.get("helper") is True, m); g.event("done")
+    m = g.call("/chat/next"); ok("a failed check goes once to the planner's model", m.get("helper") is False and m.get("area") == 2 and "stops 5 m" in m.get("text", "") and m.get("model") == "sonnet", m); g.event("done")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("then to the player, and the plan pauses", s["plan"]["areas"][1]["state"] == "failed" and "stops 5 m" in s["plan"]["note"] and s["signed"] == signed0 + 1, s["plan"])
+    cmd("plan checkok"); cmd("plan city two"); cmd("plan all"); s = cmd("show"); ok("a plan never goes on in another city", s["plan"] is None and "another city" in s["messages"][-1]["text"], s["messages"][-1])
+    cmd("plan city one"); cmd("plan roadsfail")
+    tool(g, "propose_plan", summary="b", main_roads=[{"prefab": "Road", "points": []}], areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid"}]); cmd("plan all"); m = g.call("/chat/next")
+    ok("main roads that fail go once to the planner to mend", m.get("helper") is False and "road 2 is in the way" in m.get("text", ""), m); g.event("done"); m = g.call("/chat/next")
+    ok("then the areas follow", m.get("helper") is True and m.get("area") == 1, m); cmd("stop"); g.event("error", "Stopped."); s = until(lambda s: s["plan"]["state"] == "paused")
+    ok("Stop pauses the plan and keeps it", s["plan"]["areas"][0]["state"] == "stopped" and "Continue" in s["plan"]["note"], s["plan"])
+    cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None); cmd("plan roadsok")
+    m = g.call("/chat/next"); ok("Stop reaches the app", m.get("type") == "stop", m)
     for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
     # ---- another program on the port
     g = pair(); heard = []
@@ -410,6 +442,12 @@ assert sys.stdin.read() == ""
         x = [asked(c) for c in ("show", "model opus", "model haiku", "model gpt", "model ")]; ok("the model from the window goes to Claude Code, in the same chat, and what runs is shown", x == [("sonnet", "sonnet", "Sonnet 5.6", True), ("opus", "opus", "Opus 5.6", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("sonnet", "sonnet", "Sonnet 5.6", True)], x)
         s = cmd("model opus"); ok("a new choice hides the old model; the app has no Default, none chosen is Sonnet", s["model"]["used"] == "" and [m["line"] for m in s["model"]["list"]] == ["fable", "opus", "sonnet", "haiku"], s["model"]); cmd("model ")
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"], s["messages"][-1]["text"])
+        cmd("send planner"); until(lambda s: not s["busy"]); cmd("helper haiku"); cmd("plan city one"); cmd("plan roadsok")
+        e, r = tool(g, "propose_plan", summary="s", areas=[{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[300, 0], [600, 0], [600, 300]], "purpose": "shops", "brief": "a street"}]); cmd("plan all")
+        s = until(lambda s: (s.get("plan") or {}).get("state") == "done", 20); m = [x["text"] for x in s["messages"] if x["role"] == "agent"][-2:]
+        ok("bridge: each area runs in a fresh conversation with the helpers' model and Medium effort", not e and len(m) == 2 and all("|-|Testville" in x and '"area":' in x for x in m) and (d / "asked").read_text().split("\n")[-3:-1] == ["haiku", "haiku"] and json.loads((d / "toolsarg").read_text())[3] == "medium", (s.get("plan"), m, (d / "asked").read_text()[-40:]))
+        ok("bridge: the window shows the areas as lines of their own", any(x["role"] == "cost" and x["text"] == "Area 1: homes" for x in s["messages"]) and any(x["role"] == "cost" and x["text"].startswith("The plan is built") for x in s["messages"]), s["messages"][-6:])
+        cmd("plan end"); cmd("send again"); s = until(lambda s: not s["busy"]); ok("bridge: the planner's own conversation goes on after the helpers", "|S1|" in s["messages"][-1]["text"], s["messages"][-1]["text"]); cmd("helper sonnet")
         def got(s, text): cmd("send " + text); until(lambda s: not s["busy"]); return (d / "got").read_text()
         A = {"road": ["Small Road|Two-Lane Road|32", "Alley|18"], "zone": ["Office Low"]}; B = {"road": ["Small Road|Two-Lane Road|32"], "zone": ["Office Low"], "building": ["Hospital01||1880000|23x10"]}
         cmd("prefabs " + json.dumps(A)); cmd("clear"); x = got(0, "a1"); ok("a new chat starts with the prefab list", x == "[From the game: all that can be built now, as name|title|cost|lot size]\nroad:\nSmall Road|Two-Lane Road|32\nAlley|18\nzone:\nOffice Low\n[New message:]\na1", x)

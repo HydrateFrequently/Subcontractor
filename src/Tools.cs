@@ -99,6 +99,10 @@ namespace CityMcp
             T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Find names with search_prefabs category road_service. get_entity shows what a segment or junction has now.",
                 "'service':{'type':'string','description':'prefab name'},'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, or node ids for traffic lights and stop signs. A node id with a crosswalk or turn ban means every road at that junction'},'remove':{'type':'boolean','description':'take it away, also crosswalks and traffic lights that the game placed by itself'},'at_node':{'type':'string','description':'crosswalks and turn bans: only at this end of the segments. Default both ends'},'side':{'type':'string','enum':['left','right','both','middle'],'description':'side of the road, seen from start_node to end_node'}," + Dry, "service ids", a => RoadServices.Run(a, Ids(a), Build)),
             T("do_steps", true, "Several building steps in one call, as one change that one undo_last takes back: roads, zoning, buildings, road services, upgrades. Each step is {tool, args} with the args of that tool. Done in order; stops at the first that fails.", "'steps':{'type':'array','minItems':1,'maxItems':40,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['" + string.Join("','", Batches.Steppable) + "']},'args':{'type':'object'}}}}," + Dry, "steps", a => Batches.Steps(a, Mcp.Find, Mcp.Known)),
+            T("propose_plan", false, "For a big build only (a suburb, a district, several purposes over hundreds of metres): store a plan instead of building. The player sees numbered outlines and builds it with one click; the mod then builds the main roads and gives each area to a helper agent that sees only that area, its brief and a 40 m margin. Builds nothing itself. Small jobs: build directly.",
+                "'summary':{'type':'string','description':'the whole plan in one or two sentences, given to every helper'},'main_roads':{'type':'array','maxItems':30,'items':{'type':'object'},'description':'roads that tie the areas together, each with the args of build_road (prefab, points); built first, in order, with their pipes and cables'},'main_roads_cost':{'type':'integer','description':'rough city cost of the main roads'},"
+                + "'areas':{'type':'array','minItems':1,'maxItems':6,'items':{'type':'object','properties':{'outline':{'type':'array','items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...], about 200 to 400 m across; areas may share borders but not overlap; keep main roads on the borders'},'purpose':{'type':'string','description':'one purpose, a few words'},'brief':{'type':'string','description':'what to build, concrete enough for a light model: street pattern, zoning, services, which main road ends to join'},'zone':{'type':'string','description':'zone prefab to use, if the area is zoned'},'prefabs':{'type':'array','items':{'type':'string'},'description':'exact names of roads, buildings and zones to use'},'cost':{'type':'integer','description':'rough city cost'}}}},"
+                + "'demolish':{'type':'array','items':{'type':'string'},'description':'ids of existing roads or buildings that the plan removes; the player approves them with the plan'}", "areas summary", a => Task.FromResult(Plans.Propose(a))),
             T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas. Several: one call with more.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'},'row_to':{'type':'array','items':{'type':'number'},'description':'trees and props: [x,z] where a row from x/z ends'},'spacing':{'type':'number','description':'metres between them in the row'}," + Batches.More("buildings") + Dry, "prefab", PlaceBuilding),
             T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
@@ -258,13 +262,14 @@ namespace CityMcp
             var sel = Fmt.B(a, "selection") ? Selection.Need().points : null;
             float2 c = default; float r = 0;
             Bounds2 box;
-            if (sel != null) { Shape.Bounds(sel, out var lo, out var hi); box = new Bounds2(lo, hi); }
+            float margin = a["margin"]?.Type == JTokenType.Float || a["margin"]?.Type == JTokenType.Integer ? (float)a["margin"] : 0f; // only from the mod: a split build's look-only margin
+            if (sel != null) { Shape.Bounds(sel, out var lo, out var hi); box = new Bounds2(lo - margin, hi + margin); }
             else box = Box(a, out c, out r);
-            bool Inside(float2 p) => sel != null ? Shape.Contains(sel, p) : math.distance(p, c) <= r;
+            bool Inside(float2 p) => sel != null ? margin > 0f ? Shape.Within(sel, p, margin) : Shape.Contains(sel, p) : math.distance(p, c) <= r;
             bool Touches(Bezier4x2 b)
             {
                 if (sel == null) return MathUtils.Distance(b, c, out _) <= r;
-                for (int i = 0; i <= 8; i++) if (Shape.Contains(sel, MathUtils.Position(b, i / 8f))) return true;
+                for (int i = 0; i <= 8; i++) if (Inside(MathUtils.Position(b, i / 8f))) return true;
                 return false;
             }
             int limit = Fmt.I(a, "limit", 60, 1, 500);
@@ -352,6 +357,9 @@ namespace CityMcp
 
         /// <summary>What is in the player's selection, sent with a prompt when the selection is new: the agent need not look first.
         /// A large area gets fewer rows (the counts of the rest stay).</summary>
+        /// <summary>A split build's area and its look-only margin, for its helper (while the area is the limit).</summary>
+        internal static object AreaContents(float margin) => QueryArea(new JObject { ["selection"] = true, ["limit"] = 40, ["margin"] = margin });
+
         public static object SelectionContents()
         {
             var sel = Selection.Current;

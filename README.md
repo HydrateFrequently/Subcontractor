@@ -110,6 +110,12 @@ The game has no checks for these, so the mod has its own:
 - Terrain: circles of up to 250 m radius, at most 100 m up or down per request, also for slopes, only on your own tiles. It is refused near roads and buildings unless you ask for it. It cannot be undone, except with the backup.
 - Water sources: up to 100 m radius and 30 m of height. The mod estimates the lake first, and refuses it when it would reach roads or buildings or run away. The estimate can be wrong.
 
+## Big builds in areas (in development, not released)
+For a big build, such as a suburb, the agent can propose a plan instead of building at once: main roads, and up to six numbered areas with one purpose each. The map shows their outlines, and the chat window lists them with their cost and anything to be demolished.
+**Build all** or **Build next** starts it. The mod builds the main roads, then a fresh helper conversation builds each area, one at a time. A helper sees only its area, its brief and a 40 m margin around it. The mod refuses its changes outside the area, except a road that runs up to 8 m past the edge to join an existing road end. It also refuses demolitions not listed in the plan, and pauses when the approved cost is used up.
+After each area the mod checks, without AI, that the roads are joined, the zoning is there, and new buildings have power and water. A failed check goes once to the planner's model, then to you.
+**Helpers** chooses the helpers' model: Haiku, Sonnet (the default) or Opus. Only with Claude Code through the app. **Undo area** takes back the newest area; **Stop** pauses the plan and **Continue** goes on. The whole plan counts as one contract.
+
 ## Undo
 The agent can take back its own latest changes, newest first, up to 100 since the city was loaded. Ask it to.
 What you changed after the agent stays as you made it. When the agent's road was joined with another one, or its type was changed since, undo refuses and says so.

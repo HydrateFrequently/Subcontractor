@@ -29,6 +29,8 @@ namespace CityMcp
         public sealed class Entry
         {
             internal string tool;
+            /// <summary>The area of a split build that made it, such as "plan 3 area 2", or null.</summary>
+            internal string tag;
             internal int city;
             internal bool listed;
             internal volatile bool open = true;
@@ -47,11 +49,15 @@ namespace CityMcp
 
         /// <summary>The entry of the tool call that runs now, or null. It follows awaits, but not into queued main-thread work.</summary>
         public static Entry Current => s_Current.Value;
+        /// <summary>Set while an area of a split build is being built: its tool calls carry it, and entries of the running plan are kept past the limit.</summary>
+        public static volatile string Tag;
+        /// <summary>Tags kept past the limit (the running plan's).</summary>
+        public static volatile string Keep;
 
         public static async Task<object> Track(string tool, Func<Task<object>> run)
         {
             Entry e;
-            lock (s_Lock) { e = new Entry { tool = tool, city = s_City }; s_Open++; }
+            lock (s_Lock) { e = new Entry { tool = tool, city = s_City, tag = Tag }; s_Open++; }
             s_Current.Value = e;
             try { return await run(); }
             finally { e.open = false; lock (s_Lock) s_Open--; }
@@ -63,7 +69,12 @@ namespace CityMcp
             if (e.listed) return true;
             e.listed = true;
             s_All.Add(e);
-            if (s_All.Count > kMax) s_All.RemoveAt(0);
+            if (s_All.Count > kMax)
+            {
+                string keep = Keep;
+                int i = s_All.FindIndex(x => keep == null || x.tag == null || !x.tag.StartsWith(keep));
+                s_All.RemoveAt(i < 0 ? 0 : i);
+            }
             return true;
         }
 
@@ -134,6 +145,27 @@ namespace CityMcp
                 int left;
                 lock (s_Lock) left = s_All.Count;
                 return new { ok, changes = report, earlier_changes = left };
+            }
+            finally { lock (s_Lock) s_Busy = false; }
+        }
+
+        /// <summary>Takes back every change with this tag, newest first. Changes made after them stay.</summary>
+        public static async Task<Report> Area(string tag)
+        {
+            lock (s_Lock) { if (s_Busy) throw new ToolError("Another undo is still running."); if (s_Open > 0) throw new ToolError("A change is still running."); s_Busy = true; }
+            try
+            {
+                List<Entry> mine;
+                lock (s_Lock) mine = s_All.Where(e => e.tag == tag).Reverse().ToList();
+                var all = new Report { undone = new List<string>(), failed = new List<string>(), left = new List<string>() };
+                if (mine.Count == 0) { all.failed.Add("nothing of it is left to undo"); return all; }
+                foreach (var e in mine)
+                {
+                    var r = await Revert(e);
+                    all.undone.AddRange(r.undone); all.failed.AddRange(r.failed); all.left.AddRange(r.left); all.cost += r.cost;
+                    if (r.failed.Count > 0) break;
+                }
+                return all;
             }
             finally { lock (s_Lock) s_Busy = false; }
         }

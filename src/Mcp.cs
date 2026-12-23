@@ -38,6 +38,7 @@ namespace CityMcp
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
             "Find the names of things to build with search_prefabs: by category (road, building, zone, utility...) or by words; it lists only what is unlocked, with cost and lot size. Search once per kind of thing and keep the names. Look at the area with query_area first. " +
             "For an interchange or other standard road layout, look for a ready-made one (search_prefabs category stamp) and place it with place_building at x, z and rotation when it fits; its answer lists the open road ends to connect. Line its open ends up with the roads they join: InvalidShape means a sharp or folded join where its roads meet a road already there, so turn or move it to meet that road straighter rather than demolishing roads. Build by hand when none fits or the player wants that. Zones come once per theme: use the city's theme (get_city theme; search_prefabs lists it first) unless the player asks for another. " +
+            "A big build with several purposes over hundreds of metres (a suburb, a district): call propose_plan with the main roads and up to 6 areas instead of building it yourself, then end your reply; the player builds the plan, and helpers fill in the areas. Everything smaller: build directly. " +
             "Let the game work out coordinates instead of doing it yourself: build_grid for a street grid, build_shape for a circle, polygon or spiral ramp, parallel on build_road for roads side by side, smooth on a point for a curve that flows on, rel on a point for a place measured from an existing road, row_to on place_building for a row of trees or props. " +
             "Build directly: each build checks itself (a road that fails half way is removed again) and undo_last takes it back. Use dry_run only for a price the player asks about, or before what undo cannot bring back, such as terraforming. Demolished roads cannot be brought back by undo either: before you bulldoze roads that were there before your work, ask the player, unless their message itself asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step of yours rereads the whole chat, so do much per step: call look-ups that do not depend on each other together in one step, give get_entity several ids, and build several roads or buildings in one call with more, or roads, zoning and buildings together with do_steps. " +
@@ -80,7 +81,7 @@ namespace CityMcp
                 case "tools/list":
                     return Ok(id, new JObject
                     {
-                        ["tools"] = new JArray(s_Tools.Values.Select(t => new JObject
+                        ["tools"] = new JArray(s_Tools.Values.Where(t => !Plans.HelperRunning || Plans.HelperTools.Contains(t.name)).Select(t => new JObject
                         {
                             ["name"] = t.name,
                             ["description"] = t.description,
@@ -107,6 +108,7 @@ namespace CityMcp
             var age = System.Diagnostics.Stopwatch.StartNew();
             var answer = Call(tool, args, work, gone);
             Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds);
+            Plans.Tool(answer["isError"] != null);
             return answer;
         }
 
@@ -153,6 +155,8 @@ namespace CityMcp
                 Work.Check();
                 Known(tool, args);
                 string refused = Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
+                if (refused != null) throw new ToolError(refused);
+                refused = Plans.Refuse(tool.name, tool.writes, args);
                 if (refused != null) throw new ToolError(refused);
                 var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone) : tool.run(args);
                 var age = System.Diagnostics.Stopwatch.StartNew();

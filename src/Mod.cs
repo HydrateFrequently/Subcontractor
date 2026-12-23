@@ -51,6 +51,8 @@ namespace CityMcp
         /// <summary>How much the Claude agent thinks and checks: low, medium, high, xhigh, max, or empty for the usual. effort: with the Claude
         /// API key (the usual is medium). appEffort: for Claude Code in the Subcontractor app (the usual is Claude Code's own).</summary>
         public string effort = "", appEffort = "";
+        /// <summary>Model of the helpers in a split build: haiku, sonnet or opus (the usual is sonnet).</summary>
+        public string helperModel = "";
         /// <summary>How long the chat stays in the API's prompt cache: 5 (cheaper to store, the usual) or 60 minutes (for long pauses between prompts).</summary>
         public int cacheMinutes = 5;
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>
@@ -126,6 +128,7 @@ namespace CityMcp
             updateSystem.UpdateAt<SelectToolSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateAt<SelectTooltipSystem>(SystemUpdatePhase.UITooltip);
             updateSystem.UpdateBefore<SelectionOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
+            updateSystem.UpdateBefore<PlanOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
             Chat.FindOld();

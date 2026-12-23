@@ -26,6 +26,27 @@ function useShown() {
 }
 // Text beside buttons. It wraps and gives way, so that the buttons stay inside the window: the game's browser does not shrink text by itself.
 const say = (t) => h("div", { className: "citymcp-text" }, t);
+const PLAN_STATE = { waiting: "", building: "building", checking: "checking", done: "done", failed: "check failed", stopped: "stopped", removed: "removed", undone: "undone" };
+/** A split build: its areas with purpose, cost and state, and its buttons. */
+function Plan({ plan, act, busy }) {
+  const idle = !busy && plan.state !== "roads" && plan.state !== "building";
+  const head = plan.state === "proposed" ? "Plan: " + plan.areas.length + " areas, " + plan.roads + " main roads, about " + plan.total + (plan.demolish ? ", demolishes " + plan.demolish : "")
+    : plan.state === "roads" ? "Plan: building the main roads" : plan.state === "building" ? "Plan: building, " + plan.spent + " of " + plan.approved + " spent"
+    : plan.state === "done" ? "Plan built: " + plan.spent + " spent" : "Plan paused" + (plan.note ? ": " + plan.note : "");
+  const done = plan.areas.some((a) => a.state === "done" || a.state === "failed" || a.state === "stopped");
+  const left = plan.areas.some((a) => a.state === "waiting" || a.state === "stopped");
+  return h("div", { className: "citymcp-plan" },
+    h("div", { className: "citymcp-row citymcp-sel" }, say(head)),
+    plan.areas.filter((a) => a.state !== "removed").map((a) => h("div", { key: a.n, className: "citymcp-row citymcp-next" },
+      h("div", { className: "citymcp-cut" }, a.n + ". " + a.purpose + (a.cost ? ", about " + a.cost : "") + (PLAN_STATE[a.state] ? " (" + PLAN_STATE[a.state] + ")" : "") + (a.note ? ": " + a.note : "")),
+      idle && (a.state === "waiting" || a.state === "stopped") ? act("Remove", () => trigger(G, "plan", "remove:" + a.n)) : null)),
+    idle && plan.state !== "done" ? h("div", { className: "citymcp-row" },
+      left ? act(plan.state === "proposed" ? "Build all" : "Continue", () => trigger(G, "plan", "all")) : null,
+      left ? act("Build next", () => trigger(G, "plan", "next")) : null,
+      done ? act("Undo area", () => trigger(G, "plan", "undo")) : null,
+      act(plan.state === "proposed" ? "Drop plan" : "End", () => trigger(G, "plan", "end"))) : null,
+    idle && plan.state === "done" ? h("div", { className: "citymcp-row" }, done ? act("Undo area", () => trigger(G, "plan", "undo")) : null, act("Close", () => trigger(G, "plan", "end"))) : null);
+}
 const pickedCount = (label) => { const m = /(\d+) picked/.exec(label || ""); return m ? m[1] : "0"; };
 
 // The agent writes markdown; the window shows the plain kinds of it: **bold**, *italic*, `code`, lists and headings. Nothing else is read as markup.
@@ -294,6 +315,8 @@ function Window({ onClose }) {
   const joined = agent.who === "session" || agent.who === "codex"; // an open session answers
   const model = s.connected && !joined ? s.model : null, [models, setModels] = React.useState(false); // the choice of models is open
   const effort = s.connected && !joined ? s.effort : null, [efforts, setEfforts] = React.useState(false); // the same for the effort
+  const helpers = s.connected && !joined ? s.helpers : null, [helping, setHelping] = React.useState(false); // the model of a split build's helpers
+  const plan = s.plan;
   const [key_, setKey] = React.useState(null); // the API key while it is typed: only here, and gone when sent
   const [url, setUrl] = React.useState(null); // the address of a local model server while it is typed
   React.useEffect(() => { if (s.connected) { setKey(null); setUrl(null); } }, [s.connected]);
@@ -318,7 +341,12 @@ function Window({ onClose }) {
     h("div", { className: "citymcp-row citymcp-tools" },
       pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"), pick("pick", "Pick"),
       model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => { setModels(!models); setEfforts(false); } }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null,
-      effort ? h("div", { className: "citymcp-act citymcp-model" + (efforts ? " citymcp-on" : ""), onClick: () => { setEfforts(!efforts); setModels(false); } }, "Effort: " + (effort.list.find((e) => e.level === effort.now) || {}).name) : null),
+      effort ? h("div", { className: "citymcp-act citymcp-model" + (efforts ? " citymcp-on" : ""), onClick: () => { setEfforts(!efforts); setModels(false); setHelping(false); } }, "Effort: " + (effort.list.find((e) => e.level === effort.now) || {}).name) : null,
+      helpers ? h("div", { className: "citymcp-act citymcp-model" + (helping ? " citymcp-on" : ""), onClick: () => { setHelping(!helping); setModels(false); setEfforts(false); } }, "Helpers: " + (helpers.list.find((m) => m.line === helpers.now) || {}).name) : null),
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
+      helpers.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === helpers.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", m.line); setHelping(false); } }, m.name))) : null,
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-sel" }, say("The model of the helpers that build the areas of a big plan, one area each.")) : null,
+    plan ? h(Plan, { plan, act, busy: s.busy }) : null,
     s.picking === "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say("Picking roads: " + pickedCount(s.selection) + " picked. Click roads and junctions to pick them; click again to drop one. The agent may also change roads joined to them. Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
     s.picking && s.picking !== "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say((s.picking === "district" ? "Choosing a district" : "Drawing an area") + ". Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
     model && models ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },

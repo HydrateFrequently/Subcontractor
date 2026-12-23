@@ -33,7 +33,7 @@ namespace CityMcp
         /// <summary>While on, the build tool refuses every change outside the area, for every connected program. Only the player can change it.</summary>
         public static bool Stay { get; private set; } = true;
         /// <summary>The outline that changes must stay inside, or null.</summary>
-        public static List<float2> Limit => Stay ? Current?.points : null;
+        public static List<float2> Limit => PlanGame.Area ?? (Stay ? Current?.points : null);
 
         public static void Set(Selection s)
         {
@@ -88,7 +88,7 @@ namespace CityMcp
             Chat.SetSelection(s?.Json(), label, Stay);
         }
 
-        public static Selection Need() => Current ?? throw new ToolError("The player has not selected an area.");
+        public static Selection Need() => PlanGame.AreaSelection ?? Current ?? throw new ToolError("The player has not selected an area.");
 
         public JObject Json()
         {
