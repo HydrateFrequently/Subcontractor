@@ -64,7 +64,7 @@ A prompt is a contract, and only a **Subcontracting Office** signs new ones. Bui
 - A save with the office loads without the mod too: the game keeps it as an unknown building that can be bulldozed, and it comes back when the mod is installed again.
 
 ## Tokens and plan limits
-Above the status line the chat window shows the tokens of the running prompt and of the whole game session, for example "Prompt 12.3k in · 1.1k out · session 240k". Input counts cache reads and writes too, so it is larger than the new text you send.
+Above the status line the chat window shows the tokens since your last message (a plan's helpers included, as a plan is built after one message) and of the whole game session, for example "Since your message 12.3k in · 1.1k out · session 240k". Input counts cache reads and writes too, so it is larger than the new text you send.
 - With your Claude plan (through Claude Code) a thin bar follows for each limit Claude Code reports, such as the 5-hour session and the weekly limit, with the percentage used and when it resets, in your own time. Claude Code reports them by itself during a prompt; when it has not, no bar is shown.
 - With a ChatGPT plan (through Codex) it works the same.
 - With your own API key or a local model there are no plan limits: only the tokens are shown, next to the money spent.

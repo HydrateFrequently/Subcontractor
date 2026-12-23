@@ -123,7 +123,8 @@ function Usage({ u, plan }) {
   const limits = plan ? (u.limits || []).filter((l) => l.resets * 1000 > Date.now()) : [];
   return h("div", { className: "citymcp-usage" },
     // In a row like the others: alone in the column, the text got no height in the game's browser and was drawn over the bar below.
-    u.session ? h("div", { className: "citymcp-row citymcp-tokens" }, say((u.input || u.output ? "Prompt " + short(u.input) + " in" + (u.cached ? " (" + short(u.cached) + " cached)" : "") + " · " + short(u.output) + " out · " : "") + "session " + short(u.session))) : null,
+    // Since the player's last message, the helpers of a plan included: a plan built after one message counts on that message.
+    u.session ? h("div", { className: "citymcp-row citymcp-tokens" }, say((u.input || u.output ? "Since your message " + short(u.input) + " in" + (u.cached ? " (" + short(u.cached) + " cached)" : "") + " · " + short(u.output) + " out · " : "") + "session " + short(u.session))) : null,
     limits.map((l) => h("div", { key: l.name, className: "citymcp-row citymcp-limit" },
       h("div", { className: "citymcp-limit-name" }, l.name),
       h("div", { className: "citymcp-meter" }, h("div", { className: "citymcp-fill" + (l.used >= 90 ? " citymcp-high" : l.used >= 75 ? " citymcp-mid" : ""), style: { width: Math.min(100, l.used) + "%" } })),
