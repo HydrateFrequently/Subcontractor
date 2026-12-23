@@ -29,6 +29,14 @@ namespace CityMcp
 
         /// <summary>The token of the current tool call. It follows awaits, but not into queued main-thread work.</summary>
         public static CancellationToken Token { get => s_Token.Value; set => s_Token.Value = value; }
+
+        private static readonly AsyncLocal<object> s_Here = new AsyncLocal<object>();
+        [ThreadStatic] private static object t_Here;
+        /// <summary>
+        /// What the current call works for (a split build's job, Plans.Job), or null. It follows awaits and also into work queued here for the
+        /// main thread, so that limits read there are the caller's, even when calls of several helpers are queued between each other.
+        /// </summary>
+        public static object Here { get => s_Here.Value ?? t_Here; set => s_Here.Value = value; }
         /// <summary>What the player has to finish before waiting work can go on, or null.</summary>
         public static volatile string Waiting;
         public static bool Any => Volatile.Read(ref s_Count) != 0;
@@ -39,11 +47,15 @@ namespace CityMcp
         public static Task<T> Run<T>(Func<T> f, bool always = false)
         {
             var token = always ? default : Token;
+            var here = Here;
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             s_Queue.Enqueue(() =>
             {
+                var was = t_Here;
+                t_Here = here;
                 try { if (token.IsCancellationRequested) throw Stopped; tcs.TrySetResult(f()); }
                 catch (Exception e) { tcs.TrySetException(e); }
+                finally { t_Here = was; }
             });
             Interlocked.Increment(ref s_Count);
             return tcs.Task;

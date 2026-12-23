@@ -46,6 +46,9 @@ namespace CityMcp
         private static readonly AsyncLocal<Entry> s_Current = new AsyncLocal<Entry>();
         private static int s_City, s_Open;
         private static bool s_Busy;
+        private static readonly Dictionary<string, int> s_OpenTag = new Dictionary<string, int>();
+        /// <summary>The tag of the split build's job that the running call belongs to: its undo_last takes back only that job's changes.</summary>
+        private static string Mine => (Work.Here as Plans.Job)?.Tag;
 
         /// <summary>The entry of the tool call that runs now, or null. It follows awaits, but not into queued main-thread work.</summary>
         public static Entry Current => s_Current.Value;
@@ -57,10 +60,19 @@ namespace CityMcp
         public static async Task<object> Track(string tool, Func<Task<object>> run)
         {
             Entry e;
-            lock (s_Lock) { e = new Entry { tool = tool, city = s_City, tag = Tag }; s_Open++; }
+            lock (s_Lock)
+            {
+                e = new Entry { tool = tool, city = s_City, tag = Mine ?? Tag };
+                s_Open++;
+                if (e.tag != null) { s_OpenTag.TryGetValue(e.tag, out int n); s_OpenTag[e.tag] = n + 1; }
+            }
             s_Current.Value = e;
             try { return await run(); }
-            finally { e.open = false; lock (s_Lock) s_Open--; }
+            finally
+            {
+                e.open = false;
+                lock (s_Lock) { s_Open--; if (e.tag != null && s_OpenTag.TryGetValue(e.tag, out int n)) { if (n <= 1) s_OpenTag.Remove(e.tag); else s_OpenTag[e.tag] = n - 1; } }
+            }
         }
 
         private static bool List(Entry e)
@@ -119,6 +131,7 @@ namespace CityMcp
         /// <summary>Takes back the newest changes of the agent.</summary>
         public static async Task<object> Last(int count, bool forget)
         {
+            string mine = Mine; // a job of a split build undoes only its own work, even when other helpers built in between
             lock (s_Lock) { if (s_Busy) throw new ToolError("Another undo is still running."); s_Busy = true; }
             try
             {
@@ -130,8 +143,9 @@ namespace CityMcp
                     lock (s_Lock)
                     {
                         // Also a change that is not in the list yet: otherwise an older one would be taken back instead.
-                        if (s_Open > 0) { if (i == 0) throw new ToolError("A change is still running. Call wait_for_work first."); break; }
-                        e = s_All.LastOrDefault();
+                        bool open = mine == null ? s_Open > 0 : s_OpenTag.ContainsKey(mine);
+                        if (open) { if (i == 0) throw new ToolError("A change is still running. Call wait_for_work first."); break; }
+                        e = mine == null ? s_All.LastOrDefault() : s_All.LastOrDefault(x => x.tag == mine);
                         if (e == null) { if (i == 0) throw new ToolError("There is nothing to undo. Only changes made by the agent since the city was loaded can be undone."); break; }
                         if (forget) s_All.Remove(e);
                     }
@@ -143,7 +157,7 @@ namespace CityMcp
                     report.Add(new { e.tool, r.undone, failed = ok ? null : r.failed, left_as_is = r.left.Count == 0 ? null : r.left, r.cost, not_restored = gone });
                 }
                 int left;
-                lock (s_Lock) left = s_All.Count;
+                lock (s_Lock) left = mine == null ? s_All.Count : s_All.Count(x => x.tag == mine);
                 return new { ok, changes = report, earlier_changes = left };
             }
             finally { lock (s_Lock) s_Busy = false; }
@@ -173,7 +187,8 @@ namespace CityMcp
         /// <summary>The changes that can be taken back, newest first.</summary>
         public static object Show()
         {
-            lock (s_Lock) return s_All.AsEnumerable().Reverse().Take(20).Select(e => new { e.tool, can_undo = e.steps.Select(s => s.what).Take(20).ToArray(), cannot_restore = Gone(e), running = e.open ? true : (bool?)null }).ToArray();
+            string mine = Mine;
+            lock (s_Lock) return s_All.AsEnumerable().Reverse().Where(e => mine == null || e.tag == mine).Take(20).Select(e => new { e.tool, can_undo = e.steps.Select(s => s.what).Take(20).ToArray(), cannot_restore = Gone(e), running = e.open ? true : (bool?)null }).ToArray();
         }
     }
 }

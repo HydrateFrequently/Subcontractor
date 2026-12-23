@@ -167,15 +167,26 @@ namespace CityMcp
         /// <summary>Medium for every helper: all three take the effort levels.</summary>
         public static string HelperEffort => HelpersOffered ? "medium" : "";
 
+        /// <summary>Helpers at once: 1 to 4, 3 when none was chosen.</summary>
+        public static int HelperCount => Mod.config.helperCount >= 1 && Mod.config.helperCount <= 4 ? Mod.config.helperCount : 3;
+
+        /// <summary>From the Helpers list: a model ("sonnet") or a number of helpers at once ("2").</summary>
         public static void ChooseHelper(string line)
         {
+            if (HelpersOffered && line != null && line.Length == 1 && line[0] >= '1' && line[0] <= '4')
+            {
+                Mod.config.helperCount = line[0] - '0';
+                Mod.config.Save();
+                Chat.Touch();
+                return;
+            }
             if (!HelpersOffered || !Helpers.Contains(line)) return;
             Mod.config.helperModel = line;
             Mod.config.Save();
             Chat.Touch();
         }
 
-        public static object HelperSnapshot() => HelpersOffered ? new { now = Helper, list = Helpers.Select(h => new { line = h, name = char.ToUpperInvariant(h[0]) + h.Substring(1) }).ToArray() } : null;
+        public static object HelperSnapshot() => HelpersOffered ? new { now = Helper, count = HelperCount, list = Helpers.Select(h => new { line = h, name = char.ToUpperInvariant(h[0]) + h.Substring(1) }).ToArray() } : null;
 
         private static int Version(string major, string minor) => int.Parse(major) * 100 + (minor == "" ? 0 : int.Parse(minor));
 

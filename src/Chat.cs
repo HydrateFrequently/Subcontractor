@@ -18,6 +18,7 @@ namespace CityMcp
         private static readonly Queue<JObject> s_Out = new Queue<JObject>();
         private static string s_Status = "";
         private static bool s_Busy;
+        private static bool s_PlanBusy; // a split build runs: its helpers work, so the chat waits as for a reply
         private static JObject s_Selection;
         private static string s_Label = "", s_Picking = "";
         private static bool s_Stay;
@@ -75,7 +76,7 @@ namespace CityMcp
             lock (s_Lock)
             {
                 bool closed = !goOn && !Contract.Open; // it waits until the office works
-                if (s_Busy || s_Ending || closed)
+                if (s_Busy || s_PlanBusy || s_Ending || closed)
                 {
                     if (s_Queue.Count >= MaxQueue) return;
                     if (closed && s_Queue.Count == 0) Add("error", Contract.Why + " Your prompt waits until it works.");
@@ -132,19 +133,16 @@ namespace CityMcp
 
         /// <summary>
         /// One job of a split build (Plans): a fresh helper conversation with the Helpers model, or (planner) the planner's model mending something.
-        /// Same contract, so no protesters and no office check; the token count goes on from the plan's start. Waits for the last prompt to close.
+        /// Several run at once in the app; the job id goes with it, and the app adds it to the job's tool calls and events. Same contract, so no
+        /// protesters and no office check; the token bar counts all jobs of the plan together.
         /// </summary>
-        public static void SendHelper(string shown, string text, int area, bool planner, string job)
+        public static void SendJob(string job, string shown, string text, bool planner, int area)
         {
-            for (int i = 0; i < 100; i++) { lock (s_Lock) if (!s_Busy && !s_Ending) break; Thread.Sleep(50); }
             lock (s_Lock)
             {
-                if (s_Busy || s_Ending || !Connected) { Add("error", "The plan could not go on: the agent is busy or the app is not connected."); Changed(); Task.Run(() => Plans.Ended("error: not sent")); return; }
+                if (!Connected) { Task.Run(() => Plans.JobEnded(job, "error: the app is not connected")); return; }
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
                 Add("cost", shown);
-                Usage.NextPart();
-                s_Busy = true;
-                s_Status = "Thinking";
                 var o = new JObject { ["type"] = "prompt", ["text"] = text, ["chat"] = s_Id, ["helper"] = !planner, ["area"] = area, ["job"] = job, ["cache"] = Direct.CacheMinutes };
                 if (planner) { o["fresh"] = false; if (Models.App != "") o["model"] = Models.App; if (Models.AppEffort != "") o["effort"] = Models.AppEffort; }
                 else { if (Models.Helper != "") o["model"] = Models.Helper; if (Models.HelperEffort != "") o["effort"] = Models.HelperEffort; }
@@ -155,6 +153,12 @@ namespace CityMcp
             }
             Started?.Invoke(new JObject { ["type"] = "prompt", ["text"] = shown, ["helper"] = !planner });
         }
+
+        /// <summary>Tells the app to end one job's conversation.</summary>
+        public static void StopJob(string job) { if (job == null) return; lock (s_Lock) Push(new JObject { ["type"] = "stop", ["job"] = job }); }
+
+        /// <summary>A split build runs (its helpers work) or not: the window shows Stop, and prompts wait.</summary>
+        public static void PlanBusy(bool on) { lock (s_Lock) { if (s_PlanBusy == on) return; s_PlanBusy = on; if (on) s_Status = "Building the plan"; else if (!s_Busy) s_Status = ""; Changed(); } }
 
         /// <summary>The end of the conversation as plain text. Much shorter than what Claude Code keeps, which has every tool result.</summary>
         private static string Past()
@@ -170,7 +174,7 @@ namespace CityMcp
         {
             lock (s_Lock)
             {
-                if (s_Queue.Count == 0 || s_Hold || s_Busy || s_Ending || !Connected || !Contract.Open) return null;
+                if (s_Queue.Count == 0 || s_Hold || s_Busy || s_PlanBusy || s_Ending || !Connected || !Contract.Open) return null;
                 string text = s_Queue[0].text;
                 s_Queue.RemoveAt(0);
                 s_Sent--; // Send counts it again
@@ -198,7 +202,7 @@ namespace CityMcp
         public static void LoadOld()
         {
             ChatLog.Old old;
-            lock (s_Lock) { old = s_Old; if (old == null || s_Logged || s_Busy) return; }
+            lock (s_Lock) { old = s_Old; if (old == null || s_Logged || s_Busy || s_PlanBusy) return; }
             Task.Run(() =>
             {
                 try
@@ -230,14 +234,16 @@ namespace CityMcp
         /// <summary>The save that the Restore backup button loads, or "".</summary>
         public static void SetBackup(string name) { lock (s_Lock) { if (s_Backup == name) return; s_Backup = name; Changed(); } }
         public static string Backup { get { lock (s_Lock) return s_Backup; } }
-        public static bool Busy { get { lock (s_Lock) return s_Busy; } }
+        public static bool Busy { get { lock (s_Lock) return s_Busy || s_PlanBusy; } }
         public static void SetPicking(string mode) { lock (s_Lock) { s_Picking = mode; Changed(); } }
 
         /// <summary>Ends running tool calls here at once, then tells the companion to stop the agent.</summary>
         public static void Stop()
         {
-            lock (s_Lock) { if (!s_Busy) return; s_Hold = s_Queue.Count > 0; Push(new JObject { ["type"] = "stop" }); }
+            bool plan;
+            lock (s_Lock) { if (!s_Busy && !s_PlanBusy) return; plan = s_PlanBusy; s_Hold = s_Queue.Count > 0; Push(new JObject { ["type"] = "stop" }); }
             Pairing.StopWork();
+            if (plan) Plans.StopAll(); // one Stop ends every helper
         }
 
         /// <summary>A line from the mod itself.</summary>
@@ -247,7 +253,7 @@ namespace CityMcp
         {
             lock (s_Lock)
             {
-                if (s_Busy) return;
+                if (s_Busy || s_PlanBusy) return;
                 s_Messages.Clear();
                 s_Trimmed = false;
                 s_Queue.Clear();
@@ -367,7 +373,8 @@ namespace CityMcp
         public static void Event(JObject e, CancellationToken life)
         {
             string text = Json.Str(e["text"]) ?? "";
-            bool ended = false;
+            bool ended = false, jobRetry = false;
+            string jobAction = null, jobEnd = null;
             string how = null, reply = null;
             lock (s_Lock)
             {
@@ -382,7 +389,21 @@ namespace CityMcp
                     s_LastN = n;
                 }
                 bool busy = s_Busy;
-                switch (Json.Str(e["type"]))
+                string job = Json.Str(e["job"]);
+                if (job != null)
+                {
+                    // A job of a split build: it has its own line in the plan list, and its end goes to the plan, not to the chat's prompt.
+                    switch (Json.Str(e["type"]))
+                    {
+                        case "tool": case "status": jobAction = text; break;
+                        case "tokens": Usage.Tokens(e); break;
+                        case "fee": Fee.Bill(e); break;
+                        case "limits": Usage.Limits(e["windows"]); break;
+                        case "jobend": jobEnd = Json.Str(e["how"]) ?? "error"; jobRetry = e["retry"]?.Type == JTokenType.Boolean && (bool)e["retry"]; break;
+                    }
+                    Changed();
+                }
+                else switch (Json.Str(e["type"]))
                 {
                     case "delta":
                         var last = s_Messages.Count > 0 ? s_Messages[s_Messages.Count - 1] : null;
@@ -406,6 +427,14 @@ namespace CityMcp
                 if (ended && Json.Str(e["type"]) != "done") s_Hold = s_Queue.Count > 0;
                 if (ended && busy) { how = Json.Str(e["type"]) == "done" ? "done" : "error: " + Cut(text, 500); reply = Reply(); }
                 Changed();
+            }
+            string jid = Json.Str(e["job"]);
+            if (jid != null)
+            {
+                if (jobAction != null) Plans.Action(jid, jobAction);
+                if (Json.Str(e["type"]) == "tokens") Plans.Tokens(jid, e); // outside the chat's lock: the plan's lock is never taken inside it
+                if (jobEnd != null) Plans.JobEnded(jid, jobEnd, jobRetry);
+                return;
             }
             try
             {
@@ -438,8 +467,9 @@ namespace CityMcp
         /// only when they change: while an answer comes in, only its last message grows, so a long chat is not sent again many times a second.</summary>
         public static string Snapshot(bool connected, bool all)
         {
+            var plan = Plans.Snapshot(); // before the chat's lock: the plan's lock is taken first everywhere, and the plan calls the chat
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan = Plans.Snapshot(), helpers = Models.HelperSnapshot(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
+                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy || s_PlanBusy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan, helpers = Models.HelperSnapshot(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
         }
     }
 }

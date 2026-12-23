@@ -468,6 +468,7 @@ class Tell:
             return False
 
 
+BUSY = re.compile(r"overload|rate.?limit|usage limit|too many requests|\b(429|529)\b|capacity", re.I)  # the AI service is busy: the mod tries again later, with fewer at once
 JOB_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
@@ -560,6 +561,7 @@ class Job:
         self.model = model if known else None  # chosen in the game's window; None leaves it to --model or Claude Code
         self.effort = effort if effort in EFFORTS and self.by == "claude" else None  # the same for Claude Code's effort
         self.stopped, self.over, self.started = False, False, False
+        self.proc = None  # a split build's job runs in its own Claude Code, beside the others
         self.forgot = False  # Claude Code shortened the conversation, so the lists at the start of a message may be gone
         self.interrupt = None
         self.tokens = Tokens()  # also over a second try of the same prompt
@@ -722,6 +724,7 @@ class Agent:
         self.limits = None  # the plan windows last sent to the game
         self.bills, self.paying = [], threading.Lock()  # not yet delivered to the game
         self.lock, self.open, self.jobs = threading.Lock(), [], queue.Queue()
+        self.sides = threading.Semaphore(4)  # split build jobs at once, at most
         self.codex = part("codex").Codex(types.SimpleNamespace(**globals()), codex, self) if codex else None
         threading.Thread(target=self.work, daemon=True).start()
 
@@ -730,7 +733,23 @@ class Agent:
         job.id = job_id if type(job_id) is str and JOB_ID.fullmatch(job_id) else None
         with self.lock:
             self.open.append(job)
+        if job.id:
+            # A split build's job: several run at once, each in its own Claude Code. The mod decides how many and which areas.
+            threading.Thread(target=self.side, args=(job,), daemon=True).start()
+            return
         self.jobs.put(job)
+
+    def side(self, job):
+        try:
+            with self.sides:
+                if not self.claude:
+                    return self.game.event("jobend", job=job.id, how="error: Claude Code was not found on this computer.")
+                self.run(job)
+        except Exception as e:
+            self.game.event("jobend", job=job.id, how=f"error: Bridge error: {type(e).__name__}: {e}")
+        finally:
+            with self.lock:
+                self.open.remove(job)
 
     def work(self):
         while True:
@@ -748,14 +767,20 @@ class Agent:
                 with self.lock:
                     self.open.remove(job)
 
-    def stop(self):
+    def stop(self, only=None):
+        """Stops everything, or (only) one job of a split build."""
         with self.lock:
-            for job in self.open:
+            jobs = [j for j in self.open if only is None or j.id == only]
+            for job in jobs:
                 job.stopped = True
-            p, jobs = self.proc, list(self.open)
+            p = self.proc if only is None else None
         for job in jobs:
             if job.interrupt:
                 job.interrupt()  # Claude Code then ends by itself and reports the cost
+            if job.proc:
+                t = threading.Timer(2, lambda j=job, q=job.proc: j.proc is q and self.end(q, j))
+                t.daemon = True
+                t.start()
         if p:
             t = threading.Timer(2, lambda: self.proc is p and self.end(p))
             t.daemon = True
@@ -805,9 +830,9 @@ class Agent:
         except (OSError, subprocess.SubprocessError):
             pass  # already gone
 
-    def end(self, p):
+    def end(self, p, job=None):
         self.kill(p)
-        t = threading.Timer(3, lambda: self.proc is p and self.kill(p, True))
+        t = threading.Timer(3, lambda: (job.proc if job else self.proc) is p and self.kill(p, True))
         t.daemon = True
         t.start()
 
@@ -820,7 +845,7 @@ class Agent:
             cmd += ["--model", job.model or self.args.model]
         if job.effort:
             cmd += ["--effort", job.effort]
-        if job.helper:
+        if job.id:
             return self.helper(job, cmd)
         if (job.chat, job.agent) != self.chat:
             self.chat, self.session = (job.chat, job.agent), None  # the game was restarted, another chat was loaded, or another agent was chosen
@@ -886,20 +911,20 @@ class Agent:
                 self.game.event("error", why)
 
     def helper(self, job, cmd):
-        """One area of a split build: always a fresh conversation, with the same system prompt and tools for every helper so that they share the cache.
+        """A job of a split build: always a fresh conversation, with the same system prompt and tools for every helper so that they share the cache.
+        Several run at once. Its events carry its id, it says nothing in the chat, and its end goes to the plan (jobend).
         The planner's conversation, lists, cost total and timer stay as they are."""
         fresh = standing("", job.rules) + f"[New message:]\n{job.text}"
         job.started = job.over = False
-        self.doing = ""
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
             with self.lock:
                 if job.stopped:
                     p = None
                 else:
-                    self.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name, env=dict(AGENT_ENV, CLAUDE_CODE_PROMPT_CACHE_TTL="5m"),
-                                                     start_new_session=True, **HIDDEN)
+                    job.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name, env=dict(AGENT_ENV, CLAUDE_CODE_PROMPT_CACHE_TTL="5m"),
+                                                    start_new_session=True, **HIDDEN)
             if not p:
-                return self.game.event("error", "Stopped.")
+                return self.game.event("jobend", job=job.id, how="stopped")
             try:
                 why = self.talk(p, job, fresh)
             finally:
@@ -908,18 +933,19 @@ class Agent:
                     p.stdin.close()
                 except OSError:
                     pass
-                self.end(p)
+                self.end(p, job)
                 p.wait()
                 with self.lock:
-                    self.proc = None
+                    job.proc = None
             self.pay()
             if job.stopped:
-                self.game.event("error", "Stopped.")
+                self.game.event("jobend", job=job.id, how="stopped")
             elif why is None:
-                self.game.event("done")
+                self.game.event("jobend", job=job.id, how="done")
             else:
                 err.seek(0)
-                self.game.event("error", why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}.")
+                why = why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}."
+                self.game.event("jobend", job=job.id, how="error: " + why, retry=bool(BUSY.search(why)))
 
     def bill(self, total):
         """A helper's own conversation: its whole total is new."""
@@ -931,6 +957,7 @@ class Agent:
         """Returns None when Claude finished, else the reason or an empty string."""
         game, gate, out = self.game, threading.Lock(), Reply(self)
         why, slots, sent = "", threading.Semaphore(4), 0.0
+        tag = {"job": job.id} if job.id else {}
 
         def say(o):
             with gate:
@@ -952,7 +979,10 @@ class Agent:
                         r = {"subtype": "success", "request_id": m.get("request_id"), "response": {"mcp_response": got}}
                         line = tool_line(q.get("message"), got)
                         if line and not job.over:
-                            out.post("tool", line)
+                            if job.id:
+                                game.event("tool", line, job=job.id)  # for the plan list: what this helper does now
+                            else:
+                                out.post("tool", line)
             say({"type": "control_response", "response": r})
 
         say({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize", "hooks": None}})
@@ -972,12 +1002,12 @@ class Agent:
                 threading.Thread(target=answer, args=(m,), daemon=True).start()
             elif kind == "system" and m.get("subtype") == "init":
                 job.started = True
-                if job.helper:
+                if job.id:
                     continue
                 self.session = m.get("session_id") or self.session  # now already, so a stopped prompt is remembered
                 if type(m.get("model")) is str:
                     game.event("model", m["model"], choice=job.model or "")
-            elif kind == "system" and m.get("subtype") == "compact_boundary" and not job.helper:
+            elif kind == "system" and m.get("subtype") == "compact_boundary" and not job.id:
                 job.forgot, self.known, self.rules = True, None, ""
             elif kind == "rate_limit_event":
                 lim = plan_limits(m)
@@ -988,16 +1018,21 @@ class Agent:
                 e = m.get("event") or {}
                 if job.tokens.feed(e) and time.monotonic() - sent > 0.5:
                     sent = time.monotonic()
-                    game.event("tokens", **dict(zip(("input", "output", "cached"), job.tokens.totals())))
+                    game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())))
                 if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
-                    out.add(e["delta"]["text"])
+                    if not job.id:  # a helper's words stay out of the chat: the plan list shows what it does
+                        out.add(e["delta"]["text"])
                 elif e.get("type") == "content_block_start" and e["content_block"].get("type") == "tool_use":
-                    out.flush()
-                    self.doing = e["content_block"]["name"].replace("mcp__city__", "").replace("_", " ")
-                    game.event("status", self.doing)
+                    doing = e["content_block"]["name"].replace("mcp__city__", "").replace("_", " ")
+                    if job.id:
+                        game.event("status", doing, job=job.id)
+                    else:
+                        out.flush()
+                        self.doing = doing
+                        game.event("status", self.doing)
             elif kind == "result":
-                game.event("tokens", **dict(zip(("input", "output", "cached"), job.tokens.totals())))  # the last numbers, also when they came quickly
-                if job.helper:
+                game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())))  # the last numbers, also when they came quickly
+                if job.id:
                     self.bill(m.get("total_cost_usd"))
                     why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None
                     with gate:
@@ -1345,6 +1380,9 @@ def chat(game, agent, tell):
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
             agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True, m.get("job"))
+        elif kind == "stop" and type(m.get("job")) is str:
+            if not agent.stop(m["job"]):
+                game.event("jobend", job=m["job"], how="stopped")  # not here (any more): the mod can go on
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window

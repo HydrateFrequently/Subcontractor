@@ -149,11 +149,13 @@ namespace CityMcp
         /// <summary>Runs a tool. It is cancelled by Stop and Disconnect, and when the caller has closed the connection.</summary>
         private static JObject Call(Tool tool, JObject args, CancellationToken work, Func<bool> gone, Caller who)
         {
-            var cancel = CancellationTokenSource.CreateLinkedTokenSource(work);
+            var job = Plans.Find(who);
+            var cancel = job != null ? CancellationTokenSource.CreateLinkedTokenSource(work, job.Token) : CancellationTokenSource.CreateLinkedTokenSource(work);
             bool kept = false;
             try
             {
                 Work.Token = cancel.Token;
+                Work.Here = job; // the job's area, cost and undo follow this call, also into its main-thread work
                 Work.Check();
                 Known(tool, args);
                 string refused = Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
@@ -188,7 +190,7 @@ namespace CityMcp
                 if (!expected) Mod.log.Error(e, "tool " + tool.name);
                 return new JObject { ["content"] = new JArray(Text(expected ? e.Message : e.GetType().Name + ": " + e.Message)), ["isError"] = true };
             }
-            finally { Work.Token = default; if (!kept) cancel.Dispose(); }
+            finally { Work.Token = default; Work.Here = null; if (!kept) cancel.Dispose(); }
         }
 
         private static readonly JsonSerializerSettings s_Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore, Converters = { new Short() } };

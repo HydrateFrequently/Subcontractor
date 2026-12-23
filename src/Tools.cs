@@ -672,6 +672,7 @@ namespace CityMcp
             {
                 op.cancel = cancel.Token;
                 op.undo = Undo.Current;
+                op.job = Work.Here;
                 await MainThreadSystem.City<object>(() =>
                 {
                     (AgentToolSystem.Instance ?? throw new ToolError("The build tool is not ready.")).Submit(op);

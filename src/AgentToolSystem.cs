@@ -50,6 +50,8 @@ namespace CityMcp
         /// <summary>Reshape: the Elevation that roads had before the mod changed it for this op, to put back when the op is not applied. null: none.</summary>
         public Dictionary<Entity, float2?> elevBefore;
         public bool applied;
+        /// <summary>The split build's job that asked for it (Plans.Job), or null: its area is the limit, and its cost counts for the plan.</summary>
+        public object job;
         /// <summary>Optional. A last check of the finished preview: an error text, or null.</summary>
         public Func<string> verify;
         public bool dryRun;
@@ -465,11 +467,18 @@ namespace CityMcp
             r.ok = GetAllowApply();
             string wrong = m_Op.verify?.Invoke();
             if (wrong != null) { r.ok = false; errors.Add(wrong); }
-            var limit = Selection.Limit;
+            // The limit of the call that asked for this change: a split build's job brings its own area, also when changes of several helpers alternate here.
+            var job = m_Op.job as Plans.Job;
+            var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
             if (limit != null && !m_TempQuery.IsEmptyIgnoreFilter)
             {
-                var outside = new AreaCheck(EntityManager, limit, m_Op, Plans.Limit != null ? PlanGame.Edge : 0f).Run(m_DefinitionQuery, m_TempQuery);
+                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Edge : 0f).Run(m_DefinitionQuery, m_TempQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
+            }
+            if (job != null && r.ok && !m_Op.dryRun)
+            {
+                string over = Plans.Reserve(job, r.cost); // one change at a time here, so helpers cannot spend past the approved cost together
+                if (over != null) { r.ok = false; errors.Add(over); }
             }
             string office = Office.Touched(EntityManager, m_TempQuery, m_Op.kind == OpKind.Move); // also when a road would go through it
             if (office != null) { r.ok = false; errors.Add(office); }
@@ -508,7 +517,7 @@ namespace CityMcp
                 int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
                 (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
             }
-            if (!m_Op.dryRun) Plans.Applied(m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList());
+            if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList());
         }
 
         private JobHandle Emit(BuildOp op)

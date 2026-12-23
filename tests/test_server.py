@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 20 and "propose_plan" not in [t["name"] for t in tl])
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 22 and "propose_plan" not in [t["name"] for t in tl])
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
@@ -310,7 +310,7 @@ try:
     ok("before the office unlocks, prompts wait", not s["busy"] and [q["text"] for q in s["queue"]] == ["locked"] and s["office"].startswith("No AI contracts yet: the Subcontracting Office unlocks with the Administration tab") and "Reads still work." in s["office"], s)
     e, r = tool(g, "paint"); ok("and outside programs can look but not change the city", e and "can look at the city but not change it" in str(r) and not tool(g, "get_city")[0] and tool(g, "paint", dry_run=True) == (False, "painted"), r)
     s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
-    # ---- split build: the planner proposes, the mod builds the main roads, helpers fill in the areas one at a time
+    # ---- split build: the planner proposes, the mod builds the main roads, helpers fill in the areas, several at once
     g = link(); z = link(); AUTH["Authorization"] = "Bearer " + g.token; cmd("drop"); g.event("who", "app"); cmd("plan city one"); cmd("plan roadsok"); signed0 = cmd("show")["signed"]
     sq = lambda x, y, w=300: [[x, y], [x + w, y], [x + w, y + w], [x, y + w]]
     e, r = tool(g, "propose_plan", summary="a suburb", main_roads=[{"prefab": "Road", "points": []}], main_roads_cost=500, demolish=["9:1"],
@@ -324,38 +324,139 @@ try:
     cmd("plan next"); m = g.call("/chat/next")
     ok("Build next: the main roads, then area 1 to a fresh helper with the helpers' model", m.get("type") == "prompt" and m.get("helper") is True and m.get("area") == 1 and m.get("model") == "sonnet" and m.get("effort") == "medium" and "past" not in m and "agent" not in m, m)
     job = m.get("text", ""); ok("the helper gets only its job: outline, brief, zone, prefabs, the whole plan in a line, and the 8 m and 40 m rules", '"brief":"a grid"' in job and '"zone":"Residential"' in job and "Small Road" in job and '"whole_plan":"a suburb"' in job and "8 m" in job and "40 m" in job and "shops" not in job, job)
-    J = m.get("job"); ok("each job has an id of the mod's", type(J) == str and len(J) > 3 and J not in job, m)
+    J = m.get("job"); ok("each job has a random id of the mod's, not in the helper's text", type(J) == str and len(J) >= 20 and J not in job, m)
+    s = cmd("show"); ok("Build next starts one area", [a["state"] for a in s["plan"]["areas"]] == ["working", "waiting", "removed"] and s["plan"]["running"] == 1 and s["busy"], s["plan"])
     def listed(c, j=None): return [t["name"] for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {"subcontractor/job": j}} if j else {}}, {"Authorization": "Bearer " + c.token})[1]["result"]["tools"]]
     names = listed(g, J)
     ok("a helper sees only the building tools", "build_road" in names and "propose_plan" not in names and "paint" not in names and "undo_last" not in names, names)
     ok("and cannot use others", tool(g, "paint", J)[0] and tool(g, "propose_plan", J, summary="x", areas=[])[0])
     # another paired program, and calls without the running job's id
     e, r = tool(z, "paint", J); ok("another paired program can only look while a plan builds, also with the job's id", e and "Other programs can only look" in r and not tool(z, "get_city")[0], r)
+    e, r = tool(z, "build_grid", J, id="z:1"); ok("also with the building tools of a helper", e and "Other programs can only look" in r and "z:1" not in cmd("show")["laid"], r)
     e, r = tool(z, "propose_plan", summary="x", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}]); ok("and cannot propose a plan", e and "Only the agent of the game's chat" in r, r)
-    z.event("done"); time.sleep(0.3); ok("nor end the area with a chat event", cmd("show")["plan"]["areas"][0]["state"] == "building" and cmd("show")["busy"])
+    z.event("done"); z.event("jobend", job=J, how="done"); time.sleep(0.3); ok("nor end the area with a chat event or the job's end", cmd("show")["plan"]["areas"][0]["state"] == "working" and cmd("show")["busy"])
     zm = []; zt = threading.Thread(target=lambda: zm.append(z.call("/chat/next")), daemon=True); zt.start(); time.sleep(0.3); cmd("send stolen?"); zt.join(8)
     ok("nor take the chat's prompts by polling", zm == [{}] and [q["text"] for q in cmd("show")["queue"]] == ["stolen?"], zm); cmd("unqueue " + cmd("show")["queue"][0]["id"])
-    for bad in (None, "p1-a1-999", J + "x"):
+    for bad in (None, "p1-a1-1", J + "x", J[:-1], "j" + "0" * 24):
         e, r = tool(g, "paint", bad); ok(f"the app's own call with job {bad!r} cannot build", e and "has ended" in r, r)
-    e1, r1 = tool(g, "bulldoze", J, ids=["5:1"]); cmd("plan made 7:1 300"); e2, _ = tool(g, "bulldoze", J, ids=["7:1"]); e3, _ = tool(g, "bulldoze", J, ids=["9:1"])
-    ok("a helper demolishes only what this plan built or what the plan lists", e1 and "not on its demolition list" in r1 and not e2 and not e3, r1)
-    s = cmd("show"); ok("the area shows as building, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "building" and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
-    g.event("done"); s = until(lambda s: s["plan"]["state"] == "paused")
-    e, r = tool(g, "paint", J); ok("a late call of the ended job builds nothing", e and "has ended" in r or "can look" in r or not e and cmd("show")["plan"]["state"] == "paused", r)
+    e1, r1 = tool(g, "bulldoze", J, ids=["5:1"]); e0, r0 = tool(g, "build_grid", J, id="7:1", cost=300); e2, _ = tool(g, "bulldoze", J, ids=["7:1"]); e3, _ = tool(g, "bulldoze", J, ids=["9:1"])
+    ok("a helper demolishes only what this plan built or what the plan lists", e1 and "not on its demolition list" in r1 and not e0 and r0["area"] == 1 and not e2 and not e3, (r1, r0))
+    g.event("tool", "build grid: 4 streets", job=J)
+    s = cmd("show"); ok("the area shows as working with what its helper does, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "working" and "build grid" in s["plan"]["areas"][0]["action"] and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
+    g.event("jobend", job=J, how="done"); s = until(lambda s: s["plan"]["state"] == "paused")
+    e, r = tool(g, "query_area", J); ok("a late call of the ended job counts for no area", not e and r["area"] == 0, r)
     ok("Build next stops after one area that passed the check", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "removed"] and not s["busy"], s["plan"])
-    cmd("plan checkfail"); cmd("plan all"); m = g.call("/chat/next"); ok("Build all goes on with area 2", m.get("area") == 2 and m.get("helper") is True, m); g.event("done")
-    m = g.call("/chat/next"); ok("a failed check goes once to the planner's model", m.get("helper") is False and m.get("area") == 2 and "stops 5 m" in m.get("text", "") and m.get("model") == "sonnet", m); g.event("done")
-    s = until(lambda s: s["plan"]["state"] == "paused"); ok("then to the player, and the plan pauses", s["plan"]["areas"][1]["state"] == "failed" and "stops 5 m" in s["plan"]["note"] and s["signed"] == signed0 + 1, s["plan"])
+    cmd("plan checkfail"); cmd("plan all"); m = g.call("/chat/next"); ok("Build all goes on with area 2", m.get("area") == 2 and m.get("helper") is True, m); g.event("jobend", job=m["job"], how="done")
+    m2 = g.call("/chat/next"); ok("a failed check goes once to the planner's model, as a job of its own", m2.get("helper") is False and m2.get("area") == 2 and "stops 5 m" in m2.get("text", "") and m2.get("model") == "sonnet" and m2.get("job") not in (None, m["job"]), m2); g.event("jobend", job=m2["job"], how="done")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("then to the player, and the plan pauses", s["plan"]["areas"][1]["state"] == "failed" and "stops 5 m" in s["plan"]["areas"][1]["note"] and "needs you" in s["plan"]["note"] and s["signed"] == signed0 + 1, s["plan"])
     cmd("plan checkok"); cmd("plan city two"); cmd("plan all"); s = cmd("show"); ok("a plan never goes on in another city", s["plan"] is None and "another city" in s["messages"][-1]["text"], s["messages"][-1])
     cmd("plan city one"); cmd("plan roadsfail")
     tool(g, "propose_plan", summary="b", main_roads=[{"prefab": "Road", "points": []}], areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid"}]); cmd("plan all"); m = g.call("/chat/next")
-    ok("main roads that fail go once to the planner to mend", m.get("helper") is False and "road 2 is in the way" in m.get("text", ""), m); g.event("done"); m = g.call("/chat/next")
-    ok("then the areas follow", m.get("helper") is True and m.get("area") == 1, m); cmd("stop"); g.event("error", "Stopped."); s = until(lambda s: s["plan"]["state"] == "paused")
-    ok("Stop pauses the plan and keeps it", s["plan"]["areas"][0]["state"] == "stopped" and "Continue" in s["plan"]["note"], s["plan"])
-    m = g.call("/chat/next"); ok("Stop reaches the app", m.get("type") == "stop", m); cmd("plan timeout 1.5"); cmd("plan all"); m = g.call("/chat/next"); ok("Continue starts the area again with a new job id", m.get("area") == 1 and m.get("job") not in (None, J), m)
-    m = g.call("/chat/next"); ok("a helper without progress is stopped after the time limit", m.get("type") == "stop", m); g.event("error", "Stopped.")
-    s = until(lambda s: s["plan"]["state"] == "paused"); ok("and its area waits for the player", s["plan"]["areas"][0]["state"] == "stopped" and "no progress" in s["plan"]["note"], s["plan"]); cmd("plan timeout 300")
-    cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None); cmd("plan roadsok"); cmd("plan parts")
+    ok("main roads that fail go once to the planner to mend", m.get("helper") is False and "road 2 is in the way" in m.get("text", "") and m.get("job"), m); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next")
+    ok("then the areas follow", m.get("helper") is True and m.get("area") == 1, m); J1 = m["job"]
+    cmd("stop"); m = g.call("/chat/next"); ok("Stop reaches the app", m == {"type": "stop"}, m); g.event("jobend", job=J1, how="stopped")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("Stop pauses the plan and keeps it", s["plan"]["areas"][0]["state"] == "stopped" and "Continue" in s["plan"]["note"] and not s["busy"], s["plan"])
+    cmd("plan timeout 1.5"); cmd("plan all"); m = g.call("/chat/next"); ok("Continue starts the area again with a new job id", m.get("area") == 1 and m.get("job") not in (None, J1), m)
+    m2 = g.call("/chat/next"); ok("a helper without progress is stopped after the time limit, only that job", m2 == {"type": "stop", "job": m["job"]}, m2); g.event("jobend", job=m["job"], how="stopped")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("and its area waits for the player", s["plan"]["areas"][0]["state"] == "stopped" and "no progress" in s["plan"]["areas"][0]["note"], s["plan"]); cmd("plan timeout 300")
+    cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None)
+    # ---- several helpers at once: a stand-in for the app's Claude Code, three helpers whose calls come in between each other
+    cmd("plan roadsok"); cmd("plan checkok")
+    four = [{"outline": sq(0, 0), "purpose": "homes", "brief": "a", "cost": 400}, {"outline": sq(300, 0), "purpose": "shops", "brief": "b", "cost": 400}, {"outline": sq(600, 0), "purpose": "park", "brief": "c", "cost": 400}, {"outline": sq(0, 600), "purpose": "farm", "brief": "d", "cost": 400}]
+    def nexts(n): return [g.call("/chat/next") for _ in range(n)]
+    tool(g, "propose_plan", summary="four", areas=four); cmd("plan all"); ms = nexts(3); jobs = {m.get("area"): m.get("job") for m in ms}
+    ok("Build all starts three helpers at once, never two that touch: 1, 3 and 4 first", sorted(jobs) == [1, 3, 4] and len(set(jobs.values())) == 3 and all(m.get("helper") is True for m in ms), ms)
+    s = cmd("show"); ok("the list shows them working and area 2 waiting", [a["state"] for a in s["plan"]["areas"]] == ["working", "waiting", "working", "working"] and s["plan"]["running"] == 3, s["plan"])
+    import random
+    def helper_calls(a, k, cost=0):
+        out = []
+        for i in range(k):
+            out.append(tool(g, "build_grid", jobs[a], id=f"{a}:{len(out)}:{random.random():.6f}", cost=cost, wait=random.randint(0, 15)))
+            out.append(tool(g, "query_area", jobs[a]))
+        return out
+    bad = []
+    for round_ in range(10):
+        res = {}
+        ts = [threading.Thread(target=lambda a=a: res.__setitem__(a, helper_calls(a, 3))) for a in jobs]
+        [t.start() for t in ts]; [t.join(20) for t in ts]
+        bad += [(a, x) for a in jobs for x in res.get(a, [(True, "missing")]) if x[0] or x[1].get("area") != a]
+    ok("interleaved calls of three helpers each count for their own area, 10 rounds", not bad, bad[:3])
+    laid = cmd("show")["laid"].split(","); ok("and all 180 of their builds were made", sum(1 for x in laid if x[:2] in ("1:", "3:", "4:")) == 90, len(laid))
+    u0 = (cmd("show").get("usage") or {}).get("input", 0)
+    for a in jobs: g.event("tokens", job=jobs[a], input=1000, output=10, cached=0)
+    for a in jobs: g.event("tokens", job=jobs[a], input=2000, output=20, cached=0)
+    u = until(lambda s: (s.get("usage") or {}).get("input", 0) >= u0 + 6000)["usage"]; ok("the token bar counts all helpers together, each by its latest total", u["input"] == u0 + 6000, (u0, u))
+    # a second paired program with the ids it may have seen
+    for a in jobs:
+        e, r = tool(z, "build_grid", jobs[a], id="z:2"); bad = e and "Other programs can only look" in r
+        if not bad: break
+    ok("a second paired program cannot use or replay a running job's id", bad and "z:2" not in cmd("show")["laid"], r)
+    import secrets as _s
+    guess = [tool(g, "build_grid", "j" + _s.token_hex(12), id="g:1") for _ in range(20)]
+    ok("guessed ids are refused, also from the app", all(e and "has ended" in r for e, r in guess) and "g:1" not in cmd("show")["laid"], guess[:2])
+    # Stop for one area: the others go on
+    cmd("plan stop 4"); m = g.call("/chat/next"); ok("Stop for one area reaches the app for that job only", m == {"type": "stop", "job": jobs[4]}, m)
+    e, r = tool(g, "build_grid", jobs[4], id="4:late"); ok("its calls are refused at once", e and "has ended" in r, r)
+    g.event("jobend", job=jobs[4], how="stopped"); s = until(lambda s: s["plan"]["areas"][3]["state"] == "stopped")
+    ok("its area waits for the player while the others go on", [a["state"] for a in s["plan"]["areas"]] == ["working", "waiting", "working", "stopped"] and s["plan"]["state"] == "building" and s["busy"], s["plan"])
+    # the shared cost limit: two helpers at once cannot pass the approved cost together
+    spent = cmd("show")["plan"]["spent"]; left = 1600 - spent
+    res = {}
+    ts = [threading.Thread(target=lambda a=a: res.__setitem__(a, tool(g, "build_grid", jobs[a], id=f"{a}:big", cost=left // 2 + 50, wait=random.randint(0, 5)))) for a in (1, 3)]
+    [t.start() for t in ts]; [t.join(10) for t in ts]
+    s = cmd("show"); ok("two helpers at once cannot spend past the plan's approved cost together", sum(not e for e, _ in res.values()) == 1 and s["plan"]["spent"] <= 1600 and any("approved city cost" in str(r) for e, r in res.values() if e), (res, s["plan"]["spent"]))
+    e, r = tool(g, "build_grid", jobs[1], id="1:after", cost=0); ok("then helpers build nothing more", e and "used up" in r, r)
+    g.event("jobend", job=jobs[1], how="done"); g.event("jobend", job=jobs[3], how="done")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("when they have ended, the plan pauses for the player's approval, and area 2 did not start", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "done", "stopped"] and "Continue approves more" in s["plan"]["note"] and not s["busy"], s["plan"])
+    cmd("plan all"); ms = nexts(2); areas = sorted(m.get("area") for m in ms); jobs = {m.get("area"): m.get("job") for m in ms}
+    ok("Continue approves more and fills in: area 2 beside the finished ones, and stopped area 4 again", areas == [2, 4] and cmd("show")["plan"]["approved"] > 1600, ms)
+    e, r = tool(g, "build_grid", jobs[2], id="2:x"); g.event("jobend", job=jobs[2], how="done"); g.event("jobend", job=jobs[4], how="done")
+    s = until(lambda s: s["plan"]["state"] == "done"); ok("then the plan is built", not e and [a["state"] for a in s["plan"]["areas"]] == ["done"] * 4 and not s["busy"], s["plan"])
+    # undo per area, also when areas were built in between each other
+    before = cmd("show")["laid"].split(","); cmd("plan undo 1"); s = until(lambda s: s["plan"]["areas"][0]["state"] == "undone"); after = s["laid"].split(",")
+    ok("undo of area 1 takes back only its own builds, built in between those of 3 and 4", not any(x.startswith("1:") for x in after) and [x for x in before if not x.startswith("1:")] == after, (len(before), len(after)))
+    ok("and says which later neighbour may have joined its roads", "Area 2 was built later beside it" in s["messages"][-1]["text"], s["messages"][-1]["text"])
+    cmd("plan undo 3"); s = until(lambda s: s["plan"]["areas"][2]["state"] == "undone"); ok("area 3 too", not any(x.startswith("3:") for x in s["laid"].split(",")) and any(x.startswith("4:") for x in s["laid"].split(",")), s["laid"][:80])
+    cmd("plan end")
+    # Stop during three running helpers
+    tool(g, "propose_plan", summary="stop", areas=[four[0], four[2], four[3]]); cmd("plan all"); ms = nexts(3); jobs = {m.get("area"): m.get("job") for m in ms}
+    running = {}
+    ts = [threading.Thread(target=lambda a=a: running.__setitem__(a, tool(g, "build_grid", jobs[a], id=f"s:{a}", wait=4000))) for a in jobs]; [t.start() for t in ts]; time.sleep(0.4)
+    cmd("stop"); m = g.call("/chat/next"); [t.join(10) for t in ts]
+    ok("one Stop ends the calls of all three helpers at once", m == {"type": "stop"} and len(running) == 3 and all(e for e, _ in running.values()) and not any(x.startswith("s:") for x in cmd("show")["laid"].split(",")), (m, running))
+    for a in jobs: g.event("jobend", job=jobs[a], how="stopped")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("and the plan pauses with all three waiting for the player", [a["state"] for a in s["plan"]["areas"]] == ["stopped"] * 3 and not s["busy"], s["plan"])
+    ok("after it, calls work again", tool(g, "get_city") [0] is False)
+    cmd("plan end")
+    # the AI service is busy: fewer at once, and the area again after a wait
+    cmd("plan retry 0.5"); tool(g, "propose_plan", summary="busy", areas=[four[0], four[2], four[3]]); cmd("plan all"); ms = nexts(3); jobs = {m.get("area"): m.get("job") for m in ms}
+    g.event("jobend", job=jobs[1], how="error: API Error: 529 Overloaded", retry=True); s = until(lambda s: s["plan"]["areas"][0]["state"] == "waiting")
+    ok("a busy AI service puts the area back to wait", "busy" in s["plan"]["areas"][0]["note"] and s["plan"]["state"] == "building", s["plan"])
+    time.sleep(1.5); ok("with two still running, it does not start again: two at once now", cmd("show")["plan"]["running"] == 2)
+    g.event("jobend", job=jobs[3], how="done"); m = g.call("/chat/next"); ok("when one ends, it tries again", m.get("area") == 1 and m.get("job") != jobs[1], m)
+    g.event("jobend", job=m["job"], how="done"); g.event("jobend", job=jobs[2], how="done"); s = until(lambda s: s["plan"]["state"] == "done"); ok("and the plan is built", [a["state"] for a in s["plan"]["areas"]] == ["done"] * 3, s["plan"]); cmd("plan end")
+    cmd("plan retry 0.2"); tool(g, "propose_plan", summary="tired", areas=[four[0]]); cmd("plan all"); tries = []
+    for _ in range(4):
+        m = g.call("/chat/next"); tries.append(m.get("job")); g.event("jobend", job=m.get("job"), how="error: rate_limit_error", retry=True)
+        if len(tries) < 4: time.sleep(0.3)
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("when the AI service stays busy, the plan pauses after three tries again", len(set(tries)) == 4 and s["plan"]["areas"][0]["state"] == "stopped" and "stayed busy" in s["plan"]["note"], s["plan"])
+    cmd("plan end"); cmd("plan retry 30")
+    # the race of the shared cost limit, many times
+    lost = 0
+    for k in range(10):
+        tool(g, "propose_plan", summary="race", areas=[dict(four[0], cost=500), dict(four[2], cost=500), dict(four[3], cost=500)]); cmd("plan all"); ms = nexts(3); jobs = {m.get("area"): m.get("job") for m in ms}
+        res = {}; ts = [threading.Thread(target=lambda a=a: res.__setitem__(a, tool(g, "build_grid", jobs[a], id=f"r{k}:{a}", cost=600))) for a in jobs]; [t.start() for t in ts]; [t.join(10) for t in ts]
+        if sum(not e for e, _ in res.values()) != 2 or cmd("show")["plan"]["spent"] != 1200: lost += 1
+        for a in jobs: g.event("jobend", job=jobs[a], how="done")
+        until(lambda s: s["plan"]["state"] in ("paused", "done")); cmd("plan end")
+    ok("three helpers racing for the cost limit: exactly two fit, 10 times", lost == 0, lost)
+    # the app goes away during a build
+    tool(g, "propose_plan", summary="gone", areas=[four[0], four[2]]); cmd("plan all"); ms = nexts(2); jobs = [m.get("job") for m in ms]
+    cmd("drop"); s = cmd("show"); ok("when the app disconnects, the plan ends and finished areas stay", s["plan"] is None and "disconnected" in s["messages"][-1]["text"], s["messages"][-1])
+    g = link(); AUTH["Authorization"] = "Bearer " + g.token; g.event("who", "app")
+    ok("and the old job ids count for no area, also after the app connects again", all(tool(g, "query_area", j)[1]["area"] == 0 for j in jobs))
+    ok("nothing of these left a plan", cmd("show")["plan"] is None)
+    cmd("plan roadsok"); cmd("plan parts")
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [3], "purpose": "shops", "brief": "a street"}, {"parts": [1, 2], "purpose": "homes", "brief": "a grid"}]); p = cmd("show")["plan"]
     ok("areas named by the selection's parts keep the parts' numbers; joined parts take the lowest", not e and [(a["n"], a["purpose"]) for a in p["areas"]] == [(3, "shops"), (1, "homes")], (r, p))
     cmd("plan remove 3"); ok("Remove works on the same numbers", [a["state"] for a in cmd("show")["plan"]["areas"]] == ["removed", "waiting"]); cmd("plan end")
@@ -422,6 +523,9 @@ if text == "die": sys.stderr.write("not logged in"); sys.exit(1)
 out([]); out({"type": "control_request"}); out({"type": "control_request", "request_id": "x", "request": {"subtype": "can_use_tool"}}); read(); read()
 out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__city__get_city"}}})
 if text == "slow": call("steps")
+if "[You build one area" in text:
+    n = text.split('"area":')[1].split(",")[0]; t0 = time.time(); w = json.loads(call("query_area")["result"]["content"][0]["text"]); time.sleep(0.8)
+    open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "area" + n), "w").write(json.dumps([w.get("area"), t0, time.time()]))
 city = json.loads(call("get_city")["result"]["content"][0]["text"])["name"]
 out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": f"{text}|{env}|{res}|{city}" + ("|past" if past else "")}}})
 out({"type": "result", "session_id": "S1", "is_error": False, "total_cost_usd": base + 0.01})
@@ -435,11 +539,12 @@ assert sys.stdin.read() == ""
         x = give()
         ok("bridge connects", until(lambda s: s["connected"])["connected"]); ok("the bridge shows the digits", x in (d / "said").read_text())
         two = subprocess.run([sys.executable, str(here.parent / "bridge/citymcp_bridge.py"), "--config", str(d / "config.json"), "--claude", str(fake)], capture_output=True, text=True, timeout=10); ok("a second bridge says that one runs already", two.returncode == 1 and "already running" in two.stderr)
+        S0 = (cmd("show").get("usage") or {}).get("session", 0)  # the split build tests counted helpers' tokens before
         cmd("send héllo"); s = until(lambda s: not s["busy"]); ok("prompt, tool call, reply; Claude gets no token", s["messages"][-1]["text"] == "héllo|clean|-|Testville", s["messages"][-1]["text"])
-        u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "cached": 649, "session": 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
+        u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "cached": 649, "session": S0 + 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
         cmd("send two"); s = until(lambda s: not s["busy"]); ok("conversation resumes", "|S1|" in s["messages"][-1]["text"])
         ok("Claude Code gets only the city tools and its tool search, which loads the rare ones", json.loads((d / "toolsarg").read_text()) == ["ToolSearch", "mcp__city,ToolSearch", "true,100000,5m", "medium"], (d / "toolsarg").read_text())
-        u = until(lambda s: not s["busy"])["usage"]; ok("a new prompt counts from 0, the session goes on", u["input"] == 4230 and u["session"] == 8540, u)
+        u = until(lambda s: not s["busy"])["usage"]; ok("a new prompt counts from 0, the session goes on", u["input"] == 4230 and u["session"] == S0 + 8540, u)
         n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0 + 1); n1 = cmd("stop")["steps"]; s = until(lambda s: not s["busy"], 5); ok("stop works and ends the tool", s["messages"][-1]["text"] == "Stopped." and s["steps"] <= n1 + 1)
         cmd("send slow"); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("an immediate stop is not lost", s["messages"][-1]["text"] == "Stopped.")
         cmd("send die"); s = until(lambda s: not s["busy"]); ok("failure is shown", s["messages"][-1]["text"] == "not logged in")
@@ -464,9 +569,12 @@ assert sys.stdin.read() == ""
         s = cmd("model opus"); ok("a new choice hides the old model; the app has no Default, none chosen is Sonnet", s["model"]["used"] == "" and [m["line"] for m in s["model"]["list"]] == ["fable", "opus", "sonnet", "haiku"], s["model"]); cmd("model ")
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"], s["messages"][-1]["text"])
         cmd("send planner"); until(lambda s: not s["busy"]); cmd("helper haiku"); cmd("plan city one"); cmd("plan roadsok")
-        cmd("propose " + json.dumps({"summary": "s", "areas": [{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[300, 0], [600, 0], [600, 300]], "purpose": "shops", "brief": "a street"}]})); e = cmd("show")["plan"] is None; cmd("plan all")
-        s = until(lambda s: (s.get("plan") or {}).get("state") == "done", 20); m = [x["text"] for x in s["messages"] if x["role"] == "agent"][-2:]
-        ok("bridge: each area runs in a fresh conversation with the helpers' model and Medium effort", not e and len(m) == 2 and all("|-|Testville" in x and '"area":' in x for x in m) and (d / "asked").read_text().split("\n")[-3:-1] == ["haiku", "haiku"] and json.loads((d / "toolsarg").read_text())[3] == "medium", (s.get("plan"), m, (d / "asked").read_text()[-40:]))
+        n0 = len([x for x in cmd("show")["messages"] if x["role"] == "agent"])
+        cmd("propose " + json.dumps({"summary": "s", "areas": [{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[600, 0], [900, 0], [900, 300]], "purpose": "shops", "brief": "a street"}]})); e = cmd("show")["plan"] is None; cmd("plan all")
+        s = until(lambda s: (s.get("plan") or {}).get("state") == "done", 20); m = [x["text"] for x in s["messages"] if x["role"] == "agent"]
+        a1, a2 = [json.loads((d / f"area{k}").read_text()) if (d / f"area{k}").exists() else [0, 0, 0] for k in (1, 2)]
+        ok("bridge: two areas run at once, each in a fresh conversation with the helpers' model and Medium effort, and each call counts for its own area", not e and a1[0] == 1 and a2[0] == 2 and a1[1] < a2[2] and a2[1] < a1[2] and (d / "asked").read_text().split("\n")[-3:-1] == ["haiku", "haiku"] and json.loads((d / "toolsarg").read_text())[3] == "medium", (s.get("plan"), a1, a2, (d / "asked").read_text()[-40:]))
+        ok("bridge: the helpers' words stay out of the chat", len(m) == n0, m[-2:])
         ok("bridge: the window shows the areas as lines of their own", any(x["role"] == "cost" and x["text"] == "Area 1: homes" for x in s["messages"]) and any(x["role"] == "cost" and x["text"].startswith("The plan is built") for x in s["messages"]), s["messages"][-6:])
         cmd("plan end"); cmd("send again"); s = until(lambda s: not s["busy"]); ok("bridge: the planner's own conversation goes on after the helpers", "|S1|" in s["messages"][-1]["text"], s["messages"][-1]["text"]); cmd("helper sonnet")
         def got(s, text): cmd("send " + text); until(lambda s: not s["busy"]); return (d / "got").read_text()

@@ -54,8 +54,10 @@ namespace CityMcp
 
         private static List<float2> F(List<double[]> p) => p.Select(q => new float2((float)q[0], (float)q[1])).ToList();
 
-        /// <summary>The area being built, as the limit for every change, or null.</summary>
+        /// <summary>The area of the running call's job, as the limit for every change, or null.</summary>
         public static List<float2> Area { get { var l = Plans.Limit; return l == null ? null : F(l); } }
+        /// <summary>A job's limit: its area, or for the main roads the player's selection if Stay inside is on.</summary>
+        public static List<float2> LimitOf(Plans.Job j) => j.Limit != null ? F(j.Limit) : Selection.Stay ? Selection.Current?.points : null;
 
         /// <summary>The area being built as a selection, so that "selection": true means it.</summary>
         public static Selection AreaSelection
@@ -262,8 +264,9 @@ namespace CityMcp
             float3 At(float2 v) { var q = new float3(v.x, 0, v.y); q.y = TerrainUtils.SampleHeight(ref h, q); return q; }
             foreach (var (n, pts, state) in all)
             {
-                var color = state == "done" ? new Color(0.4f, 0.9f, 0.4f, 0.9f) : state == "building" || state == "checking" ? new Color(1f, 0.8f, 0.2f, 0.95f)
-                    : state == "failed" ? new Color(1f, 0.35f, 0.3f, 0.95f) : state == "undone" ? new Color(0.6f, 0.6f, 0.6f, 0.7f) : new Color(0.75f, 0.55f, 1f, 0.9f);
+                // As in the plan list: working, checking or being mended yellow, done green, needs you red, undone grey, waiting violet.
+                var color = state == "done" ? new Color(0.4f, 0.9f, 0.4f, 0.9f) : state == "working" || state == "checking" || state == "mending" ? new Color(1f, 0.8f, 0.2f, 0.95f)
+                    : state == "failed" || state == "stopped" ? new Color(1f, 0.35f, 0.3f, 0.95f) : state == "undone" ? new Color(0.6f, 0.6f, 0.6f, 0.7f) : new Color(0.75f, 0.55f, 1f, 0.9f);
                 var p = pts.Select(q => new float2((float)q[0], (float)q[1])).ToList();
                 for (int i = 0, j = p.Count - 1; i < p.Count; j = i++) Line(color, At(p[j]), At(p[i]), 3f);
                 Number(n, Split.Centre(p), (a, b) => Line(color, At(a), At(b), 2.5f));

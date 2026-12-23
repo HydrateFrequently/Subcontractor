@@ -26,26 +26,30 @@ function useShown() {
 }
 // Text beside buttons. It wraps and gives way, so that the buttons stay inside the window: the game's browser does not shrink text by itself.
 const say = (t) => h("div", { className: "citymcp-text" }, t);
-const PLAN_STATE = { waiting: "", building: "building", checking: "checking", done: "done", failed: "check failed", stopped: "stopped", removed: "removed", undone: "undone" };
+const PLAN_STATE = { waiting: "waiting", working: "working", checking: "checking", mending: "being mended", done: "done", failed: "needs you", stopped: "needs you", removed: "removed", undone: "undone" };
 /** A split build: its areas with purpose, cost and state, and its buttons. */
 function Plan({ plan, act, busy }) {
   const idle = !busy && plan.state !== "roads" && plan.state !== "building";
   const head = plan.state === "proposed" ? "Plan: " + plan.areas.length + " areas, " + plan.roads + " main roads, about " + plan.total + (plan.demolish ? ", demolishes " + plan.demolish : "")
     : plan.state === "roads" ? "Plan: building the main roads" : plan.state === "building" ? "Plan: building, " + plan.spent + " of " + plan.approved + " spent"
     : plan.state === "done" ? "Plan built: " + plan.spent + " spent" : "Plan paused" + (plan.note ? ": " + plan.note : "");
-  const done = plan.areas.some((a) => a.state === "done" || a.state === "failed" || a.state === "stopped");
   const left = plan.areas.some((a) => a.state === "waiting" || a.state === "stopped");
+  const running = plan.state === "building" || plan.state === "roads";
+  // Each area its own line: what its helper does now, and its own Stop, Remove or Undo.
+  const button = (a) => running && a.state === "working" ? act("Stop", () => trigger(G, "plan", "stop:" + a.n))
+    : idle && (a.state === "waiting" || a.state === "stopped") ? act("Remove", () => trigger(G, "plan", "remove:" + a.n))
+    : idle && (a.state === "done" || a.state === "failed") ? act("Undo", () => trigger(G, "plan", "undo:" + a.n)) : null;
   return h("div", { className: "citymcp-plan" },
     h("div", { className: "citymcp-row citymcp-sel" }, say(head)),
     plan.areas.filter((a) => a.state !== "removed").map((a) => h("div", { key: a.n, className: "citymcp-row citymcp-next" },
-      h("div", { className: "citymcp-cut" }, a.n + ". " + a.purpose + (a.cost ? ", about " + a.cost : "") + (PLAN_STATE[a.state] ? " (" + PLAN_STATE[a.state] + ")" : "") + (a.note ? ": " + a.note : "")),
-      idle && (a.state === "waiting" || a.state === "stopped") ? act("Remove", () => trigger(G, "plan", "remove:" + a.n)) : null)),
+      h("div", { className: "citymcp-cut" }, a.n + ". " + a.purpose + (a.cost ? ", about " + a.cost : "") + (PLAN_STATE[a.state] && (a.state !== "waiting" || plan.state !== "proposed") ? " (" + PLAN_STATE[a.state] + ")" : "")
+        + (a.state === "working" && a.action ? ": " + a.action : a.note ? ": " + a.note : "")),
+      button(a))),
     idle && plan.state !== "done" ? h("div", { className: "citymcp-row" },
       left ? act(plan.state === "proposed" ? "Build all" : "Continue", () => trigger(G, "plan", "all")) : null,
       left ? act("Build next", () => trigger(G, "plan", "next")) : null,
-      done ? act("Undo area", () => trigger(G, "plan", "undo")) : null,
       act(plan.state === "proposed" ? "Drop plan" : "End", () => trigger(G, "plan", "end"))) : null,
-    idle && plan.state === "done" ? h("div", { className: "citymcp-row" }, done ? act("Undo area", () => trigger(G, "plan", "undo")) : null, act("Close", () => trigger(G, "plan", "end"))) : null);
+    idle && plan.state === "done" ? h("div", { className: "citymcp-row" }, act("Close", () => trigger(G, "plan", "end"))) : null);
 }
 const pickedCount = (label) => { const m = /(\d+) picked/.exec(label || ""); return m ? m[1] : "0"; };
 
@@ -342,10 +346,11 @@ function Window({ onClose }) {
       pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"), pick("pick", "Pick"),
       model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => { setModels(!models); setEfforts(false); } }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null,
       effort ? h("div", { className: "citymcp-act citymcp-model" + (efforts ? " citymcp-on" : ""), onClick: () => { setEfforts(!efforts); setModels(false); setHelping(false); } }, "Effort: " + (effort.list.find((e) => e.level === effort.now) || {}).name) : null,
-      helpers ? h("div", { className: "citymcp-act citymcp-model" + (helping ? " citymcp-on" : ""), onClick: () => { setHelping(!helping); setModels(false); setEfforts(false); } }, "Helpers: " + (helpers.list.find((m) => m.line === helpers.now) || {}).name) : null),
+      helpers ? h("div", { className: "citymcp-act citymcp-model" + (helping ? " citymcp-on" : ""), onClick: () => { setHelping(!helping); setModels(false); setEfforts(false); } }, "Helpers: " + (helpers.count || 3) + " x " + (helpers.list.find((m) => m.line === helpers.now) || {}).name) : null),
     helpers && helping ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
-      helpers.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === helpers.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", m.line); setHelping(false); } }, m.name))) : null,
-    helpers && helping ? h("div", { className: "citymcp-row citymcp-sel" }, say("The model of the helpers that build the areas of a big plan, one area each.")) : null,
+      helpers.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === helpers.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", m.line); setHelping(false); } }, m.name)),
+      [1, 2, 3, 4].map((n) => h("div", { key: n, className: "citymcp-act" + (n === (helpers.count || 3) ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", String(n)); setHelping(false); } }, n + " at once"))) : null,
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-sel" }, say("The helpers build the areas of a big plan, one area each, several at once. Areas side by side never build at the same time.")) : null,
     plan ? h(Plan, { plan, act, busy: s.busy }) : null,
     s.picking === "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say("Picking roads: " + pickedCount(s.selection) + " picked. Click roads and junctions to pick them; click again to drop one. The agent may also change roads joined to them. Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
     s.picking && s.picking !== "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say((s.picking === "district" ? "Choosing a district" : "Drawing an area") + ". Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,

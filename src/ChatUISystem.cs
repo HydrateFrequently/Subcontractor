@@ -64,6 +64,8 @@ namespace CityMcp
             if (what == "all" || what == "next") Plans.Build(what == "all");
             else if (what == "end") Plans.Drop();
             else if (what == "undo") Plans.UndoLast();
+            else if (what != null && what.StartsWith("undo:") && int.TryParse(what.Substring(5), out int u)) Plans.UndoArea(u);
+            else if (what != null && what.StartsWith("stop:") && int.TryParse(what.Substring(5), out int st)) Plans.StopArea(st);
             else if (what != null && what.StartsWith("remove:") && int.TryParse(what.Substring(7), out int n)) Plans.Remove(n);
         }
 

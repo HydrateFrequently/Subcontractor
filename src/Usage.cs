@@ -20,10 +20,7 @@ namespace CityMcp
         private static readonly List<Window> s_Limits = new List<Window>();
 
         /// <summary>A new prompt starts: its count starts at 0, the session's goes on.</summary>
-        public static void Start() { lock (s_Lock) { s_Prompt.Clear(); s_Part = 0; } }
-        private static int s_Part;
-        /// <summary>A split build's next helper: its count starts at 0 in the app, so it is a part of its own and the prompt's total adds them up.</summary>
-        public static void NextPart() { lock (s_Lock) s_Part++; }
+        public static void Start() { lock (s_Lock) s_Prompt.Clear(); }
 
         /// <summary>
         /// The running totals of one answer, or of a whole prompt when the bridge counts. input: all tokens sent, cached or not. Only growth is added to the session.
@@ -46,9 +43,10 @@ namespace CityMcp
         {
             if (e["input"]?.Type == JTokenType.Integer && e["output"]?.Type == JTokenType.Integer)
             {
-                int part; lock (s_Lock) part = s_Part;
-                Set(part == 0 ? "bridge" : "bridge" + part, Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
-                Plans.Tokens(Clamp(e["input"]), Clamp(e["output"]), e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0);
+                // A job of a split build counts from 0 in its own conversation: a part of its own, and the bar adds all parts up.
+                string job = Json.Str(e["job"]);
+                long cached = e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0;
+                Set(job == null ? "bridge" : "job " + job, Clamp(e["input"]), Clamp(e["output"]), cached);
             }
         }
 
