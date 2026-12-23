@@ -63,6 +63,12 @@
 .citymcp-dot-busy { background-color: #59ccff; animation: citymcp-pulse 0.9s ease-in-out infinite alternate; }
 @keyframes citymcp-pulse { from { opacity: 0.35; } to { opacity: 1; } }
 
+/* The compass: the letters go round, what the camera looks at is written in the middle. */
+.citymcp-compass { position: relative; flex: 0 0 auto; width: 3.7em; height: 3.7em; margin: -0.45em 0.5em -0.45em 0.5em; border-width: 1rem; border-style: solid; border-color: rgba(143, 190, 230, 0.3); border-radius: 50%; background-color: rgba(4, 9, 17, 0.45); }
+.citymcp-point { position: absolute; width: 1.2em; height: 1.2em; margin-left: -0.6em; margin-top: -0.6em; display: flex; align-items: center; justify-content: center; font-size: 0.72em; line-height: 1; color: #8ea3b8; }
+.citymcp-north { color: #ff9d8a; font-weight: bold; }
+.citymcp-facing { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-weight: bold; line-height: 1; color: #fff; }
+
 /* The corner to drag for another size. */
 .citymcp-grip { position: absolute; right: 3rem; bottom: 3rem; width: 11rem; height: 11rem; cursor: nwse-resize; border-right-width: 2rem; border-bottom-width: 2rem; border-right-style: solid; border-bottom-style: solid; border-right-color: rgba(185, 202, 219, 0.35); border-bottom-color: rgba(185, 202, 219, 0.35); border-bottom-right-radius: 7rem; z-index: 5; }
 .citymcp-grip:hover { border-right-color: #59ccff; border-bottom-color: #59ccff; }

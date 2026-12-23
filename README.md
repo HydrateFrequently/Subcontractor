@@ -129,6 +129,7 @@ Demolished things, roads included, terrain and money do not come back, and refun
 - **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.
 - Each finished tool call is one grey line.
+- The compass in the title turns with your camera: the letter in the middle is where you look, the ones around it where each direction is on your screen. Its north is the agent's north, so "the western ramp" is on the side of the W.
 - **Text size** is in **Settings** (the sliders at the top right), from 10 to 20; 12 is the usual size. Buttons and icons follow it, and the window grows if it has to. **Disconnect** and **Connect another** are there too.
 - The trash can at the top clears the chat. **Stop** is beside Send while the agent works.
 - When many cards are open at once, they scroll between the chat and the text box.

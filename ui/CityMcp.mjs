@@ -14,6 +14,8 @@ const state$ = bindValue(G, "state", '{"messages":[]}');
 const earlier$ = bindValue(G, "earlier", "[]"); // the chat but its last message: sent only when it changes, not with every piece of an answer
 const rules$ = bindValue(G, "rules", '{"files":[],"city":"","cityName":"","error":"","saved":0,"max":8000}'); // the .md files with standing instructions
 
+const heading$ = bindValue(G, "heading", -1); // where the camera looks, in degrees clockwise from north; -1: no city
+
 const { Scrollable, FloatingButton, Tooltip } = window["cs2/ui"] || {}; // the game's own: the scroll bar, the round buttons at the top left, and the hint at the mouse
 
 // The button and the window sit in different places of the game's screen, so whether the window is open is kept here.
@@ -298,6 +300,17 @@ function Settings({ s, agent, who, turn, redraw, usual }) {
 let draft = "", pending = null, sentBefore = null;
 const MAX = 4000; // characters in a prompt
 
+/** Where the camera looks, in the agent's words: north is z, east is x, as in its map images. What is ahead of the camera is at the top. */
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], WORDS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+function Compass() {
+  const at = useValue(heading$);
+  if (!(at >= 0)) return null;
+  const n = Math.round(at / 45) % 8;
+  return hint("You are looking " + WORDS[n] + ". The letters show where each direction is on your screen.", h("div", { className: "citymcp-compass" },
+    ["N", "E", "S", "W"].map((l, i) => { const a = (i * 90 - at) * Math.PI / 180; return h("div", { key: l, className: "citymcp-point" + (i ? "" : " citymcp-north"), style: { left: 50 + 38 * Math.sin(a) + "%", top: 50 - 38 * Math.cos(a) + "%" } }, l); }),
+    h("div", { className: "citymcp-facing" }, COMPASS[n])));
+}
+
 function Window({ onClose }) {
   const raw = useValue(state$), rawEarlier = useValue(earlier$);
   const earlier = React.useMemo(() => JSON.parse(rawEarlier), [rawEarlier]);
@@ -413,6 +426,7 @@ function Window({ onClose }) {
         h("div", { className: "citymcp-title" }, "Subcontractor"),
         h("div", { className: "citymcp-who" + (s.connected && agent.who === "app" ? " citymcp-act" : ""), onClick: s.connected && agent.who === "app" ? () => turn(open === "agents" ? "" : "agents") : undefined },
           h("div", { className: "citymcp-dot" + (!s.connected ? "" : s.busy ? " citymcp-dot-busy" : " citymcp-dot-good") }), h("div", { className: "citymcp-cut" }, under), s.connected && agent.who === "app" ? icon("down") : null)),
+      h(Compass),
       h("div", { className: "citymcp-row" },
         s.busy ? null : iconAct("trash", "Clear the chat", () => trigger(G, "clear")),
         iconAct("doc", "Instructions", () => turn(open === "rules" ? "" : "rules"), "bare" + (open === "rules" ? " citymcp-on" : "")),

@@ -10,6 +10,7 @@ namespace CityMcp
         private ValueBinding<string> m_State, m_Rules, m_Earlier; // m_Earlier: the chat but its last message, sent only when it changes
         private long m_EarlierSig = -1;
         private ValueBinding<string> m_Unused; // m_Rules apart, so that its files are not sent again with every piece of a reply
+        private ValueBinding<int> m_Heading; // where the player's camera looks, in degrees from north; -1 without a city
         private int m_Seen, m_RulesSeen;
         private bool m_Connected;
         private float m_Next;
@@ -24,6 +25,7 @@ namespace CityMcp
             AddBinding(m_Earlier = new ValueBinding<string>("cityMcp", "earlier", Chat.Earlier(ref m_EarlierSig) ?? "[]"));
             AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false, false)));
             AddBinding(m_Rules = new ValueBinding<string>("cityMcp", "rules", Rules.Snapshot()));
+            AddBinding(m_Heading = new ValueBinding<int>("cityMcp", "heading", -1));
             AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
             AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
@@ -103,9 +105,19 @@ namespace CityMcp
             Chat.Note("Subcontractor fee: " + fee.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), "fee");
         }
 
+        private static int Heading()
+        {
+            var cam = MainThreadSystem.InCity ? UnityEngine.Camera.main : null;
+            if (cam == null) return -1;
+            var v = cam.transform.forward;
+            if (v.x * v.x + v.z * v.z < 1e-4f) v = cam.transform.up; // looking straight down: the screen's up
+            return Geo.Heading(v.x, v.z);
+        }
+
         protected override void OnUpdate()
         {
             if (Mod.Diagnostics) Frames.Watch();
+            m_Heading.Update(Heading()); // each frame, so the compass turns with the camera; it is sent only when it changes
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now < m_Next) return;
             m_Next = now + 0.1f;
