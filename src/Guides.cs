@@ -116,6 +116,29 @@ namespace CityMcp
             return Give(job);
         }
 
+        private static readonly Regex s_Highway = new Regex(@"\bhighway\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// A pointer to the better tool, once per prompt and kind, when the agent lays a highway or puts down an interchange by hand. Nothing is
+        /// refused: both can be right. In R's run of 2026-12-24 the agent drew the big bend itself after refusals, and lost an interchange to a 12% ramp.
+        /// </summary>
+        internal static string Pointer(string tool, JObject args, string job, bool calculator)
+        {
+            if (args == null) return null;
+            if (tool == "do_steps")
+            {
+                foreach (var s in (args["steps"] as JArray)?.OfType<JObject>() ?? Enumerable.Empty<JObject>()) { string p = Pointer(Json.Str(s["tool"]), s["args"] as JObject, job, calculator); if (p != null) return p; }
+                return null;
+            }
+            if (tool != "build_road" && tool != "place_building") return null;
+            string name = Json.Str(args["prefab"]) ?? "", text =
+                tool == "build_road" ? !calculator || !s_Highway.IsMatch(name) ? null : "A highway, or a ramp between two open ends, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points. Keep it for ramps that leave or join a highway partway."
+                : !s_Asks.IsMatch(name) ? null : "On an existing highway, place_interchange is better than placing by hand: it looks along the highway for a good spot, turns and joins it." + (calculator ? " Where there is no highway yet, ask road_calculator whether a highway fits between its ends and the next ones before you place more." : "");
+            if (text == null) return null;
+            lock (s_Given) { string key = "pointer " + tool + " " + job; if (s_Given.ContainsKey(key)) return null; s_Given[key] = DateTime.UtcNow; }
+            return "[Hint from the mod: " + text + "]";
+        }
+
         /// <summary>The same when place_interchange has none that fits. By its message, because a long call fails in wait_for_work.</summary>
         internal static string ForFailure(string message, string job) => message.IndexOf("ready-made interchange", StringComparison.OrdinalIgnoreCase) >= 0 ? Give(job) : null;
 

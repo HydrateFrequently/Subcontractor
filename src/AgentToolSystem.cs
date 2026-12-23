@@ -113,7 +113,7 @@ namespace CityMcp
         public List<string> work_areas;
         public List<string> errors;
         public List<string> warnings;
-        /// <summary>even_slope: the steepest piece after the change, from the heights the nodes really have.</summary>
+        /// <summary>even_slope and ready-made interchanges: the steepest piece after the change, from the heights the nodes really have.</summary>
         public double? slope_percent;
     }
 

@@ -187,7 +187,7 @@ namespace CityMcp
                     if (img.note != null) content.Add(Text(img.note));
                 }
                 else content.Add(Text(JsonConvert.SerializeObject(result, Formatting.None, s_Json)));
-                string guide = Guides.ForSearch(tool.name, args, who?.job);
+                string guide = Guides.ForSearch(tool.name, args, who?.job) ?? Guides.Pointer(tool.name, args, who?.job, Find("road_calculator") != null);
                 if (guide != null) content.Add(Text(guide));
                 return new JObject { ["content"] = content };
             }
@@ -196,7 +196,7 @@ namespace CityMcp
                 bool expected = e is ToolError || e is ArgumentException || e is FormatException || e is InvalidCastException;
                 if (!expected) Mod.log.Error(e, "tool " + tool.name);
                 var said = new JArray(Text(expected ? e.Message : e.GetType().Name + ": " + e.Message));
-                string guide = e is ToolError ? Guides.ForFailure(e.Message, who?.job) : null;
+                string guide = e is ToolError ? Guides.ForFailure(e.Message, who?.job) ?? Guides.Pointer(tool.name, args, who?.job, Find("road_calculator") != null) : null;
                 if (guide != null) said.Add(Text(guide));
                 return new JObject { ["content"] = said, ["isError"] = true };
             }

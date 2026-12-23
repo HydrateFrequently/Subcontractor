@@ -944,7 +944,31 @@ namespace CityMcp
             return new ControlPoint { m_Position = p, m_HitPosition = p, m_Rotation = quaternion.RotateY(math.radians(yaw)), m_ElementIndex = new int2(-1, -1) };
         }
 
-        private static Task<object> PlaceBuilding(JObject a) => One(a, () =>
+        private static async Task<object> PlaceBuilding(JObject a)
+        {
+            var o = await PlaceOne(a);
+            // A ready-made interchange follows the ground, so on a hillside its ramps can come out far too steep.
+            if (o is BuildResult r && r.ok && r.dry_run != true && r.created != null)
+                await MainThreadSystem.City<object>(() =>
+                {
+                    if (City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop", "stamp").category != "stamp") return null;
+                    float most = 0f; float3 at = default;
+                    foreach (var id in r.created)
+                    {
+                        Entity e; try { e = City.Live(id); } catch (ToolError) { continue; }
+                        if (!City.EM.HasComponent<Edge>(e) || !City.EM.HasComponent<Curve>(e)) continue;
+                        var c = City.EM.GetComponentData<Curve>(e).m_Bezier;
+                        float s = math.abs(c.d.y - c.a.y) / math.max(8f, MathUtils.Length(c.xz));
+                        if (s > most) { most = s; at = MathUtils.Position(c, 0.5f); }
+                    }
+                    r.slope_percent = Math.Round(most * 100, 1);
+                    if (most > 0.08f) (r.warnings ?? (r.warnings = new List<string>())).Add($"Its steepest road is {most * 100:0}% near {at.x:0},{at.z:0}; ramps should stay under about 6 to 8%. If the ground slopes there, undo it and try a flatter spot or another type.");
+                    return null;
+                });
+            return o;
+        }
+
+        private static Task<object> PlaceOne(JObject a) => One(a, () =>
         {
             var em = City.EM;
             var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop", "stamp");

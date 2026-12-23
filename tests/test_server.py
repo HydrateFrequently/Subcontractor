@@ -571,6 +571,13 @@ try:
     cmd("plan all"); m = g.call("/chat/next"); ok("Continue tries the stopped piece again", m["area"] == 1, m); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); ok("and goes on", m["area"] == 2, m)
     cmd("plan checkfail"); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); ok("a piece that fails its check is mended once by the planner's model", m["area"] == 2 and m.get("helper") is False, m)
     g.event("jobend", job=m["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "paused"); ok("and then waits for the player", s["plan"]["areas"][1]["state"] == "failed" and "piece 2 needs you" in s["plan"]["note"], s["plan"]); cmd("plan end"); cmd("plan checkok"); cmd("plan roadsok")
+    # hints to the better tool, never a refusal
+    P = lambda tool, args, calc=True, job="hint": cmd("pointer " + json.dumps({"tool": tool, "args": args, "job": job, "calc": calc}))["pointer"]
+    cmd("newprompt"); x = P("build_road", {"prefab": "Highway Oneway - 2 lanes"}); ok("a highway laid with build_road brings a hint to the calculator", x and "road_calculator" in x, x)
+    ok("only once per prompt", P("build_road", {"prefab": "Highway Oneway - 2 lanes"}) is None)
+    x = P("place_building", {"prefab": "Single Point Urban Interchange (SPUI)"}); ok("an interchange placed by hand brings one to place_interchange", x and "place_interchange" in x, x)
+    cmd("newprompt"); ok("also inside do_steps", P("do_steps", {"steps": [{"tool": "set_zoning", "args": {}}, {"tool": "place_building", "args": {"prefab": "Intersection 10 Trumpet"}}]}) is not None)
+    cmd("newprompt"); ok("not for other roads and buildings, and not without the calculator", [P("build_road", {"prefab": "Medium Road"}), P("place_building", {"prefab": "Clinic"}), P("build_road", {"prefab": "Highway Oneway - 2 lanes"}, calc=False), P("bulldoze", {"ids": []}), P("do_steps", {"steps": "x"})] == [None] * 5)
     # R's network run: a stretch that was not built, and interchanges that stand on it
     cmd("plan emptyfails"); tool(g, "propose_plan", summary="r", highways=[H("stretch", (0, 0), (900, 0)), H("interchange", (400, 0))]); cmd("plan all"); m = g.call("/chat/next"); tool(g, "place_interchange", m["job"], highway="1:1", joins="none"); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next")
     ok("a piece where nothing was built goes to the planner's model, with the refusal", m["area"] == 1 and m.get("helper") is False and "nothing was built" in m["text"] and "No ready-made" in m["text"], m)
