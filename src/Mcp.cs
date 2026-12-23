@@ -83,7 +83,7 @@ namespace CityMcp
                 case "tools/list":
                     return Ok(id, new JObject
                     {
-                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
+                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (t.name != "get_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
                         {
                             ["name"] = t.name,
                             ["description"] = t.description,
@@ -101,7 +101,7 @@ namespace CityMcp
         }
 
         /// <summary>The tools in the form of the Claude API.</summary>
-        internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
+        internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
 
         /// <summary>Runs a tool by name and reports it to the job log.</summary>
         internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null)
@@ -110,7 +110,8 @@ namespace CityMcp
             var age = System.Diagnostics.Stopwatch.StartNew();
             var answer = Call(tool, args, work, gone, who);
             Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds, who?.job);
-            Plans.Tool(answer["isError"] != null, who);
+            bool dry = args["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"];
+            Plans.Tool(answer["isError"] != null, who, tool.writes && !dry && Plans.Worked(answer));
             return answer;
         }
 

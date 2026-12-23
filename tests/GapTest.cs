@@ -39,4 +39,16 @@ static class T { static int bad; static void Ok(string n, bool c, string x="") {
   Ok("a main road that stops inside the plan, not at a junction, is loose", Gaps.LooseMainEnd(outer, P(-450,-300), 2));
   Ok("  at a junction it is not", !Gaps.LooseMainEnd(outer, P(-450,-300), 3));
   Ok("  nor at the outer edge", !Gaps.LooseMainEnd(outer, P(-950,-600), 1));
+  // The island plan: main road 2 (the outer ring) as planned, and the city with and without it. A road that goes around a ruin stays near its line.
+  var ring = new[]{ new float2(-684,-452), new float2(-932,-361), new float2(-1127,-182), new float2(-1238,56), new float2(-1250,320), new float2(-1205,405), new float2(-1120,465), new float2(-1030,465), new float2(-946,440) };
+  var other = new List<float2[]>{ new[]{ new float2(-645,-205), new float2(-684,-452) }, new[]{ new float2(-1003,283), new float2(-578,220) } };
+  Ok("island: a main road that was never built is found missing, at its first point", Gaps.MainRoadGap(ring, other) is float2 m1 && m1.x == -932, Gaps.MainRoadGap(ring, other)+"");
+  var built = new List<float2[]>(other){ ring.Select(q => q + new float2(6, 4)).ToArray() };
+  Ok("  once it is there, it is not", Gaps.MainRoadGap(ring, built) == null);
+  var around = ring.Select(q => q).ToArray(); around[4] = new float2(-1210, 300); // around the mill at -1263,312, about 45 m off its line
+  Ok("  a road that goes around something in its way counts", Gaps.MainRoadGap(ring, new List<float2[]>(other){ around }) == null);
+  var half = new List<float2[]>(other){ ring.Take(5).ToArray() };
+  Ok("  half of it is not enough: the gap is where it stops", Gaps.MainRoadGap(ring, half) is float2 g5 && g5.x == -1205, Gaps.MainRoadGap(ring, half)+"");
+  var endOff = new List<float2[]>(other){ ring.Select((q, i) => i == ring.Length - 1 ? new float2(-1000, 457) : q).ToArray() }; // stops about 55 m short of where it joins the crescent
+  Ok("  a road that stops short of its planned end does not count", Gaps.MainRoadGap(ring, endOff) is float2 ge && ge.x == -946, Gaps.MainRoadGap(ring, endOff)+"");
   Console.WriteLine("failures: "+bad); return bad>0?1:0; } }

@@ -52,6 +52,31 @@ namespace CityMcp
             Plans.Joins = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? JoinList(F(a.points)) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
             Plans.BuildRoads = Plans.RoadsByTool;
+            Plans.RoadsCheck = (roads, which) => MainThreadSystem.City(() => MainThreadSystem.InCity ? MissingRoads(roads, which) : "no city is loaded");
+        }
+
+        /// <summary>The plan's main roads with these numbers that are not in the city, or null when they all are: see Gaps.MainRoadGap.</summary>
+        private static string MissingRoads(Newtonsoft.Json.Linq.JArray roads, List<int> which)
+        {
+            var plans = new List<(int n, string prefab, List<float2> pts)>();
+            foreach (int n in which)
+            {
+                if (n < 1 || n > roads.Count || !(roads[n - 1] is Newtonsoft.Json.Linq.JObject r)) continue;
+                var pts = new List<float2>();
+                foreach (var q in (r["points"] as Newtonsoft.Json.Linq.JArray) ?? new Newtonsoft.Json.Linq.JArray())
+                    if (q is Newtonsoft.Json.Linq.JObject o && o["x"] != null && o["z"] != null) pts.Add(new float2((float)o["x"], (float)o["z"]));
+                if (pts.Count > 0) plans.Add((n, Json.Str(r["prefab"]) ?? "road", pts));
+            }
+            if (plans.Count == 0) return null;
+            var all = plans.SelectMany(x => x.pts).ToList();
+            var near = Near(all, 100).roads.Select(x => x.pts).ToList();
+            var gone = new List<string>();
+            foreach (var (n, prefab, pts) in plans)
+            {
+                var gap = Gaps.MainRoadGap(pts, near);
+                if (gap != null) gone.Add($"main road {n} ({prefab}) is not there near {gap.Value.x:0},{gap.Value.y:0}");
+            }
+            return gone.Count == 0 ? null : string.Join("; ", gone);
         }
 
         /// <summary>The selection whose parts the newest plan was made from: the plan draws those areas itself.</summary>

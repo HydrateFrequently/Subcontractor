@@ -50,6 +50,8 @@ namespace CityMcp
             public string note;
             public string action = "";
             public bool repaired;
+            /// <summary>Its first helper ended without changing anything: it had its one new try.</summary>
+            public bool emptyAgain;
             /// <summary>The problem the mod's check found, when the planner's model is to mend the area next.</summary>
             public string mend;
             public int retries, finished;
@@ -72,6 +74,11 @@ namespace CityMcp
             public readonly HashSet<string> roadIds = new HashSet<string>();
             /// <summary>The main roads are not all built (why), so no area starts until the planner has mended them.</summary>
             public string roadsBroken, roadsNote;
+            /// <summary>The numbers (from 1) of the main roads that did not build, and how often the planner tried to mend them.</summary>
+            public List<int> roadsMissing = new List<int>();
+            public int roadsTries;
+            /// <summary>The game looks whether the main roads are there after a mending: nothing starts meanwhile.</summary>
+            public bool roadsChecking;
             /// <summary>The Claude plan's limit was reached: the pause text.</summary>
             public string limited;
             public int approved, spent;
@@ -109,6 +116,8 @@ namespace CityMcp
             internal bool timedOut, stopped;
             internal DateTime stopAt = DateTime.MaxValue;
             internal int steps, refused;
+            /// <summary>Calls that changed the city (writes that were not refused, failed or dry runs).</summary>
+            internal int changed;
             internal long tin, tout, tcached;
             internal string who = "";
             public int Plan => plan.id;
@@ -139,6 +148,15 @@ namespace CityMcp
         public static Func<Area, IReadOnlyCollection<string>, Task<string>> Verify;
         /// <summary>Builds the main roads (build_road steps). Error text or null.</summary>
         public static Func<JArray, Task<string>> BuildRoads;
+        /// <summary>
+        /// Are the plan's main roads with these numbers (from 1) in the city now? Null when they are, else what is missing. The game looks;
+        /// without it (tests), a mending that changed something counts.
+        /// </summary>
+        public static Func<JArray, List<int>, Task<string>> RoadsCheck;
+        /// <summary>A helper that ended without changing anything has failed: its area gets one new helper, then needs the player.</summary>
+        public static bool EmptyFails = true;
+        /// <summary>How often the planner's model may try to mend the main roads before the plan pauses for the player.</summary>
+        public const int RoadTries = 2;
         /// <summary>The id of the loaded city: a plan never goes on in another one.</summary>
         public static Func<string> City = () => "";
         /// <summary>The outline of parts of the player's split selection, joined; throws a ToolError when there are no such parts or they do not join.</summary>
@@ -192,11 +210,28 @@ namespace CityMcp
 
         // ---- progress, for the time limit and the diagnostics log ----
 
-        internal static void Tool(bool refused, Caller who)
+        internal static void Tool(bool refused, Caller who, bool changed = false)
         {
             var j = Find(who);
             if (j == null) return;
-            lock (s_Lock) { j.quiet.Restart(); j.steps++; if (refused) j.refused++; }
+            lock (s_Lock) { j.quiet.Restart(); j.steps++; if (refused) j.refused++; if (changed) j.changed++; }
+        }
+
+        /// <summary>A tool's answer shows that something was done: not refused, and at least one part of it worked.</summary>
+        internal static bool Worked(JObject answer)
+        {
+            if (answer == null || answer["isError"] != null) return false;
+            string text = Json.Str(answer["content"]?[0]?["text"]);
+            if (text == null) return true;
+            try { return Worked(JToken.Parse(text)); } catch (JsonException) { return true; } // a text answer: done
+        }
+
+        private static bool Worked(JToken t)
+        {
+            if (!(t is JObject o)) return true;
+            if (o["done"] is JArray d) return d.Any(x => Worked(x?["result"] ?? x));
+            if (o["dry_run"]?.Type == JTokenType.Boolean && (bool)o["dry_run"]) return false;
+            return !(o["ok"]?.Type == JTokenType.Boolean && !(bool)o["ok"]) && o["error"] == null && o["failed"] == null;
         }
 
         /// <summary>Running token totals of a job, from the app's event.</summary>
@@ -330,7 +365,7 @@ namespace CityMcp
             {
                 ok = true,
                 stored = $"{areas.Count} areas, {roads.Count} main roads, about {Total(plan)} in city money",
-                next = "The plan is shown to the player with numbered outlines. End your reply now with a two-line summary. The player builds it with Build all or Build next, or types a change; then call propose_plan again with the whole changed plan.",
+                next = "The plan is shown to the player with numbered outlines. End your reply now with a two-line summary. The player builds it with Build all or Build next, or types a change; then call propose_plan again with the whole changed plan. get_plan shows it again, also in a later conversation.",
             };
         }
 
@@ -368,6 +403,7 @@ namespace CityMcp
                 p.tired = false;
                 p.limited = null;
                 p.roadsNote = null;
+                p.roadsTries = 0;
                 p.note = null;
                 s_Cap = Models.HelperCount;
                 Undo.Keep = $"plan {p.id} ";
@@ -478,7 +514,16 @@ namespace CityMcp
                     if (s_Plan != p || p.state == "ended") return;
                     p.roadsBuilt = true;
                     p.state = "building";
-                    if (err != null) p.roadsBroken = Cut(err, 800); // the planner's model mends them before any area starts
+                    if (err != null)
+                    {
+                        // The planner's model mends them before any area starts: no area starts without its main roads.
+                        p.roadsBroken = Cut(err, 1200);
+                        p.roadsMissing = s_RoadNo.Matches(err).Cast<System.Text.RegularExpressions.Match>().Select(m => int.Parse(m.Groups[1].Value)).Where(n => n >= 1 && n <= p.roads.Count).ToList();
+                        var later = s_RoadLater.Match(err);
+                        if (later.Success) p.roadsMissing.AddRange(Enumerable.Range(int.Parse(later.Groups[1].Value), Math.Max(0, p.roads.Count - int.Parse(later.Groups[1].Value) + 1)));
+                        p.roadsMissing = p.roadsMissing.Distinct().OrderBy(x => x).ToList();
+                        if (p.roadsMissing.Count == 0) p.roadsMissing = Enumerable.Range(1, p.roads.Count).ToList();
+                    }
                     if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: main roads {(err == null ? "built" : "not all built: " + err)}");
                     Schedule(p);
                 }
@@ -506,7 +551,7 @@ namespace CityMcp
             if (!blocked && p.roadsBroken != null)
             {
                 // The main roads first: once to the planner's model, which sees what was built and mends it.
-                if (s_Jobs.Count == 0 && p.roadsNote == null)
+                if (s_Jobs.Count == 0 && p.roadsNote == null && !p.roadsChecking)
                 {
                     var j = Start(p, null, true, "mending the main roads, planner");
                     j.problem = p.roadsBroken;
@@ -543,7 +588,7 @@ namespace CityMcp
                 foreach (var j in start)
                 {
                     var a = j.area;
-                    if (a == null) { Chat.SendJob(j.id, "Mending the main roads", $"[From the mod, not the player:] The plan's main roads did not all build: {j.problem}\nMend the main roads with build_road (the areas come after you), then end your reply in one line.", true, 0); continue; }
+                    if (a == null) { Chat.SendJob(j.id, "Mending the main roads", MendRoads(p, j.problem), true, 0); continue; }
                     string text = Brief(p, a); // outside the lock: the contents come from the main thread
                     if (j.planner) Chat.SendJob(j.id, $"Area {a.n}: mending", $"[From the mod, not the player:] Area {a.n} of the plan ({a.purpose}) did not pass the mod's check: {j.problem}\nMend it inside the area, then end your reply in one line.\n" + text, true, a.n);
                     else Chat.SendJob(j.id, $"Area {a.n}: {a.purpose}", text, false, a.n);
@@ -551,10 +596,55 @@ namespace CityMcp
             });
         }
 
+        private static readonly System.Text.RegularExpressions.Regex s_RoadNo = new System.Text.RegularExpressions.Regex(@"main road (\d+):"), s_RoadLater = new System.Text.RegularExpressions.Regex(@"main road (\d+) and later not tried");
+
+        /// <summary>The planner's job for main roads that are missing: what went wrong, and the roads as planned, so that it needs nothing from its memory.</summary>
+        private static string MendRoads(Plan p, string problem)
+        {
+            JArray planned;
+            lock (s_Lock) planned = new JArray(p.roadsMissing.Select(n => new JObject { ["main_road"] = n, ["as_planned"] = p.roads[n - 1].DeepClone() }));
+            string list = planned.ToString(Formatting.None);
+            if (list.Length > 6000) list = list.Substring(0, 6000) + "...";
+            return "[From the mod, not the player:] These main roads of the plan are not in the city: " + problem + "\n"
+                + "Build each of them now with build_road, going around what is in the way, and join them to the roads that are there. No area starts before they exist, "
+                + "and the mod looks afterwards whether they are there. End your reply in one line: what you built, and anything you could not build and why.\n"
+                + "The missing main roads, as planned (points are x,z): " + list;
+        }
+
+        /// <summary>The planner's model ended mending the main roads: the game looks whether they are there now. Only then do the areas start.</summary>
+        private static async Task RoadsAfterMend(Plan p, Job j)
+        {
+            List<int> missing; JArray roads;
+            lock (s_Lock) { missing = p.roadsMissing.ToList(); roads = p.roads; }
+            string still;
+            try { still = RoadsCheck != null ? await RoadsCheck(roads, missing) : j.changed > 0 ? null : "nothing was built"; }
+            catch (Exception e) { still = "the mod could not look: " + e.Message; }
+            lock (s_Lock)
+            {
+                p.roadsChecking = false;
+                if (s_Plan != p || p.state == "ended") return;
+                if (still == null)
+                {
+                    p.roadsBroken = null;
+                    p.roadsMissing.Clear();
+                    if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: main roads mended");
+                }
+                else
+                {
+                    p.roadsTries++;
+                    p.roadsBroken = Cut((j.changed == 0 ? "The last try built nothing. " : "") + "Still missing: " + still, 1200);
+                    if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: main roads still missing after try {p.roadsTries}: {Cut(still, 300)}");
+                    if (p.roadsTries >= RoadTries)
+                        p.roadsNote = $"The main roads are still not all there after {p.roadsTries} tries: {Cut(still, 300)}.";
+                }
+                Schedule(p);
+            }
+        }
+
         /// <summary>Nothing runs any more: the plan is done, or waits for the player. Under s_Lock.</summary>
         private static void Settle(Plan p)
         {
-            if (s_Plan != p || p.state != "building" || s_Jobs.Count > 0 || s_Roads != null) return;
+            if (s_Plan != p || p.state != "building" || s_Jobs.Count > 0 || s_Roads != null || p.roadsChecking) return;
             if (p.areas.Any(x => x.state == "checking")) return; // its check goes on, and schedules again
             var waiting = p.areas.Where(x => x.state == "waiting").ToList();
             var needs = p.areas.Where(x => x.state == "stopped" || x.state == "failed").ToList();
@@ -563,7 +653,7 @@ namespace CityMcp
             if (p.stopping) { Pause(p, "Stopped. Finished areas stay. Continue goes on with the rest."); return; }
             if (p.tired) { Pause(p, "The AI service stayed busy, so the plan paused. Wait a little, or choose fewer helpers at once, then press Continue."); return; }
             if (p.over) { Pause(p, OverText(p)); return; }
-            if (p.roadsBroken != null) { Pause(p, (p.roadsNote ?? "The main roads are not all built.") + " Continue lets the planner's model mend them; End keeps what was built."); return; }
+            if (p.roadsBroken != null) { Pause(p, (p.roadsNote ?? "The main roads are not all built.") + " No area starts without its main roads. Continue lets the planner's model try again, also after you built them yourself; End keeps what was built."); return; }
             // A retry is due: the plan keeps running, and the watch starts it at its time.
             if (waiting.Any(x => x.retries > 0 && x.retries < MaxRetries)) return;
             if (waiting.Count > 0 && !p.all)
@@ -652,8 +742,9 @@ namespace CityMcp
                 }
                 if (a == null)
                 {
-                    // The planner mended the main roads: the areas follow. Otherwise the plan pauses, and Continue tries again.
-                    if (done && !j.costRefused) p.roadsBroken = null;
+                    // The planner mended the main roads: the game looks whether they are there, and only then do the areas follow.
+                    // Otherwise the plan pauses, and Continue tries again.
+                    if (done && !j.costRefused) { p.roadsChecking = true; Task.Run(() => RoadsAfterMend(p, j)); }
                     else if (!p.stopping && p.limited == null && !p.over) p.roadsNote = retry ? "The AI service was busy while the main roads were mended." : "The main roads could not be mended: " + Cut(how.StartsWith("error: ") ? how.Substring(7) : how, 200) + ".";
                     Schedule(p);
                 }
@@ -690,6 +781,21 @@ namespace CityMcp
                             if (retry) { a.retries = MaxRetries; p.tired = true; }
                             Schedule(p); // the others go on; this one waits for the player at the end
                         }
+                    }
+                    else if (EmptyFails && j.changed == 0 && !j.finishing)
+                    {
+                        // It ended without changing anything: one new helper (or the mending again), then the player.
+                        a.note = j.planner ? "the mending changed nothing" : "its helper changed nothing";
+                        if (!a.emptyAgain && !p.stopping)
+                        {
+                            a.emptyAgain = true;
+                            a.state = "waiting";
+                            a.note += ": it tries again";
+                            if (j.planner) a.mend = j.problem;
+                        }
+                        else { a.state = "failed"; a.finished = ++s_Finished; }
+                        if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: area {a.n}: {a.note}");
+                        Schedule(p);
                     }
                     else
                     {
@@ -816,24 +922,27 @@ namespace CityMcp
         {
             var tool = Mcp.Find(RoadTool);
             if (tool == null) return RoadTool + " is missing";
-            int built = 0;
+            // Every road that can be built is built: one in the way does not hold up the others. The failed ones are listed with their reason.
+            int built = 0, n = 0;
+            var failed = new List<string>();
             foreach (var r in roads)
             {
-                string left = $" (main roads built: {built} of {roads.Count})";
-                if (Work.Token.IsCancellationRequested) return "Stopped" + left;
+                n++;
+                if (Work.Token.IsCancellationRequested) return string.Join("; ", failed.Concat(new[] { "Stopped" })) + $" (main roads built: {built} of {roads.Count}; main road {n} and later not tried)";
                 var args = r.DeepClone() as JObject ?? new JObject();
+                string bad;
                 try
                 {
                     Mcp.Known(tool, args);
                     var result = await tool.run(args);
-                    string bad = Failed(result == null ? null : JToken.FromObject(result, JsonSerializer.Create(new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore })));
-                    if (bad != null) return $"main road {built + 1}: {bad}" + left;
+                    bad = Failed(result == null ? null : JToken.FromObject(result, JsonSerializer.Create(new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore })));
                 }
-                catch (ToolError e) { return $"main road {built + 1}: {e.Message}" + left; }
-                catch (OperationCanceledException) { return "Stopped" + left; }
-                built++;
+                catch (ToolError e) { bad = e.Message; }
+                catch (OperationCanceledException) { return string.Join("; ", failed.Concat(new[] { "Stopped" })) + $" (main roads built: {built} of {roads.Count}; main road {n} and later not tried)"; }
+                if (bad != null) failed.Add($"main road {n}: {Cut(bad, 300)}");
+                else built++;
             }
-            return null;
+            return failed.Count == 0 ? null : string.Join("; ", failed) + $" (main roads built: {built} of {roads.Count})";
         }
 
         /// <summary>What went wrong in a tool's answer: ok false, errors, failed or error, also in the steps of do_steps. Null when it worked.</summary>
@@ -876,7 +985,7 @@ namespace CityMcp
                 return null;
             }
             // Helpers and the planner's mending alike: the building tools, the plan's cost, its demolition list.
-            if (!HelperTools.Contains(tool)) return $"{tool} is not for the jobs of a plan. Use the building tools for your area only.";
+            if (!HelperTools.Contains(tool)) return j.area == null ? $"{tool} is not for mending the main roads. Use the building tools: build, reroute or demolish only what this plan built or lists for demolition." : $"{tool} is not for the jobs of a plan. Use the building tools for your area only.";
             lock (s_Lock) if (writes && !dry && p.over) { j.costRefused = true; return $"The plan's approved city cost ({p.approved}) is used up. Nothing more is built until the player approves more. End your reply."; }
             string bad = Removes(tool, args, p, j);
             if (bad != null) return bad;
@@ -948,6 +1057,24 @@ namespace CityMcp
                     p.id, p.state, note = p.note, total = Total(p), p.spent, p.approved, over = p.over, roads = p.roads.Count, roadsBuilt = p.roadsBuilt,
                     demolish = p.demolish.Count, running = s_Jobs.Count,
                     areas = p.areas.Select(x => new { x.n, x.purpose, x.cost, x.state, x.note, x.action }).ToArray(),
+                };
+            }
+        }
+
+        /// <summary>For the planner's model (get_plan): the open plan with its coordinates, so that a fresh conversation can go on with it.</summary>
+        public static object Describe()
+        {
+            lock (s_Lock)
+            {
+                var p = s_Plan;
+                if (p == null || p.state == "done" || p.state == "ended") return new { plan = (object)null, note = "There is no open plan." };
+                var missing = p.roadsBroken != null ? p.roadsMissing : new List<int>();
+                return new
+                {
+                    p.id, p.state, note = p.note, summary = p.request, total = Total(p), p.spent, p.approved,
+                    main_roads = p.roads.Select((r, i) => new { n = i + 1, built = p.roadsBuilt && !missing.Contains(i + 1), as_planned = r }).ToArray(),
+                    main_roads_problem = p.roadsBroken,
+                    areas = p.areas.Where(x => x.state != "removed").Select(x => new { x.n, x.purpose, x.state, x.note, x.zone, outline = x.points.Select(q => new[] { Math.Round(q[0]), Math.Round(q[1]) }).ToArray() }).ToArray(),
                 };
             }
         }

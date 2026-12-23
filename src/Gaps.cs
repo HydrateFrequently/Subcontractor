@@ -65,6 +65,37 @@ namespace CityMcp
         }
 
         /// <summary>A main road of the plan that ends inside the plan, not at a junction: it should run on to a junction or to the outer edge.</summary>
+        /// <summary>
+        /// Is a main road of the plan in the city? Its two ends must have a road within EndNear, every planned point one within PointNear
+        /// (a road that goes around something in its way stays near its line). The first planned point with no road near, or null when it is there.
+        /// </summary>
+        public static float2? MainRoadGap(IList<float2> planned, IList<float2[]> roads)
+        {
+            for (int i = 0; i < planned.Count; i++)
+            {
+                float d = Nearest(planned[i], roads), need = i == 0 || i == planned.Count - 1 ? EndNear : PointNear;
+                if (d > need) return planned[i];
+            }
+            return null;
+        }
+
+        public const float EndNear = 25, PointNear = 60;
+
+        private static float Nearest(float2 at, IList<float2[]> roads)
+        {
+            float best = float.MaxValue;
+            foreach (var r in roads)
+                for (int i = 0; i + 1 < r.Length; i++) best = math.min(best, ToSegment(at, r[i], r[i + 1]));
+            return best;
+        }
+
+        private static float ToSegment(float2 p, float2 a, float2 b)
+        {
+            var ab = b - a;
+            float l = math.lengthsq(ab), t = l < 1e-6f ? 0 : math.clamp(math.dot(p - a, ab) / l, 0, 1);
+            return math.distance(p, a + t * ab);
+        }
+
         public static bool LooseMainEnd(IList<float2> outer, float2 at, int roadsThere) => roadsThere < 3 && outer != null && Shape.Contains(outer, at) && Shape.ToBorder(outer, at) > Reach;
     }
 }
