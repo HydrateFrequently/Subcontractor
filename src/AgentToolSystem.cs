@@ -240,6 +240,7 @@ namespace CityMcp
         {
             base.OnGamePreload(purpose, mode);
             Undo.Clear();
+            Highway.Forget();
             Plans.CityChanged();
             PlanGame.Loaded();
             Reborn.Clear();

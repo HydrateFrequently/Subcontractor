@@ -15,13 +15,14 @@ using Node = Game.Net.Node;
 namespace CityMcp
 {
     /// <summary>
-    /// build_highway: both carriageways of a highway through a few points in one call. The mod works out the curve and one steady grade,
-    /// with bridges over water and roads. Only offered with diagnostics on until its exact heights have been seen working in the game.
+    /// build_highway and road_calculator: both carriageways of a highway, or one ramp, between two places. The mod works out the curve and one
+    /// steady grade, with bridges over water and roads (Fit), and when it does not fit, one road that does. Each calculation has a number, and
+    /// build_highway builds that number. Only offered with diagnostics on until its exact heights have been seen working in the game.
     /// </summary>
     internal static class Highway
     {
         private static EntityManager EM => City.EM;
-        private const float kPiece = 80f, kBlend = 160f, kOverWater = 6f, kSpare = 1f, kCut = 6f, kFill = 12f, kOff = 150f;
+        private const float kBlend = 160f;
 
         /// <summary>An open end that the highway goes on from. forward: its traffic goes along the new highway at the start, or comes from it at the end.</summary>
         private sealed class Open { public Entity node, edge; public float3 at; public float2 away; public bool leaves; public RoadKind kind; }
@@ -47,94 +48,104 @@ namespace CityMcp
             return l;
         }
 
-        private sealed class Plan { public List<Course> courses = new List<Course>(); public float length, steepest, highest, deepest, radius; public List<Entity> nodes; public Layout.Route route; public float[] along, y; }
+        /// <summary>One question: which ends, which road, and what the calculator is asked about it.</summary>
+        private sealed class Job
+        {
+            public List<Open> start, end;
+            public RoadKind kind;
+            public bool single;
+            public float gap, hand, steepest;
+            public bool mayMoveFrom, mayMoveTo;
+            public Fit.Ask ask;
+            public Fit.Land land;
+            public bool Pair => kind.oneway && !single;
+            public IEnumerable<Open> Ends => start.Concat(end);
+        }
 
-        private static Plan Make(JObject a)
+        private static Job Read(JObject a)
         {
             var start = Ends(a, "from_ends"); var end = Ends(a, "to_ends");
             string name = Fmt.S(a, "prefab") ?? start.Concat(end).FirstOrDefault()?.kind.name ?? throw new ToolError("Give \"prefab\": the highway type, or open ends to go on from.");
             var kind = RoadKind.Of(City.Find(name, "road").entity);
             if (!kind.highway) throw new ToolError($"\"{name}\" is not a highway. Use build_road for other roads.");
+            var j = new Job { start = start, end = end, kind = kind, single = Fmt.B(a, "one_carriageway") };
+            if (j.single && !kind.oneway) throw new ToolError($"\"{name}\" is two-way: one_carriageway is for one-way roads, such as ramps.");
             if (start.Concat(end).Any(o => o.kind.oneway != kind.oneway)) throw new ToolError($"\"{name}\" is {(kind.oneway ? "one-way" : "two-way")} and the open ends are not.");
-            float gap = kind.oneway ? Fmt.In(a, "gap", kind.width, 100f, kind.width + 8f) : 0f;
-            float slope = math.min(kind.slope, Fmt.In(a, "max_slope_percent", 1f, 15f, 4f) / 100f);
+            if (j.single)
+            {
+                if (start.Count > 1 || end.Count > 1) throw new ToolError("With one_carriageway give one open end at each side.");
+                if (start.Count == 1 && !start[0].leaves) throw new ToolError($"Traffic comes out of the road at {(string)a["from_ends"][0]} the other way: a one-way road runs from from_ends to to_ends. Swap them.");
+                if (end.Count == 1 && end[0].leaves) throw new ToolError($"Traffic of the road at {(string)a["to_ends"][0]} runs against the new one: a one-way road runs from from_ends to to_ends. Swap them.");
+            }
+            j.gap = j.Pair ? Fmt.In(a, "gap", kind.width, 100f, kind.width + 8f) : 0f;
+            j.hand = City.Sys<CityConfigurationSystem>().leftHandTraffic ? -1f : 1f;
+            j.steepest = math.min(kind.slope, Fit.kSteep);
+            string moves = Fmt.S(a, "may_move") ?? "both";
+            j.mayMoveFrom = (moves == "both" || moves == "from") && start.Count > 0; j.mayMoveTo = (moves == "both" || moves == "to") && end.Count > 0;
+            float slope = math.min(kind.slope, Fmt.In(a, "max_slope_percent", 1f, 15f, j.single ? 6f : 4f) / 100f);
 
-            float2 Middle(List<Open> o) => o.Count == 0 ? default : o.Aggregate(default(float2), (s, x) => s + x.at.xz) / o.Count;
-            bool left = City.Sys<CityConfigurationSystem>().leftHandTraffic;
-            float hand = left ? -1f : 1f;
             // With one of the two carriageways given, the middle is half a gap to its side.
-            float2 Centre(List<Open> o, bool first) => o.Count != 1 || !kind.oneway ? Middle(o)
-                : o[0].at.xz - Layout.Right(o[0].away) * hand * (o[0].leaves ? 1f : -1f) * gap / 2f;
+            float2 Centre(List<Open> o) => o.Count == 1 && j.Pair ? o[0].at.xz - Layout.Right(o[0].away) * j.hand * (o[0].leaves ? 1f : -1f) * j.gap / 2f
+                : o.Aggregate(default(float2), (s, x) => s + x.at.xz) / o.Count;
             var points = (a["points"] as JArray)?.Select(Fmt.Pos).ToList() ?? new List<float2>();
             float2? dirA = null, dirB = null;
-            if (start.Count > 0) { points.Insert(0, Centre(start, true)); dirA = math.normalize(start.Aggregate(default(float2), (s, x) => s + x.away)); }
-            if (end.Count > 0) { points.Add(Centre(end, false)); dirB = -math.normalize(end.Aggregate(default(float2), (s, x) => s + x.away)); }
+            if (start.Count > 0) { points.Insert(0, Centre(start)); dirA = math.normalize(start.Aggregate(default(float2), (s, x) => s + x.away)); }
+            if (end.Count > 0) { points.Add(Centre(end)); dirB = -math.normalize(end.Aggregate(default(float2), (s, x) => s + x.away)); }
             for (int i = points.Count - 1; i > 0; i--) if (math.distance(points[i], points[i - 1]) < 20f) { if (i == points.Count - 1 && end.Count > 0) points.RemoveAt(i - 1); else points.RemoveAt(i); }
             if (points.Count < 2) throw new ToolError("Give at least two \"points\" that are 20 m or more apart, or open ends at both sides.");
             if (points.Count > 30) throw new ToolError("At most 30 points. A few are enough: the mod makes the curve.");
 
-            float floor = Fmt.In(a, "min_radius", 50f, 2000f, 350f);
             // Interchanges that the plan puts on this highway later need a straight part.
             var later = (Plans.LaterInterchanges(Work.Here) ?? new List<double[]>()).Select(q => new float2((float)q[0], (float)q[1])).Concat((a["interchanges_at"] as JArray)?.Select(Fmt.Pos) ?? new float2[0]).ToList();
             float From(float2 q) { float d = float.MaxValue; for (int i = 0; i + 1 < points.Count; i++) d = math.min(d, MathUtils.Distance(new Line2.Segment(points[i], points[i + 1]), q, out float _)); return d; }
-            later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList();
-            var route = new Layout.Route(points, dirA, dirB, floor, later);
-            if (route.Length > 12000f) throw new ToolError($"This is {route.Length / 1000f:0.0} km. At most 12 km in one call.");
-            if (route.radius < floor) throw new ToolError($"There is no room for bends of {floor:0} m or more between these ends: the widest that fits is {route.radius:0} m, near {route.bend.x:0},{route.bend.y:0}. The ends point too much away from each other or are too near. Use ends further apart, or let the highway end somewhere else.");
-            if (route.off > kOff) throw new ToolError($"With bends of {floor:0} m or more the highway cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}. This line fits: points [{string.Join(",", route.corners.Select(q => $"[{q.x:0},{q.y:0}]"))}] with the same ends. Call again with it if that is good.");
-            var along = route.Nodes(kPiece);
-            int n = along.Length - 1;
-            // land: the ground there. ground: the same for the heights, but nothing over water, or the bed of a channel would pull the road down.
-            var land = new float[n + 1]; var ground = new float[n + 1]; var low = new float[n + 1]; var high = new float[n + 1];
-            for (int i = 0; i <= n; i++)
+            j.ask = new Fit.Ask
             {
-                float sum = 0f, dry = 0f; int k = 0, kd = 0;
-                for (float s = math.max(0f, along[i] - 40f); s <= math.min(route.Length, along[i] + 40f) + 0.01f; s += 10f) { var q = route.At(s, out _); float h = City.Ground(q); sum += h; k++; if (Site.Water(q) == null) { dry += h; kd++; } }
-                land[i] = sum / k; ground[i] = kd * 2 > k ? dry / kd : float.NaN; low[i] = float.MinValue; high[i] = float.MaxValue;
-            }
+                points = points, first = dirA, last = dirB, slope = slope, reach = j.gap / 2f + kind.width / 2f, above = kind.above, below = kind.below,
+                floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : 350f),
+                ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null,
+                later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList()
+            };
+            Look(j);
+            return j;
+        }
 
-            // Water and the roads that it crosses. A need between two nodes counts for both, because the road is straight between them.
-            float reach = gap / 2f + kind.width / 2f;
-            float2 lo = points[0], hi = lo;
-            for (float s = 0f; s <= route.Length; s += 20f) { var p = route.At(s, out _); lo = math.min(lo, p); hi = math.max(hi, p); }
-            var without = new HashSet<Entity>(start.Concat(end).Select(o => o.edge));
-            var roads = Site.Roads(new Bounds2(lo - reach - 30f, hi + reach + 30f), without);
-            for (int once = 0, i = 0; once < 1; once++)
-            for (float s = 0f; s <= route.Length; s += 5f)
-            {
-                var p = route.At(s, out float2 d);
-                while (i < n - 1 && s > along[i + 1]) i++;
-                float need = float.MinValue, most = float.MaxValue;
-                foreach (float off in new[] { -reach, 0f, reach }) { var w = Site.Water(p + Layout.Right(d) * off); if (w != null) need = math.max(need, w.Value + kOverWater - kind.below); }
-                foreach (var r in roads)
+        /// <summary>What stands on the land around the question, with room for ways round.</summary>
+        private static void Look(Job j)
+        {
+            float2 lo = j.ask.points[0], hi = lo;
+            foreach (var p in j.ask.points) { lo = math.min(lo, p); hi = math.max(hi, p); }
+            var box = new Bounds2(lo - 900f, hi + 900f);
+            var land = j.land = new Fit.Land { ground = City.Ground, water = Site.Water };
+            foreach (var r in Site.Roads(box, new HashSet<Entity>(j.Ends.Select(o => o.edge)))) land.roads.Add(new Fit.Road { curve = r.curve, body = r.body, width = r.width, name = City.PrefabOf(r.e), id = Fmt.Id(r.e) });
+            using (var all = City.Objects(box))
+                foreach (var e in all)
                 {
-                    if (MathUtils.Distance(r.curve.xz, p, out float t) > reach + r.width / 2f) continue;
-                    float theirs = MathUtils.Position(r.curve, t).y, under = theirs + r.body.min - kind.above - kSpare;
-                    if (under >= land[i] - 1f && under >= land[i + 1] - 1f) most = math.min(most, under); // a high bridge: go below it
-                    else need = math.max(need, theirs + r.body.max - kind.below + kSpare);
+                    if (!Courses.Alive(e) || !EM.HasComponent<Game.Buildings.Building>(e) || EM.HasComponent<Game.Common.Owner>(e)) continue;
+                    var prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab;
+                    if (!EM.HasComponent<BuildingData>(prefab)) continue;
+                    var t = EM.GetComponentData<Game.Objects.Transform>(e);
+                    float top = EM.HasComponent<ObjectGeometryData>(prefab) ? EM.GetComponentData<ObjectGeometryData>(prefab).m_Bounds.max.y : 20f;
+                    land.houses.Add(new Fit.House
+                    {
+                        key = e, id = Fmt.Id(e), name = City.PrefabName(prefab), at = t.m_Position.xz, front = math.normalizesafe(math.forward(t.m_Rotation).xz, new float2(0f, 1f)),
+                        half = (float2)EM.GetComponentData<BuildingData>(prefab).m_LotSize * 4f, bottom = t.m_Position.y, top = t.m_Position.y + top,
+                        // Signature buildings count as placed: the player chose them.
+                        placed = !EM.HasComponent<SpawnableBuildingData>(prefab) || EM.HasComponent<SignatureBuildingData>(prefab)
+                    });
                 }
-                for (int k = i; k <= i + 1; k++) { low[k] = math.max(low[k], need); high[k] = math.min(high[k], most); }
-            }
-            float? ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null;
-            var y = Layout.Grade(along, ground, low, high, slope, ya, yb, kCut, kFill, out int bad, out float miss);
-            if (bad >= 0)
-            {
-                var p = route.At(along[bad], out _);
-                throw new ToolError($"Too steep: at {p.x:0},{p.y:0} the highway is {miss:0.0} m from the height it needs to clear what is there, at {slope * 100f:0.0}% at most. It needs about {math.ceil(miss / slope / 10f) * 10f:0} m more length before that place, another line, or a larger max_slope_percent.");
-            }
+        }
 
-            var plan = new Plan { route = route, along = along, y = y, length = route.Length, radius = route.radius, nodes = start.Concat(end).Select(o => o.node).ToList() };
-            for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
-            for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - land[i]); plan.deepest = math.max(plan.deepest, land[i] - y[i]); }
-
-            foreach (bool forward in kind.oneway ? new[] { true, false } : new[] { true })
+        private static List<Course> Lay(Job j, Fit.Plan plan)
+        {
+            var r = new List<Course>();
+            var route = plan.route; var along = plan.along; int n = along.Length - 1;
+            foreach (bool forward in j.Pair ? new[] { true, false } : new[] { true })
             {
-                var s = kind.oneway ? start.FirstOrDefault(o => o.leaves == forward) : start.FirstOrDefault();
-                var e = kind.oneway ? end.FirstOrDefault(o => o.leaves != forward) : end.FirstOrDefault();
-                float usual = kind.oneway ? (forward ? 1f : -1f) * hand * gap / 2f : 0f;
+                var s = j.Pair ? j.start.FirstOrDefault(o => o.leaves == forward) : j.start.FirstOrDefault();
+                var e = j.Pair ? j.end.FirstOrDefault(o => o.leaves != forward) : j.end.FirstOrDefault();
+                float usual = j.Pair ? (forward ? 1f : -1f) * j.hand * j.gap / 2f : 0f;
                 float Off(Open o, float at) { var c = route.At(at, out float2 d); return o == null ? usual : math.dot(o.at.xz - c, Layout.Right(d)); }
-                float offA = Off(s, 0f), offB = Off(e, route.Length);
-                float blend = math.min(kBlend, route.Length / 2f);
+                float offA = Off(s, 0f), offB = Off(e, route.Length), blend = math.min(kBlend, route.Length / 2f);
                 float Ease(float x) { x = math.saturate(x); return x * x * (3f - 2f * x); }
                 var at = new float3[n + 1]; var dir = new float2[n + 1];
                 for (int i = 0; i <= n; i++)
@@ -143,36 +154,143 @@ namespace CityMcp
                     float off = usual + (offA - usual) * wa + (offB - usual) * wb;
                     var c = route.At(along[i], out dir[i]);
                     var q = c + Layout.Right(dir[i]) * off;
-                    at[i] = new float3(q.x, y[i] + (s != null ? (s.at.y - ya.Value) * wa : 0f) + (e != null ? (e.at.y - yb.Value) * wb : 0f), q.y);
+                    at[i] = new float3(q.x, plan.y[i] + (s != null ? (s.at.y - plan.ask.ya.Value) * wa : 0f) + (e != null ? (e.at.y - plan.ask.yb.Value) * wb : 0f), q.y);
                 }
                 if (s != null) { at[0] = s.at; dir[0] = s.away; }
                 if (e != null) { at[n] = e.at; dir[n] = -e.away; }
                 for (int i = 0; i < n; i++)
                 {
-                    var c = new Course { prefab = kind.entity };
+                    var c = new Course { prefab = j.kind.entity };
                     Entity a0 = i == 0 && s != null ? s.node : Entity.Null, b0 = i == n - 1 && e != null ? e.node : Entity.Null;
                     if (forward) { c.curve = Layout.Join(at[i], dir[i], at[i + 1], dir[i + 1]); c.from = a0; c.to = b0; }
                     else { c.curve = Layout.Join(at[i + 1], -dir[i + 1], at[i], -dir[i]); c.from = b0; c.to = a0; }
-                    plan.courses.Add(c);
+                    r.Add(c);
                 }
             }
-            return plan;
+            return r;
         }
+
+        // ---- numbered calculations ----
+
+        private sealed class Kept { public int n; public Job job; public Fit.Plan plan; public List<Course> courses; }
+        private static readonly List<Kept> s_Kept = new List<Kept>();
+        private static int s_Next;
+
+        /// <summary>Another city: the old numbers are worth nothing there.</summary>
+        public static void Forget() { lock (s_Kept) s_Kept.Clear(); }
+
+        private static Kept Keep(Job j, Fit.Plan p)
+        {
+            var k = new Kept { job = j, plan = p, courses = Lay(j, p) };
+            lock (s_Kept) { k.n = ++s_Next; s_Kept.Add(k); if (s_Kept.Count > 40) s_Kept.RemoveAt(0); }
+            return k;
+        }
+
+        private static async Task<BuildResult> Send(Kept k, bool dry) => await Tools.Build(new BuildOp
+        {
+            kind = OpKind.Courses, courses = k.courses, dryRun = dry,
+            prepare = op =>
+            {
+                if (k.job.Ends.Any(o => !Courses.Alive(o.node) || Courses.Ends(o.node).Count != 1)) throw new ToolError("An open end changed meanwhile. Look again.");
+                op.entities = k.plan.gone.Select(b => (Entity)b.key).Where(Courses.Alive).ToList();
+            }
+        });
+
+        /// <summary>
+        /// The road that fits and differs least from what was asked: checked by the game too when it can be built at once. Null when nothing
+        /// realistic fits. In small portions, so that the game does not stand still.
+        /// </summary>
+        private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j)
+        {
+            var others = await MainThreadSystem.City(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
+            int next = 0, asked = 0;
+            while (next < others.Count)
+            {
+                var found = await MainThreadSystem.City(() =>
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (next < others.Count && clock.ElapsedMilliseconds < 12) { var p = Fit.Try(j.land, others[next++], out Fit.Miss _); if (p != null) return p; }
+                    return null;
+                });
+                if (found == null) continue;
+                if (found.ask.Moved) return (null, found, null);
+                var k = await MainThreadSystem.City(() => Keep(j, found));
+                var r = await Send(k, true);
+                if (r.ok) return (k, null, r);
+                lock (s_Kept) s_Kept.Remove(k);
+                if (++asked >= 5) break;
+            }
+            return default;
+        }
+
+        private static object Short(Kept k, Fit.Plan p, BuildResult said) => new
+        {
+            number = k?.n, change = p.ask.change, cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
+            highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
+            crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
+            zoned_buildings_demolished = p.gone.Count == 0 ? (int?)null : p.gone.Count,
+            do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
+        };
+
+        /// <summary>What to say when a road does not fit: one solution, or that there is none.</summary>
+        private static async Task<object> Solution(Job j)
+        {
+            var s = await Solve(j);
+            return s.road == null && s.moved == null ? null : Short(s.road, s.road?.plan ?? s.moved, s.said);
+        }
+
+        private static string Nothing(Job j) => $"No other way that is realistic was found: tried ways round up to 600 m aside, up to {math.max(j.steepest, j.ask.slope) * 100f:0}% steep{(j.mayMoveFrom || j.mayMoveTo ? ", and an end moved by up to 600 m" : "")}. Choose other places, or a simpler interchange.";
+
+        public static async Task<object> Calculate(JObject a)
+        {
+            var job = await MainThreadSystem.City(() => Read(a));
+            Fit.Miss miss = null;
+            var plan = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
+            if (plan == null)
+            {
+                var other = await Solution(job);
+                return new { fits = false, wrong = miss.text, solution = other, note = other == null ? Nothing(job) : null, road = (object)null };
+            }
+            var k = await MainThreadSystem.City(() => Keep(job, plan));
+            var r = await Send(k, true);
+            if (r.ok) return new { fits = true, wrong = (string)null, solution = (object)null, note = $"Build it with build_highway and number {k.n}." + Gone(plan), road = Short(k, plan, r) };
+            lock (s_Kept) s_Kept.Remove(k);
+            var way = await Solution(job);
+            return new { fits = false, wrong = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)), solution = way, note = way == null ? Nothing(job) : null, road = (object)null };
+        }
+
+        private static string Gone(Fit.Plan p) => p.gone.Count == 0 ? "" : $" It demolishes {p.gone.Count} zoned building{(p.gone.Count == 1 ? "" : "s")}, and undo_last cannot bring those back: tell the player how many.";
 
         public static async Task<object> Build(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
-            var plan = await MainThreadSystem.City(() => Make(a));
-            if (!dry) await Saves.BeforeWrite();
-            var r = await Tools.Build(new BuildOp
+            Kept kept = null;
+            if (a["number"] != null && a["number"].Type != JTokenType.Null)
             {
-                kind = OpKind.Courses, courses = plan.courses, dryRun = dry,
-                prepare = op => { if (plan.nodes.Any(e => !Courses.Alive(e))) throw new ToolError("An open end changed meanwhile. Look again."); }
-            });
+                int number = Fmt.I(a, "number", 0, 0, int.MaxValue);
+                lock (s_Kept) kept = s_Kept.FirstOrDefault(k => k.n == number);
+                if (kept == null) throw new ToolError($"There is no calculation {number} any more. Ask road_calculator again.");
+            }
+            else
+            {
+                var job = await MainThreadSystem.City(() => Read(a));
+                Fit.Miss miss = null;
+                var found = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
+                if (found == null)
+                {
+                    var other = await Solution(job);
+                    throw new ToolError("Nothing was built. " + miss.text + (other == null ? " " + Nothing(job) : " This one fits: " + Newtonsoft.Json.JsonConvert.SerializeObject(other, Mcp.s_Json) + " With a number: build it with build_highway and only that number."));
+                }
+                kept = await MainThreadSystem.City(() => Keep(job, found));
+            }
+            var plan = kept.plan;
+            if (!dry) await Saves.BeforeWrite();
+            var r = await Send(kept, dry);
             float? off = null;
+            if (r.ok && plan.gone.Count > 0) (r.warnings ?? (r.warnings = new List<string>())).Add(Gone(plan).Trim());
             if (r.ok && !dry)
             {
-                var got = await Courses.Reached(plan.courses);
+                var got = await Courses.Reached(kept.courses);
                 off = got.off;
                 if (got.off > 0.5f) (r.warnings ?? (r.warnings = new List<string>())).Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
                 if (got.lost > 0) (r.warnings ?? (r.warnings = new List<string>())).Add($"{got.lost} ends of its pieces are not where they were planned. Look at the highway with query_area.");
@@ -185,8 +303,8 @@ namespace CityMcp
                 passes_your_points_within_m = Math.Round(plan.route.off),
                 planned_heights = Enumerable.Range(0, plan.along.Length).Where(i => i % step == 0 || i == plan.along.Length - 1).Select(i => { var q = plan.route.At(plan.along[i], out _); return new[] { Math.Round(q.x), Math.Round(q.y), Math.Round(plan.y[i], 1) }; }).ToArray(),
                 heights_off_by_at_most_m = off == null ? (double?)null : Math.Round(off.Value, 2),
-                r.ok, dry_run = dry ? true : (bool?)null, r.cost, length_m = Math.Round(plan.length), steepest_percent = Math.Round(plan.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(plan.radius, 9999f)),
-                tight_bend = plan.radius < 350f ? "tighter than 350 m, as asked" : null,
+                r.ok, dry_run = dry ? true : (bool?)null, r.cost, length_m = Math.Round(plan.route.Length), steepest_percent = Math.Round(plan.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(plan.route.radius, 9999f)),
+                tight_bend = !kept.job.single && plan.route.radius < 350f ? "tighter than 350 m, as asked" : null,
                 highest_above_ground_m = Math.Round(plan.highest), deepest_below_ground_m = Math.Round(plan.deepest), r.ends, r.errors, r.warnings
             };
         }

@@ -190,7 +190,7 @@ namespace CityMcp
         public static Func<string> OfficeWhy = () => "";
 
         /// <summary>Tools that a helper gets. The planner's tool propose_plan and undo are not among them.</summary>
-        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway",
+        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway", "road_calculator",
             "place_building", "add_upgrade", "set_zoning", "set_road_service", "replace_road", "bulldoze", "do_steps", "wait_for_work", "find_problems", "get_lanes" };
 
         // ---- who may take part ----
@@ -1113,7 +1113,7 @@ namespace CityMcp
             // Helpers and the planner's mending alike: the building tools, the plan's cost, its demolition list.
             if (!HelperTools.Contains(tool)) return j.area == null ? $"{tool} is not for mending the main roads. Use the building tools: build, reroute or demolish only what this plan built or lists for demolition." : $"{tool} is not for the jobs of a plan. Use the building tools for your area only.";
             // They take existing highway away, so they are for the pieces that the player approved as such.
-            if ((tool == "place_interchange" || tool == "build_highway") && j.area != null && !j.area.highway) return $"{tool} is only for the plan's highway pieces. Join the roads that are there.";
+            if ((tool == "place_interchange" || tool == "build_highway" || tool == "road_calculator") && j.area != null && !j.area.highway) return $"{tool} is only for the plan's highway pieces. Join the roads that are there.";
             lock (s_Lock) if (writes && !dry && p.over) { j.costRefused = true; return $"The plan's approved city cost ({p.approved}) is used up. Nothing more is built until the player approves more. End your reply."; }
             string bad = Removes(tool, args, p, j);
             if (bad != null) return bad;
