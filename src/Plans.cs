@@ -12,6 +12,13 @@ namespace CityMcp
     /// then gives each area to a fresh helper conversation, one at a time, and checks each finished area without AI.
     /// No game types, so it can be tested outside the game. The game side fills in the delegates below.
     /// </summary>
+    /// <summary>Who made a tool call: the app that runs the game's chat (chat), and the area job its helper was started for (job), or null for the mod itself.</summary>
+    public sealed class Caller
+    {
+        public bool chat;
+        public string job;
+    }
+
     public static class Plans
     {
         public const int MaxAreas = 12;
@@ -60,8 +67,8 @@ namespace CityMcp
         private static long s_In, s_Out, s_Cached;
         private static string s_Who = "";
 
-        internal static void Tool(bool refused) { lock (s_Lock) { if (s_Plan == null || !s_Clock.IsRunning) return; s_Steps++; if (refused) s_Refused++; } }
-        internal static void Tokens(long input, long output, long cached) { lock (s_Lock) { s_In = input; s_Out = output; s_Cached = cached; } }
+        internal static void Tool(bool refused, Caller who) { lock (s_Lock) { if (s_Plan == null || s_Job == null || who == null || !who.chat || who.job != s_Job) return; Progress(); if (!s_Clock.IsRunning) return; s_Steps++; if (refused) s_Refused++; } }
+        internal static void Tokens(long input, long output, long cached) { lock (s_Lock) { if (s_Job != null) Progress(); s_In = input; s_Out = output; s_Cached = cached; } }
 
         /// <summary>Starts counting a job. Under s_Lock.</summary>
         private static void Count(string who) { s_Who = who; s_Steps = s_Refused = 0; s_In = s_Out = s_Cached = 0; s_Clock.Restart(); }
@@ -97,16 +104,47 @@ namespace CityMcp
             "place_building", "add_upgrade", "set_zoning", "set_road_service", "replace_road", "bulldoze", "do_steps", "wait_for_work", "find_problems", "get_lanes" };
 
         public static bool HelperRunning { get { lock (s_Lock) return s_Active != null && !s_Repairing; } }
+        /// <summary>A call of the running helper: it sees only the helper tools.</summary>
+        public static bool IsHelper(Caller who) { lock (s_Lock) return who != null && who.chat && s_Job != null && who.job == s_Job && s_Active != null && !s_Repairing; }
         /// <summary>The outline that every change must stay inside while an area is built, or null.</summary>
         public static List<double[]> Limit { get { lock (s_Lock) return s_Active?.points; } }
         public static int ActiveNumber { get { lock (s_Lock) return s_Active?.n ?? 0; } }
         public static bool Exists { get { lock (s_Lock) return s_Plan != null; } }
+
+        // ---- who may take part ----
+
+        /// <summary>Split builds need Claude Code through the app: its helpers are fresh conversations with only the city tools. A joined session,
+        /// Codex, an API key or a local model would get the helpers' jobs with tools of their own, or not the helpers' model.</summary>
+        public static bool Available => Agents.Kind == "app" && Models.HelpersOffered;
+        public const string Unavailable = "Split builds work only with Claude Code through the Subcontractor app. Choose Claude Code in the app (not an open session that joined, Codex, an API key or a local model), then try again.";
+
+        /// <summary>The job id of the area job that runs now, or null: calls with another id are late calls of an ended job.</summary>
+        private static string s_Job;
+        private static int s_Jobs;
+        private static string NewJob(Plan p, int n) => s_Job = $"p{p.id}-a{n}-{++s_Jobs}";
+
+        /// <summary>Seconds a helper may go without a tool call or tokens before its area is stopped. Settable for the tests.</summary>
+        public static double HelperTimeout = 300;
+        private static readonly System.Diagnostics.Stopwatch s_Quiet = new System.Diagnostics.Stopwatch();
+        private static bool s_TimedOut;
+        private static System.Threading.Timer s_Watch;
+
+        private static void Watch()
+        {
+            bool stop = false;
+            lock (s_Lock)
+                if (s_Job != null && !s_TimedOut && s_Quiet.Elapsed.TotalSeconds > HelperTimeout) { s_TimedOut = true; stop = true; }
+            if (stop) { if (Mod.Diagnostics) Mod.log.Info("Plan: a job made no progress, so it is stopped"); Chat.Stop(); }
+        }
+
+        private static void Progress() { s_Quiet.Restart(); }
         public static bool Running { get { lock (s_Lock) return s_Plan != null && (s_Plan.state == "roads" || s_Plan.state == "building"); } }
 
         // ---- the planner's tool ----
 
         public static object Propose(JObject a)
         {
+            if (!Available) throw new ToolError(Unavailable);
             lock (s_Lock)
             {
                 if (s_Active != null || s_Plan != null && (s_Plan.state == "roads" || s_Plan.state == "building")) throw new ToolError("A plan is being built. Wait until it ends, or ask the player to press Stop.");
@@ -182,6 +220,7 @@ namespace CityMcp
                 p = s_Plan;
                 if (p == null || s_Active != null || p.state == "roads" || p.state == "building" || p.state == "done" || p.state == "ended") return;
                 if (Chat.Busy) { Chat.Note("Wait until the agent's reply ends, then build the plan."); return; }
+                if (!Available) { Chat.Note(Unavailable); return; }
                 if (p.city != City()) { EndLocked(p, "The plan was made in another city, so it was dropped."); return; }
                 if (p.state == "proposed")
                 {
@@ -193,6 +232,7 @@ namespace CityMcp
                 p.all = all;
                 p.note = null;
                 Undo.Keep = $"plan {p.id} ";
+                if (s_Watch == null) s_Watch = new System.Threading.Timer(_ => Watch(), null, 1000, 1000);
             }
             Go(p);
         }
@@ -248,7 +288,7 @@ namespace CityMcp
             Chat.Note($"Plan: building {p.roads.Count} main road{(p.roads.Count == 1 ? "" : "s")}.", "cost");
             Task.Run(async () =>
             {
-                string err;
+                string err, job;
                 Undo.Tag = $"plan {p.id} roads";
                 try { err = BuildRoads == null ? "main roads cannot be built here" : await BuildRoads(p.roads); }
                 catch (Exception e) { err = e.Message; }
@@ -259,11 +299,13 @@ namespace CityMcp
                     p.roadsBuilt = true;
                     if (err == null) { Next(p); return; }
                     // Once to the planner's model, which can see what was built and mend it.
+                    if (!Available) { Pause(p, "The agent was switched, so the plan paused. " + Unavailable + " Then press Continue."); return; }
                     s_Repairing = true;
                     p.state = "building";
                     Count("mending the main roads, planner");
+                    job = NewJob(p, 0);
                 }
-                Chat.SendHelper("Mending the main roads", $"[From the mod, not the player:] The plan's main roads did not all build: {Cut(err, 800)}\nMend the main roads with build_road (the areas come after you), then end your reply in one line.", 0, true);
+                Chat.SendHelper("Mending the main roads", $"[From the mod, not the player:] The plan's main roads did not all build: {Cut(err, 800)}\nMend the main roads with build_road (the areas come after you), then end your reply in one line.", 0, true, job);
             });
         }
 
@@ -280,6 +322,7 @@ namespace CityMcp
                 return;
             }
             if (p.over) { Pause(p, $"The plan has used {p.spent} of the {p.approved} approved. Continue approves more."); return; }
+            if (!Available) { Pause(p, "The agent was switched, so the plan paused. " + Unavailable + " Then press Continue."); return; }
             p.state = "building";
             s_Active = a;
             s_Repairing = false;
@@ -287,8 +330,9 @@ namespace CityMcp
             a.note = null;
             Undo.Tag = a.Tag(p.id);
             Count($"area {a.n} ({a.purpose}), helper {Models.Helper}");
+            string job = NewJob(p, a.n);
             Chat.Touch();
-            Task.Run(() => Chat.SendHelper($"Area {a.n}: {a.purpose}", Job(p, a), a.n));
+            Task.Run(() => Chat.SendHelper($"Area {a.n}: {a.purpose}", Job(p, a), a.n, false, job));
         }
 
         private static void Pause(Plan p, string why)
@@ -296,6 +340,7 @@ namespace CityMcp
             p.state = "paused";
             p.note = why;
             s_Active = null;
+            s_Job = null;
             Undo.Tag = null;
             Chat.Note(why, "cost");
             Chat.Touch();
@@ -332,6 +377,11 @@ namespace CityMcp
             {
                 p = s_Plan; a = s_Active; repair = s_Repairing;
                 if (p == null || p.state == "ended") return;
+                if (s_Job == null) return; // a prompt of the player's own, not a job of the plan
+                s_Job = null;
+                bool late = s_TimedOut;
+                s_TimedOut = false;
+                if (late) how = "error: no progress";
                 Log(how);
                 if (how == "disconnected") { EndLocked(p, "The app was disconnected, so the plan ended. Finished areas stay."); return; }
                 if (repair && a == null) { s_Repairing = false; if (how == "done") Next(p); else Pause(p, "The main roads could not be mended: " + Cut(how, 200)); return; }
@@ -339,8 +389,9 @@ namespace CityMcp
                 if (how != "done")
                 {
                     a.state = "stopped";
-                    a.note = how.StartsWith("error: Stopped") ? "stopped" : Cut(how, 200);
-                    Pause(p, $"Area {a.n} {(a.note == "stopped" ? "was stopped" : "ended with an error")}. Finished areas stay. Continue goes on with area {a.n}.");
+                    a.note = late ? $"no progress for {HelperTimeout / 60:0.#} minutes" : how.StartsWith("error: Stopped") ? "stopped" : Cut(how, 200);
+                    Pause(p, late ? $"Area {a.n} made no progress for {HelperTimeout / 60:0.#} minutes, so it was stopped. Finished areas stay. Continue tries area {a.n} again."
+                        : $"Area {a.n} {(a.note == "stopped" ? "was stopped" : "ended with an error")}. Finished areas stay. Continue goes on with area {a.n}.");
                     return;
                 }
                 a.state = "checking";
@@ -375,8 +426,16 @@ namespace CityMcp
                     return;
                 }
             }
-            if (repair) lock (s_Lock) Count($"mending area {a.n}, planner");
-            if (repair) Chat.SendHelper($"Area {a.n}: mending", $"[From the mod, not the player:] Area {a.n} of the plan ({a.purpose}) did not pass the mod's check: {problem}\nMend it inside the area, then end your reply in one line.\n" + Job(p, a), a.n, true);
+            if (!repair) return;
+            string job;
+            lock (s_Lock)
+            {
+                if (s_Plan != p || p.state == "ended") return;
+                if (!Available) { a.state = "failed"; a.note = Cut(problem, 300); Pause(p, "The agent was switched, so the plan paused. " + Unavailable + " Then press Continue."); return; }
+                Count($"mending area {a.n}, planner");
+                job = NewJob(p, a.n);
+            }
+            Chat.SendHelper($"Area {a.n}: mending", $"[From the mod, not the player:] Area {a.n} of the plan ({a.purpose}) did not pass the mod's check: {problem}\nMend it inside the area, then end your reply in one line.\n" + Job(p, a), a.n, true, job);
         }
 
         /// <summary>A change was applied (on the main thread): its cost and what it made.</summary>
@@ -392,12 +451,27 @@ namespace CityMcp
             }
         }
 
-        /// <summary>Refuses what a helper may not do. Null when allowed.</summary>
-        public static string Refuse(string tool, bool writes, JObject args)
+        /// <summary>Refuses what a helper or another program may not do while a plan builds. Null when allowed.</summary>
+        public static string Refuse(string tool, bool writes, JObject args, Caller who)
         {
-            Plan p; bool helper;
-            lock (s_Lock) { p = s_Plan; helper = s_Active != null && !s_Repairing; if (p == null || p.state != "roads" && p.state != "building") return null; }
+            bool chat = who != null && who.chat;
+            if (tool == "propose_plan")
+            {
+                if (!Available) return Unavailable;
+                if (!chat) return "Only the agent of the game's chat can propose a plan.";
+            }
+            Plan p; bool helper, current;
+            lock (s_Lock)
+            {
+                p = s_Plan;
+                if (p == null || p.state != "roads" && p.state != "building") return null;
+                current = chat && s_Job != null && who.job == s_Job;
+                helper = current && s_Active != null && !s_Repairing;
+            }
             if (tool == "propose_plan") return "A plan is being built. Wait until it ends.";
+            bool dry = args?["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"];
+            if (!chat && writes && !dry) return "A split build is running in the game. Other programs can only look until it ends or the player presses Stop. Nothing was done.";
+            if (chat && !current && writes && !dry) return "This call comes from a job of the plan that has ended. Nothing was done. End your reply.";
             if (!helper) return null;
             if (!HelperTools.Contains(tool)) return $"{tool} is not for helpers. Use the building tools for your area only.";
             lock (s_Lock) if (writes && p.over) return $"The plan's approved city cost ({p.approved}) is used up. Nothing more is built until the player approves more. End your reply.";
@@ -423,6 +497,7 @@ namespace CityMcp
         {
             p.state = "ended";
             s_Active = null;
+            s_Job = null;
             s_Repairing = false;
             Undo.Tag = null;
             Undo.Keep = null;

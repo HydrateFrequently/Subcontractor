@@ -5,7 +5,7 @@ Run it on the same computer as the game: python3 citymcp_bridge.py, or once with
 In the game, click Agent, then Connect, compare the six digits and click Allow. The session token stays in this program's memory.
 The agent gets only the city tools, through this program: no token, no shell, no files, no other MCP servers.
 """
-import argparse, hashlib, hmac, http.client, importlib.util, json, math, os, queue, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, types
+import argparse, hashlib, re, hmac, http.client, importlib.util, json, math, os, queue, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, types
 from pathlib import Path
 
 SYSTEM = ("You are the city agent inside a running Cities: Skylines II game. The player types in a small in-game window and knows the game very well. "
@@ -468,10 +468,22 @@ class Tell:
             return False
 
 
-def forward(game, msg):
-    """One MCP message from Claude to the game. None when it needs no answer."""
+JOB_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def forward(game, msg, job=None):
+    """One MCP message from Claude to the game. None when it needs no answer. job: the mod's id of a split build's area job, added here so that
+    the helper never sees it: the mod gives that job's limits to calls that carry it, and refuses late calls of a job that has ended."""
     if type(msg) is not dict:
         return None
+    if type(msg.get("params")) is dict:
+        meta = msg["params"].get("_meta")
+        meta = {k: v for k, v in meta.items() if not str(k).startswith("subcontractor/")} if type(meta) is dict else {}  # never one of Claude's own
+        if job:
+            meta["subcontractor/job"] = job
+        msg = dict(msg, params=dict(msg["params"], _meta=meta))
+        if not meta:
+            del msg["params"]["_meta"]
     try:
         answer = game.call("/mcp", msg, timeout=300)
     except Unauthorized:
@@ -536,6 +548,7 @@ def expired(session, ended, now, agent, minutes=60):
 class Job:
     def __init__(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False):
         self.helper = helper is True  # one area of a split build: a fresh conversation that leaves the planner's alone
+        self.id = None  # the mod's id of a split build's job, sent along with its tool calls
         self.cache = 60 if cache == 60 else 5  # minutes in the prompt cache (config.json cacheMinutes); Claude Code takes 5m or 1h
         self.by = by if by == "codex" else "claude"
         self.text, self.shown = text, shown or text
@@ -712,8 +725,9 @@ class Agent:
         self.codex = part("codex").Codex(types.SimpleNamespace(**globals()), codex, self) if codex else None
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False):
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False, job_id=None):
         job = Job(text, shown, chat, past, prefabs, model, rules, agent, by, effort, cache, helper)
+        job.id = job_id if type(job_id) is str and JOB_ID.fullmatch(job_id) else None
         with self.lock:
             self.open.append(job)
         self.jobs.put(job)
@@ -934,7 +948,7 @@ class Agent:
                     if job.over:
                         return
                     if not job.stopped:
-                        got = forward(game, q.get("message")) or {"jsonrpc": "2.0", "result": {}}
+                        got = forward(game, q.get("message"), job.id) or {"jsonrpc": "2.0", "result": {}}
                         r = {"subtype": "success", "request_id": m.get("request_id"), "response": {"mcp_response": got}}
                         line = tool_line(q.get("message"), got)
                         if line and not job.over:
@@ -1330,7 +1344,7 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True)
+            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True, m.get("job"))
         elif kind == "stop":
             if not agent.stop():
                 game.event("error", "Stopped.")  # nothing runs here: free the window

@@ -134,7 +134,7 @@ namespace CityMcp
         /// One job of a split build (Plans): a fresh helper conversation with the Helpers model, or (planner) the planner's model mending something.
         /// Same contract, so no protesters and no office check; the token count goes on from the plan's start. Waits for the last prompt to close.
         /// </summary>
-        public static void SendHelper(string shown, string text, int area, bool planner = false)
+        public static void SendHelper(string shown, string text, int area, bool planner, string job)
         {
             for (int i = 0; i < 100; i++) { lock (s_Lock) if (!s_Busy && !s_Ending) break; Thread.Sleep(50); }
             lock (s_Lock)
@@ -145,7 +145,7 @@ namespace CityMcp
                 Usage.NextPart();
                 s_Busy = true;
                 s_Status = "Thinking";
-                var o = new JObject { ["type"] = "prompt", ["text"] = text, ["chat"] = s_Id, ["helper"] = !planner, ["area"] = area, ["cache"] = Direct.CacheMinutes };
+                var o = new JObject { ["type"] = "prompt", ["text"] = text, ["chat"] = s_Id, ["helper"] = !planner, ["area"] = area, ["job"] = job, ["cache"] = Direct.CacheMinutes };
                 if (planner) { o["fresh"] = false; if (Models.App != "") o["model"] = Models.App; if (Models.AppEffort != "") o["effort"] = Models.AppEffort; }
                 else { if (Models.Helper != "") o["model"] = Models.Helper; if (Models.HelperEffort != "") o["effort"] = Models.HelperEffort; }
                 if (Agents.Chosen != "" && planner) o["agent"] = Agents.Chosen;
@@ -272,6 +272,7 @@ namespace CityMcp
                 Agents.Gone();
                 bridge = s_Bridge;
                 s_Bridge = default;
+                s_Polling = false;
                 s_Hold = s_Queue.Count > 0;
                 if (s_Busy) { reply = Reply(); Add("error", "Disconnected."); s_Busy = false; s_Status = ""; }
                 Monitor.PulseAll(s_Lock);
@@ -300,19 +301,66 @@ namespace CityMcp
             if (i > 0) { s_Messages.RemoveRange(0, i); s_Trimmed = true; }
         }
 
+        private static bool s_Polling; // the companion's long poll is open now
+        private static double s_PollEnd = double.MinValue;
+
+        /// <summary>
+        /// True when life is the session of the companion that runs the chat. A session becomes it with its first poll or event when there is none,
+        /// or when the one before has gone: its session ended, it left its poll (the app closed), or it has not polled for 35 s, when the window counts it as disconnected. So another paired program cannot take the chat
+        /// (its prompts, its events, a split build's jobs) while the app is connected, and the app gets it back at once when it connects again.
+        /// </summary>
+        private static bool Claim(CancellationToken life)
+        {
+            if (life == default || life.IsCancellationRequested) return false;
+            if (s_Bridge == life) return true;
+            bool free = s_Bridge == default || s_Bridge.IsCancellationRequested || !s_Polling && (s_PollEnd == double.MinValue || s_Watch.Elapsed.TotalSeconds - s_PollEnd > 35);
+            if (!free) return false;
+            s_Bridge = life;
+            s_LastN = 0;
+            s_Polling = false;
+            s_PollEnd = s_Watch.Elapsed.TotalSeconds; // as if it had just polled
+            return true;
+        }
+
+        /// <summary>For tool calls: from the companion that runs the chat.</summary>
+        public static bool IsApp(CancellationToken life) { lock (s_Lock) return life != default && !life.IsCancellationRequested && s_Bridge == life; }
+
         /// <summary>Long poll used by the companion script. Null when its session ended.</summary>
         public static string Next(int waitMs, CancellationToken life, Func<bool> gone)
         {
             lock (s_Lock)
             {
                 if (life.IsCancellationRequested) return null;
+                // While another program runs the chat this one gets nothing: it waits, and takes over if that one goes.
+                var until = s_Watch.Elapsed.TotalMilliseconds + Math.Min(waitMs, 5000);
+                while (!Claim(life))
+                {
+                    double left = until - s_Watch.Elapsed.TotalMilliseconds;
+                    if (left <= 0 || gone()) return life.IsCancellationRequested ? null : "{}";
+                    Monitor.Wait(s_Lock, (int)Math.Min(left, 1000));
+                    if (life.IsCancellationRequested) return null;
+                }
                 s_LastPoll = s_Watch.Elapsed.TotalSeconds;
-                if (s_Bridge != life) s_LastN = 0;
-                s_Bridge = life;
-                if (s_Out.Count == 0) Monitor.Wait(s_Lock, waitMs);
-                if (life.IsCancellationRequested || gone()) return null; // leave the message for the next poll
-                s_LastPoll = s_Watch.Elapsed.TotalSeconds;
-                return s_Out.Count > 0 ? s_Out.Dequeue().ToString(Formatting.None) : "{}";
+                s_Polling = true;
+                try
+                {
+                    // Looks every second whether the app is still there, so that a closed app frees the chat at once.
+                    var end = s_Watch.Elapsed.TotalMilliseconds + waitMs;
+                    while (s_Out.Count == 0 && s_Bridge == life && !life.IsCancellationRequested && !gone())
+                    {
+                        double left = end - s_Watch.Elapsed.TotalMilliseconds;
+                        if (left <= 0) break;
+                        Monitor.Wait(s_Lock, (int)Math.Min(left, 1000));
+                    }
+                    if (life.IsCancellationRequested || gone() || s_Bridge != life) return null; // leave the message for the next poll
+                    s_LastPoll = s_Watch.Elapsed.TotalSeconds;
+                    return s_Out.Count > 0 ? s_Out.Dequeue().ToString(Formatting.None) : "{}";
+                }
+                finally
+                {
+                    // An app never leaves its poll: a poll that was left means the app has gone, and the chat is free at once.
+                    if (s_Bridge == life) { s_Polling = false; s_PollEnd = gone() ? double.MinValue : s_Watch.Elapsed.TotalSeconds; }
+                }
             }
         }
 
@@ -324,8 +372,9 @@ namespace CityMcp
             lock (s_Lock)
             {
                 if (life.IsCancellationRequested) return;
+                if (!Claim(life)) return; // only the companion that runs the chat speaks for it
                 // The companion sends a piece again when it got no answer. It may have arrived the first time.
-                if (e["n"]?.Type == JTokenType.Integer && life == s_Bridge)
+                if (e["n"]?.Type == JTokenType.Integer)
                 {
                     long n;
                     try { n = (long)e["n"]; } catch (OverflowException) { return; }

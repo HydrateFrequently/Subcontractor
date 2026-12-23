@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 21)
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 20 and "propose_plan" not in [t["name"] for t in tl])
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
@@ -236,11 +236,11 @@ try:
     n0 = cmd("show")["steps"]; k = socket.create_connection(("127.0.0.1", port), 5); k.sendall(f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {g.token}\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
     until(lambda s: s["steps"] > n0); k.close(); time.sleep(0.6); n1 = cmd("show")["steps"]; time.sleep(0.5); ok("a tool ends when its caller goes away", cmd("show")["steps"] == n1 < n0 + 10)
     # the end of the agent ends its tools, not those of another client
-    x1, b1 = background(g); x2, b2 = background(g0); cmd("send hi"); time.sleep(0.4); g.event("done"); x1.join(5); x2.join(8)
+    cmd("drop"); x1, b1 = background(g); x2, b2 = background(g0); cmd("send hi"); time.sleep(0.4); g.event("done"); x1.join(5); x2.join(8)
     ok("done ends the tools of that session only", b1[0][1]["result"].get("isError") is True and "isError" not in b2[0][1]["result"])
     # building work that takes long goes on after the answer
-    def tool(g, name, **a):
-        r = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}, {"Authorization": "Bearer " + g.token})[1]["result"]; v = r["content"][0]["text"]
+    def tool(g, name, job=None, **a):
+        r = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a, **({"_meta": {"subcontractor/job": job}} if job else {})}}, {"Authorization": "Bearer " + g.token})[1]["result"]; v = r["content"][0]["text"]
         try: v = json.loads(v)
         except ValueError: pass
         return bool(r.get("isError")), v
@@ -311,7 +311,7 @@ try:
     e, r = tool(g, "paint"); ok("and outside programs can look but not change the city", e and "can look at the city but not change it" in str(r) and not tool(g, "get_city")[0] and tool(g, "paint", dry_run=True) == (False, "painted"), r)
     s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
     # ---- split build: the planner proposes, the mod builds the main roads, helpers fill in the areas one at a time
-    cmd("plan city one"); cmd("plan roadsok"); signed0 = cmd("show")["signed"]
+    g = link(); z = link(); AUTH["Authorization"] = "Bearer " + g.token; cmd("drop"); g.event("who", "app"); cmd("plan city one"); cmd("plan roadsok"); signed0 = cmd("show")["signed"]
     sq = lambda x, y, w=300: [[x, y], [x + w, y], [x + w, y + w], [x, y + w]]
     e, r = tool(g, "propose_plan", summary="a suburb", main_roads=[{"prefab": "Road", "points": []}], main_roads_cost=500, demolish=["9:1"],
                 areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid", "zone": "Residential", "prefabs": ["Small Road"], "cost": 1000}, {"outline": sq(300, 0), "purpose": "shops", "brief": "a street", "cost": 800}, {"outline": sq(600, 0), "purpose": "park", "brief": "trees", "cost": 100}])
@@ -324,13 +324,24 @@ try:
     cmd("plan next"); m = g.call("/chat/next")
     ok("Build next: the main roads, then area 1 to a fresh helper with the helpers' model", m.get("type") == "prompt" and m.get("helper") is True and m.get("area") == 1 and m.get("model") == "sonnet" and m.get("effort") == "medium" and "past" not in m and "agent" not in m, m)
     job = m.get("text", ""); ok("the helper gets only its job: outline, brief, zone, prefabs, the whole plan in a line, and the 8 m and 40 m rules", '"brief":"a grid"' in job and '"zone":"Residential"' in job and "Small Road" in job and '"whole_plan":"a suburb"' in job and "8 m" in job and "40 m" in job and "shops" not in job, job)
-    names = [t["name"] for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"Authorization": "Bearer " + g.token})[1]["result"]["tools"]]
+    J = m.get("job"); ok("each job has an id of the mod's", type(J) == str and len(J) > 3 and J not in job, m)
+    def listed(c, j=None): return [t["name"] for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {"subcontractor/job": j}} if j else {}}, {"Authorization": "Bearer " + c.token})[1]["result"]["tools"]]
+    names = listed(g, J)
     ok("a helper sees only the building tools", "build_road" in names and "propose_plan" not in names and "paint" not in names and "undo_last" not in names, names)
-    ok("and cannot use others", tool(g, "paint")[0] and tool(g, "propose_plan", summary="x", areas=[])[0])
-    e1, r1 = tool(g, "bulldoze", ids=["5:1"]); cmd("plan made 7:1 300"); e2, _ = tool(g, "bulldoze", ids=["7:1"]); e3, _ = tool(g, "bulldoze", ids=["9:1"])
+    ok("and cannot use others", tool(g, "paint", J)[0] and tool(g, "propose_plan", J, summary="x", areas=[])[0])
+    # another paired program, and calls without the running job's id
+    e, r = tool(z, "paint", J); ok("another paired program can only look while a plan builds, also with the job's id", e and "Other programs can only look" in r and not tool(z, "get_city")[0], r)
+    e, r = tool(z, "propose_plan", summary="x", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}]); ok("and cannot propose a plan", e and "Only the agent of the game's chat" in r, r)
+    z.event("done"); time.sleep(0.3); ok("nor end the area with a chat event", cmd("show")["plan"]["areas"][0]["state"] == "building" and cmd("show")["busy"])
+    zm = []; zt = threading.Thread(target=lambda: zm.append(z.call("/chat/next")), daemon=True); zt.start(); time.sleep(0.3); cmd("send stolen?"); zt.join(8)
+    ok("nor take the chat's prompts by polling", zm == [{}] and [q["text"] for q in cmd("show")["queue"]] == ["stolen?"], zm); cmd("unqueue " + cmd("show")["queue"][0]["id"])
+    for bad in (None, "p1-a1-999", J + "x"):
+        e, r = tool(g, "paint", bad); ok(f"the app's own call with job {bad!r} cannot build", e and "has ended" in r, r)
+    e1, r1 = tool(g, "bulldoze", J, ids=["5:1"]); cmd("plan made 7:1 300"); e2, _ = tool(g, "bulldoze", J, ids=["7:1"]); e3, _ = tool(g, "bulldoze", J, ids=["9:1"])
     ok("a helper demolishes only what this plan built or what the plan lists", e1 and "not on its demolition list" in r1 and not e2 and not e3, r1)
     s = cmd("show"); ok("the area shows as building, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "building" and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
     g.event("done"); s = until(lambda s: s["plan"]["state"] == "paused")
+    e, r = tool(g, "paint", J); ok("a late call of the ended job builds nothing", e and "has ended" in r or "can look" in r or not e and cmd("show")["plan"]["state"] == "paused", r)
     ok("Build next stops after one area that passed the check", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "removed"] and not s["busy"], s["plan"])
     cmd("plan checkfail"); cmd("plan all"); m = g.call("/chat/next"); ok("Build all goes on with area 2", m.get("area") == 2 and m.get("helper") is True, m); g.event("done")
     m = g.call("/chat/next"); ok("a failed check goes once to the planner's model", m.get("helper") is False and m.get("area") == 2 and "stops 5 m" in m.get("text", "") and m.get("model") == "sonnet", m); g.event("done")
@@ -341,6 +352,9 @@ try:
     ok("main roads that fail go once to the planner to mend", m.get("helper") is False and "road 2 is in the way" in m.get("text", ""), m); g.event("done"); m = g.call("/chat/next")
     ok("then the areas follow", m.get("helper") is True and m.get("area") == 1, m); cmd("stop"); g.event("error", "Stopped."); s = until(lambda s: s["plan"]["state"] == "paused")
     ok("Stop pauses the plan and keeps it", s["plan"]["areas"][0]["state"] == "stopped" and "Continue" in s["plan"]["note"], s["plan"])
+    m = g.call("/chat/next"); ok("Stop reaches the app", m.get("type") == "stop", m); cmd("plan timeout 1.5"); cmd("plan all"); m = g.call("/chat/next"); ok("Continue starts the area again with a new job id", m.get("area") == 1 and m.get("job") not in (None, J), m)
+    m = g.call("/chat/next"); ok("a helper without progress is stopped after the time limit", m.get("type") == "stop", m); g.event("error", "Stopped.")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("and its area waits for the player", s["plan"]["areas"][0]["state"] == "stopped" and "no progress" in s["plan"]["note"], s["plan"]); cmd("plan timeout 300")
     cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None); cmd("plan roadsok"); cmd("plan parts")
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [3], "purpose": "shops", "brief": "a street"}, {"parts": [1, 2], "purpose": "homes", "brief": "a grid"}]); p = cmd("show")["plan"]
     ok("areas named by the selection's parts keep the parts' numbers; joined parts take the lowest", not e and [(a["n"], a["purpose"]) for a in p["areas"]] == [(3, "shops"), (1, "homes")], (r, p))
@@ -349,7 +363,6 @@ try:
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [9], "purpose": "a", "brief": "b"}]); ok("a part that does not exist is refused", e and "no part 9" in r, r)
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [1], "purpose": "a", "brief": "b"}, {"outline": sq(0, 0), "purpose": "c", "brief": "d"}]); ok("with parts, every area names parts", e and "give parts" in r, r)
     ok("nothing of these was stored", cmd("show")["plan"] is None)
-    m = g.call("/chat/next"); ok("Stop reaches the app", m.get("type") == "stop", m)
     for mode in ("silent", "slow"): d, kept, h = flood(mode); ok(f"60 {mode} strangers do not lock a client out", d >= 18 and kept >= 19 and h, f"new connections {d}/20, kept connection {kept}/20, pairing {h}")
     # ---- another program on the port
     g = pair(); heard = []
@@ -451,7 +464,7 @@ assert sys.stdin.read() == ""
         s = cmd("model opus"); ok("a new choice hides the old model; the app has no Default, none chosen is Sonnet", s["model"]["used"] == "" and [m["line"] for m in s["model"]["list"]] == ["fable", "opus", "sonnet", "haiku"], s["model"]); cmd("model ")
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"], s["messages"][-1]["text"])
         cmd("send planner"); until(lambda s: not s["busy"]); cmd("helper haiku"); cmd("plan city one"); cmd("plan roadsok")
-        e, r = tool(g, "propose_plan", summary="s", areas=[{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[300, 0], [600, 0], [600, 300]], "purpose": "shops", "brief": "a street"}]); cmd("plan all")
+        cmd("propose " + json.dumps({"summary": "s", "areas": [{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[300, 0], [600, 0], [600, 300]], "purpose": "shops", "brief": "a street"}]})); e = cmd("show")["plan"] is None; cmd("plan all")
         s = until(lambda s: (s.get("plan") or {}).get("state") == "done", 20); m = [x["text"] for x in s["messages"] if x["role"] == "agent"][-2:]
         ok("bridge: each area runs in a fresh conversation with the helpers' model and Medium effort", not e and len(m) == 2 and all("|-|Testville" in x and '"area":' in x for x in m) and (d / "asked").read_text().split("\n")[-3:-1] == ["haiku", "haiku"] and json.loads((d / "toolsarg").read_text())[3] == "medium", (s.get("plan"), m, (d / "asked").read_text()[-40:]))
         ok("bridge: the window shows the areas as lines of their own", any(x["role"] == "cost" and x["text"] == "Area 1: homes" for x in s["messages"]) and any(x["role"] == "cost" and x["text"].startswith("The plan is built") for x in s["messages"]), s["messages"][-6:])
@@ -477,7 +490,7 @@ assert sys.stdin.read() == ""
         z = link(); x = spent()
         for v in ("5", {}, -1, 0, 1e9, None, True, 10 ** 400): z.event("fee", usd=v, id="q")
         post('{"type":"fee","usd":NaN,"id":"n"}', {"Authorization": "Bearer " + z.token}, "/chat/event"); ok("hardmode: bad amounts are ignored", spent() == x)
-        z.event("fee", usd=0.01, id="same"); z.event("fee", usd=0.01, id="same"); ok("hardmode: a repeated bill counts once", spent() == x + 10000)
+        z.event("fee", usd=0.01, id="same"); ok("while the app runs the chat, another paired program's events change nothing", spent() == x)
         u0 = cmd("show")["usage"]; z.event("tokens", input=-1, output=5); z.event("tokens", input="9", output=1); z.event("limits", windows={"five_hour": {"used": "lots", "resets": 3900000000}}); z.event("limits", windows=[])
         ok("odd token and limit reports change nothing", cmd("show")["usage"] == u0, cmd("show")["usage"])
         # an earlier conversation, chosen in the window
@@ -510,7 +523,7 @@ assert sys.stdin.read() == ""
     finally: br.terminate(); br.wait()
     g = link(); AUTH["Authorization"] = "Bearer " + g.token
     # ---- nothing that was written gets lost
-    def bridge_is(g): cmd("clear"); x = cmd("show")["sent"]; cmd("send x"); m = g.call("/chat/next"); m = g.call("/chat/next") if m.get("type") == "reset" else m; return m.get("type") == "prompt" and cmd("show")["sent"] == x + 1
+    def bridge_is(g): cmd("drop"); cmd("clear"); x = cmd("show")["sent"]; cmd("send x"); m = g.call("/chat/next"); m = g.call("/chat/next") if m.get("type") == "reset" else m; return m.get("type") == "prompt" and cmd("show")["sent"] == x + 1
     z = link(); ok("an accepted prompt is counted", bridge_is(z)); x = cmd("show")["sent"]
     for i in range(7): cmd(f"send w{i}")
     s = cmd("show"); ok("five prompts can wait, the others are refused", [q["text"] for q in s["queue"]] == ["w0", "w1", "w2", "w3", "w4"] and s["sent"] == x + 5, s["queue"])

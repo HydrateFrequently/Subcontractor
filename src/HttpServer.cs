@@ -234,7 +234,7 @@ namespace CityMcp
                     case "/mcp":
                         if (method != "POST") { status = 405; return; }
                         if (version != null && !Mcp.Supports(version)) { status = 400; reply = "{\"error\":\"unsupported MCP-Protocol-Version\"}"; return; }
-                        reply = Mcp.Handle(body, work, gone);
+                        reply = Mcp.Handle(body, work, gone, Chat.IsApp(life));
                         if (reply == null) { status = 202; reply = ""; }
                         return;
                     case "/chat/next":
