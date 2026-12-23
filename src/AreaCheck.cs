@@ -37,14 +37,14 @@ namespace CityMcp
             float2? at = null;
             bool seen = false;
             bool stamp = m_Op.kind == OpKind.Object && m_EM.HasComponent<AssetStampData>(m_Op.prefab); // its roads must be inside too
-            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || stamp)
+            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || m_Op.kind == OpKind.Courses || stamp)
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
                     foreach (var e in all)
                     {
                         if (!Has<NetCourse>(e) || Has<OwnerDefinition>(e) && !stamp) continue; // parts of a building are covered by its lot
                         var d = Get<CreationDefinition>(e);
                         bool removed = (d.m_Flags & CreationFlags.Delete) != 0;
-                        if (m_Op.kind == OpKind.Bulldoze ? !removed : m_Op.kind == OpKind.Net && d.m_Original != Entity.Null && !removed) continue;
+                        if (m_Op.kind == OpKind.Bulldoze ? !removed : (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Courses) && d.m_Original != Entity.Null && !removed) continue;
                         seen = true;
                         if (m_Op.spot != null) at = Shape.Within(m_Area, m_Op.spot.Value, kSlack) ? null : m_Op.spot; // one end of a segment: only that junction changes
                         else { var c = Get<NetCourse>(e); var p = Curve(c.m_Curve.xz); if (p != null && m_Edge > 0f && Joins(c)) p = null; at = at ?? p; }

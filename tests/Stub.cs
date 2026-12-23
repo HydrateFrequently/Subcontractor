@@ -51,6 +51,7 @@ namespace CityMcp {
         string k="road:"+(string)a["what"]; if ((bool?)a["fail"]==true) throw new ToolError("blocked"); if ((bool?)a["bad"]==true) return new { ok=false, segments_done=0, segments=1, errors=new[]{"segment 1: OverlapExisting"} };
         int w=(int?)a["wait"]??0; if (w>0) await Task.Delay(w, Work.Token); var j=Plans.Here; int cost=(int?)a["cost"]??0;
         await Work.Run<object>(() => { string over=Plans.Reserve(j, cost); if (over!=null) throw new ToolError(over); lock (laid) laid.Add(k); Plans.Applied(j, cost, new[]{k}); return null; }); return new { ok=true, did=k }; }) },
+      new Tool { name="place_interchange", description="place_interchange", writes=true, schema=JObject.Parse("{\"type\":\"object\",\"properties\":{\"highway\":{\"type\":\"string\"},\"joins\":{\"type\":\"string\"}}}"), run=a => Task.FromResult<object>("replaced") },
       new Tool { name="replace_road", description="replace_road", writes=true, schema=JObject.Parse("{\"type\":\"object\",\"properties\":{\"ids\":{\"type\":\"array\"}}}"), run=a => Task.FromResult<object>("replaced") },
       T("query_area", a => Work.Run<object>(() => new { area=Plans.ActiveNumber })),
       new Tool { name="paint", description="paint", writes=true, schema=JObject.Parse("{\"type\":\"object\",\"properties\":{\"dry_run\":{\"type\":\"boolean\"}}}"), run=a => Task.FromResult<object>("painted") },

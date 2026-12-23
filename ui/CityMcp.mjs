@@ -54,8 +54,8 @@ function Plan({ plan, busy, most, beside }) { // most: how high its list may be,
   const [fold, setFold] = React.useState(folded);
   const idle = !busy && plan.state !== "roads" && plan.state !== "building";
   const areas = plan.areas.filter((a) => a.state !== "removed"), done = areas.filter((a) => a.state === "done").length;
-  const title = plan.state === "proposed" ? "Plan: " + plan.areas.length + " areas, " + plan.roads + " main roads" + (plan.demolish ? ", demolishes " + plan.demolish : "")
-    : plan.state === "roads" ? "Building the main roads" : plan.state === "building" ? "Building, " + done + " of " + areas.length + " areas done"
+  const title = plan.state === "proposed" ? "Plan: " + (plan.areas.some((a) => a.highway) ? plan.areas.filter((a) => a.highway).length + " highway pieces, " : "") + plan.areas.filter((a) => !a.highway).length + " areas, " + plan.roads + " main roads" + (plan.demolish ? ", demolishes " + plan.demolish : "")
+    : plan.state === "roads" ? "Building the main roads" : plan.state === "building" ? "Building, " + done + " of " + areas.length + (areas.some((a) => a.highway) ? " parts done" : " areas done")
     : plan.state === "done" ? "Plan built" : "Plan paused" + (plan.note ? ": " + plan.note : "");
   const cost = plan.state === "proposed" ? "about " + money(plan.total) : plan.state === "building" ? money(plan.spent) + " of " + money(plan.approved) : plan.spent ? money(plan.spent) + " spent" : "";
   const left = plan.areas.some((a) => a.state === "waiting" || a.state === "stopped");

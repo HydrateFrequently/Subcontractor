@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 25 and "propose_plan" not in [t["name"] for t in tl])
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 26 and "propose_plan" not in [t["name"] for t in tl])
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
@@ -546,6 +546,28 @@ try:
     tool(g, "propose_plan", summary="r", areas=[A(0, cost=5)]); cmd("plan all"); m = g.call("/chat/next"); J = m["job"]; cmd("stop"); g.call("/chat/next"); g.event("jobend", job=J, how="stopped"); until(lambda s: s["plan"]["state"] == "paused")
     late = [tool(g, "paint", J), tool(g, "bulldoze", J, ids=["5:1"]), tool(g, "build_grid", J, id="late", cost=999999), tool(g, "get_city", J)]
     ok("review 8: after Stop, the stopped job's id gets nothing", all(e and "has ended" in r for e, r in late) and "late" not in laid(), late); cmd("plan end")
+    # highway pieces: a sketch, then one interchange or stretch at a time, each checked before the next, then the main roads and the areas
+    H = lambda k, *p, **a: dict({"kind": k, "points": [list(q) for q in p], "purpose": k, "brief": "b", "cost": 300}, **a)
+    e, r = tool(g, "propose_plan", summary="r", highways=[H("bridge", (0, 0))]); ok("a highway piece is an interchange or a stretch", e and "interchange or stretch" in r, r)
+    e, r = tool(g, "propose_plan", summary="r", highways=[H("stretch", (0, 0))]); ok("a stretch needs two places", e and "2 to 20" in r, r)
+    e, r = tool(g, "propose_plan", summary="r"); ok("a plan needs areas or highway pieces", e and "areas" in r, r)
+    cmd("plan checkok"); cmd("plan realroads"); e, r = tool(g, "propose_plan", summary="ring", highways=[H("interchange", (0, 0)), H("stretch", (0, 0), (2000, 0)), H("interchange", (2000, 0))], main_roads=[{"what": "h1", "points": []}], areas=[A(0), A(2)]); p = cmd("show")["plan"]
+    ok("the pieces come first in the list and count in the cost", not e and [x["n"] for x in p["areas"]] == [1, 2, 3, 4, 5] and [x["highway"] for x in p["areas"]] == [True] * 3 + [False] * 2 and p["total"] == 1200, p)
+    e, r = tool(g, "get_plan"); ok("get_plan shows the pieces apart from the areas", len(r["highways"]) == 3 and len(r["areas"]) == 2, r)
+    cmd("plan all"); m = g.call("/chat/next"); time.sleep(0.3); s = cmd("show")["plan"]
+    ok("one piece runs alone, before the main roads", m["area"] == 1 and s["running"] == 1 and not s["roadsBuilt"] and "one piece of a bigger highway plan" in m["text"] and "built_after_this" in m["text"], s)
+    ok("a piece's helper may place interchanges", "only for the plan's highway pieces" not in str(tool(g, "place_interchange", m["job"], highway="1:1", joins="road_ends")))
+    for k in (2, 3):
+        tool(g, "build_grid", m["job"], id="hp%d" % k, cost=5); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); s = cmd("show")["plan"]; ok("piece %d starts after the one before it is checked" % k, m["area"] == k and s["areas"][k - 2]["state"] == "done" and s["running"] == 1 and not s["roadsBuilt"], s)
+    tool(g, "build_grid", m["job"], id="hp4", cost=5); g.event("jobend", job=m["job"], how="done"); ms = nexts(2); s = cmd("show")["plan"]; ok("then the main roads, then the areas together", sorted(x["area"] for x in ms) == [4, 5] and s["roadsBuilt"], s)
+    e, r = tool(g, "place_interchange", ms[0]["job"], highway="1:1", joins="road_ends"); ok("an area's helper may not take highway away", e and "only for the plan's highway pieces" in r, r)
+    for x in ms: g.event("jobend", job=x["job"], how="done")
+    until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    tool(g, "propose_plan", summary="r", highways=[H("interchange", (0, 0)), H("stretch", (0, 0), (900, 0))]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="error: broken"); s = until(lambda s: s["plan"]["state"] == "paused")
+    ok("a piece that fails holds the rest, and the player is told", "piece 1 needs you" in s["plan"]["note"] and s["plan"]["areas"][1]["state"] == "waiting", s["plan"])
+    cmd("plan all"); m = g.call("/chat/next"); ok("Continue tries the stopped piece again", m["area"] == 1, m); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); ok("and goes on", m["area"] == 2, m)
+    cmd("plan checkfail"); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); ok("a piece that fails its check is mended once by the planner's model", m["area"] == 2 and m.get("helper") is False, m)
+    g.event("jobend", job=m["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "paused"); ok("and then waits for the player", s["plan"]["areas"][1]["state"] == "failed" and "piece 2 needs you" in s["plan"]["note"], s["plan"]); cmd("plan end"); cmd("plan checkok"); cmd("plan roadsok")
     # 11: mending waits for a place among the chosen number of helpers
     cmd("helper 1"); cmd("plan checkslow"); tool(g, "propose_plan", summary="r", areas=[A(0), A(1), A(2)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); m2 = g.call("/chat/next"); time.sleep(3)
     s = cmd("show"); ok("review 11: with 1 chosen, a mending waits while a helper runs", s["plan"]["running"] == 1 and s["plan"]["areas"][0]["note"] == "to be mended", s["plan"])
@@ -659,7 +681,7 @@ assert sys.stdin.read() == ""
         cmd("send héllo"); s = until(lambda s: not s["busy"]); ok("prompt, tool call, reply; Claude gets no token", s["messages"][-1]["text"] == "héllo|clean|-|Testville", s["messages"][-1]["text"])
         u = until(lambda s: (s.get("usage") or {}).get("input") == 4230)["usage"]; ok("the tokens of the prompt and the plan's windows from Claude Code", u == {"input": 4230, "output": 40, "cached": 649, "session": S0 + 4270, "limits": [{"name": "5h", "used": 76.0, "resets": 3900000000}, {"name": "7d", "used": 92.0, "resets": 3999999999}]}, u)
         cmd("send two"); s = until(lambda s: not s["busy"]); ok("conversation resumes", "|S1|" in s["messages"][-1]["text"])
-        ok("Claude Code gets only the city tools and its tool search, which loads the rare ones", json.loads((d / "toolsarg").read_text()) == ["ToolSearch", "mcp__city,ToolSearch", "true,100000,5m", "medium"], (d / "toolsarg").read_text())
+        ok("Claude Code gets only the city tools and its tool search, which loads the rare ones", json.loads((d / "toolsarg").read_text()) == ["ToolSearch", "mcp__city,ToolSearch", "true,200000,5m", "medium"], (d / "toolsarg").read_text())
         u = until(lambda s: not s["busy"])["usage"]; ok("a new prompt counts from 0, the session goes on", u["input"] == 4230 and u["session"] == S0 + 8540, u)
         n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0 + 1); n1 = cmd("stop")["steps"]; s = until(lambda s: not s["busy"], 5); ok("stop works and ends the tool", s["messages"][-1]["text"] == "Stopped." and s["steps"] <= n1 + 1)
         cmd("send slow"); cmd("stop"); s = until(lambda s: not s["busy"], 5); ok("an immediate stop is not lost", s["messages"][-1]["text"] == "Stopped.")

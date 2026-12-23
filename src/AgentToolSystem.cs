@@ -24,7 +24,7 @@ using Transform = Game.Objects.Transform;
 
 namespace CityMcp
 {
-    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line, Reshape }
+    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line, Reshape, Courses }
 
     public sealed class BuildOp
     {
@@ -47,6 +47,8 @@ namespace CityMcp
         public Dictionary<Entity, float3> moves;
         /// <summary>Reshape: segments with a given new curve. Other segments at a moved node follow it.</summary>
         public Dictionary<Entity, Bezier4x3> bends;
+        /// <summary>Courses: roads with exact curves and heights, built in one step. entities are the roads that go away in the same step.</summary>
+        public List<Course> courses;
         /// <summary>Reshape: the Elevation that roads had before the mod changed it for this op, to put back when the op is not applied. null: none.</summary>
         public Dictionary<Entity, float2?> elevBefore;
         public bool applied;
@@ -455,12 +457,14 @@ namespace CityMcp
                     if (EntityManager.HasComponent<ToolErrorData>(prefabs[i].m_Prefab))
                     {
                         var l = icons[i].m_Location;
-                        string s = $"{EntityManager.GetComponentData<ToolErrorData>(prefabs[i].m_Prefab).m_Error} at {l.x:0},{l.z:0}";
+                        var kind = EntityManager.GetComponentData<ToolErrorData>(prefabs[i].m_Prefab).m_Error;
+                        string s = $"{kind} at {l.x:0},{l.z:0}";
                         // The game names what is in the way (its ValidationSystem sets the icon's Target): say it, so the agent need not look.
                         if (EntityManager.HasComponent<Target>(iconEntities[i]))
                         {
                             var hit = EntityManager.GetComponentData<Target>(iconEntities[i]).m_Target;
                             if (hit != Entity.Null && EntityManager.Exists(hit) && !EntityManager.HasComponent<Temp>(hit)) s += $" (in the way: {City.PrefabOf(hit)} {Fmt.Id(hit)})";
+                            if (kind == ErrorType.NotEnoughClearance && hit != Entity.Null && EntityManager.Exists(hit)) { string lift = Clear.Missing(m_TempQuery, l, hit); if (lift != null) s += ": " + lift; }
                         }
                         (icons[i].m_Priority >= IconPriority.Error ? errors : warnings).Add(s);
                     }
@@ -546,6 +550,7 @@ namespace CityMcp
                 case OpKind.Area: EmitArea(op); return default;
                 case OpKind.Line: EmitLine(op); return default;
                 case OpKind.Reshape: Reshape.Emit(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer(), op); return default;
+                case OpKind.Courses: Courses.Emit(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer(), op); return default;
                 default:
                     new Bulldozer(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer()).Run(op.entities);
                     return default;
