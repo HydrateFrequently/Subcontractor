@@ -19,6 +19,8 @@ namespace CityMcp
         /// <summary>An area whose long side is shorter than this stays one area.</summary>
         public const float NoSplitBelow = 450f;
         public const int MaxParts = 12;
+        /// <summary>The largest area the agent may draw itself in a plan (PlanGame's limit), for the notice.</summary>
+        public const float AgentArea = 800f;
         /// <summary>A part smaller than this share of a normal part is merged into a neighbour.</summary>
         public const float SliverShare = 1f / 3f;
 
@@ -54,8 +56,8 @@ namespace CityMcp
                 return r;
             }
             float side = (float)Math.Sqrt(MaxParts) * MaxPartSize;
-            r.tooBig = $"This area (about {Km(w)} by {Km(h)}) is too big for one split build of at most {MaxParts} parts of up to {MaxPartSize:0} m. " +
-                       $"Select an area of up to about {Km(side)} by {Km(side)}, or {Km(4 * MaxPartSize)} by {Km(3 * MaxPartSize)}, and build the rest in a second plan.";
+            r.tooBig = $"This area (about {Km(w)} by {Km(h)}) is too big to show as numbered parts: at most {MaxParts} parts of up to {MaxPartSize:0} m. " +
+                       $"The agent can still plan its own areas of up to {AgentArea:0} m across, or select up to about {Km(side)} by {Km(side)} and build the rest in a second plan.";
             return r;
         }
 

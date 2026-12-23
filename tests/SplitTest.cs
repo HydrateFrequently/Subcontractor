@@ -19,7 +19,7 @@ static class T { static int bad; static void Ok(string n, bool c, string x="") {
   var big=Split.Divide(Shape.Box(new float2(0,0),new float2(1500,1200),new float2(0,1)),"box");
   Ok("1500 x 1200: too many 300 m parts, so they grow", big.parts.Count>0 && big.parts.Count<=12 && big.parts.All(p=>Side(p)<=401f), big.parts.Count+" parts, "+string.Join(",", big.parts.Select(p=>Side(p).ToString("0"))));
   var huge=Split.Divide(Shape.Box(new float2(0,0),new float2(3000,2000),new float2(0,1)),"box");
-  Ok("3 x 2 km is too big: not split, and says how big it may be", huge.parts.Count==0 && huge.tooBig!=null && huge.tooBig.Contains("3 km by 2 km") && huge.tooBig.Contains("1.4 km"), huge.tooBig);
+  Ok("3 x 2 km is too big: not split, and says how big it may be", huge.parts.Count==0 && huge.tooBig!=null && huge.tooBig.Contains("3 km by 2 km") && huge.tooBig.Contains("1.4 km") && huge.tooBig.Contains("up to 400 m") && huge.tooBig.Contains("800 m across"), huge.tooBig);
   var c=Shape.Circle(new float2(200,-300),500); var cs=Split.Divide(c,"circle");
   Ok("a circle of 1 km: clipped parts, no slivers", cs.parts.Count>=4 && cs.parts.Count<=12 && cs.parts.All(p=>A(p)>=300*300/3f-1), cs.parts.Count+" parts, "+string.Join(",", cs.parts.Select(p=>A(p).ToString("0"))));
   Ok("  they cover the circle once", Cover(c,cs.parts,r)==null, Cover(c,cs.parts,r));

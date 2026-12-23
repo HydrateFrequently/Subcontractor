@@ -36,9 +36,13 @@ namespace CityMcp
         {
             if (s == null || s.shape == "picked" || s.points == null || Models.HelpersOff) return null;
             var r = Split.Divide(s.points, s.shape);
-            if (say && r.tooBig != null) Chat.Note(r.tooBig, "cost");
+            // Once per selection: a copy of the same outline (Pick, Stay inside) says nothing again.
+            if (say && r.tooBig != null && (s_Told == null || !s_Told.SequenceEqual(s.points))) Chat.Note(r.tooBig, "cost");
+            if (say) s_Told = r.tooBig != null ? s.points.ToList() : null;
             return r.parts.Count > 0 ? r.parts : null;
         }
+
+        private static List<float2> s_Told;
 
         public static Selection Current { get; private set; }
         /// <summary>While on, the build tool refuses every change outside the area, for every connected program. Only the player can change it.</summary>
