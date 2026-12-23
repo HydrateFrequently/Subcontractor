@@ -23,7 +23,7 @@ namespace CityMcp
         private readonly EntityManager m_EM;
         private readonly List<float2> m_Area;
         private readonly BuildOp m_Op;
-        /// <summary>A split build's area: a road may run this far past the edge to join an existing road end. 0 elsewhere.</summary>
+        /// <summary>A split build's area: a road may run this far past the edge when it ends on an existing junction, road or road end. 0 elsewhere.</summary>
         private readonly float m_Edge;
 
         public AreaCheck(EntityManager em, List<float2> area, BuildOp op, float edge = 0f) { m_EM = em; m_Area = area; m_Op = op; m_Edge = edge; }
@@ -91,12 +91,14 @@ namespace CityMcp
                         : (m_Op.kind == OpKind.Object || m_Op.kind == OpKind.Upgrade) && (t.m_Flags & TempFlags.Create) != 0 && (Get<PrefabRef>(e).m_Prefab == m_Op.prefab || m_Op.kind == OpKind.Object && !Has<Owner>(e)); // the game may choose a variant
                     if (mine) { seen = true; at = Footprint(e, kSlack); }
                 }
-            if (at != null) return $"OutsideSelectedArea at {at.Value.x:0},{at.Value.y:0}: the player wants changes only inside the selected area";
+            if (at != null) return m_Edge > 0f
+                ? $"OutsideYourArea at {at.Value.x:0},{at.Value.y:0}: only your area of the plan is yours. A road may cross its edge only to end on an existing junction, road or road end up to {m_Edge:0} m past it."
+                : $"OutsideSelectedArea at {at.Value.x:0},{at.Value.y:0}: the player wants changes only inside the selected area";
             // Nothing recognised: refuse, because the place of the change is not known.
-            return seen ? null : "OutsideSelectedArea: the place of this change could not be checked against the selected area";
+            return seen ? null : m_Edge > 0f ? "OutsideYourArea: the place of this change could not be checked against your area of the plan" : "OutsideSelectedArea: the place of this change could not be checked against the selected area";
         }
 
-        /// <summary>Every part of the road outside the area is within m_Edge of it and near an end that joins a road that exists already.</summary>
+        /// <summary>Every part of the road outside the area is within m_Edge of it and of an end that joins a road that exists already.</summary>
         private bool Joins(NetCourse c)
         {
             var b = c.m_Curve.xz;

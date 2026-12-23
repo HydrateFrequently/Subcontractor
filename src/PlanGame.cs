@@ -24,9 +24,12 @@ namespace CityMcp
     /// <summary>The game's side of a split build (Plans): outlines, contents, the check after each area, the main roads, and drawing the plan.</summary>
     public static class PlanGame
     {
-        /// <summary>How far a helper's road may run past its area to join an existing road end, and how far it sees past it.</summary>
-        public const float Edge = 8f, Margin = 40f;
-        private const float kMinAcross = 60f, kMaxAcross = 800f, kNear = 12f;
+        /// <summary>
+        /// Edge: what of a helper's area counts as inside for the check. Join: how far a helper's road may run past its area when it ends on an existing
+        /// junction, road or road end (the game test had neighbours' streets 17 to 44 m past the border). Margin: how far a helper sees past its area.
+        /// </summary>
+        public const float Edge = 8f, Join = 50f, Margin = 50f;
+        private const float kMinAcross = 60f, kMaxAcross = 800f;
         private static int s_Loads;
 
         public static void Init()
@@ -37,6 +40,7 @@ namespace CityMcp
             Plans.CheckOutlines = CheckOutlines;
             Plans.FromParts = n => MainThreadSystem.City(() =>
             {
+                PlannedFrom = Selection.Current;
                 var parts = Selection.Current?.parts;
                 if (parts == null) throw new ToolError("The selection has no numbered parts: give each area an outline.");
                 var bad = n.FirstOrDefault(x => x > parts.Count);
@@ -45,9 +49,13 @@ namespace CityMcp
                 return joined.Select(p => new double[] { p.x, p.y }).ToList();
             }).GetAwaiter().GetResult();
             Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
+            Plans.Joins = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? JoinList(F(a.points)) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
             Plans.BuildRoads = Plans.RoadsByTool;
         }
+
+        /// <summary>The selection whose parts the newest plan was made from: the plan draws those areas itself.</summary>
+        public static Selection PlannedFrom;
 
         /// <summary>A new city or save: a plan never goes on in another one.</summary>
         public static void Loaded() => Interlocked.Increment(ref s_Loads);
@@ -144,7 +152,6 @@ namespace CityMcp
                 && Shape.Within(area, MathUtils.Position(em.GetComponentData<Curve>(e).m_Bezier.xz, 0.5f), Edge)));
             if (mine.Count == 0) return null;
             bool joined = false;
-            var ends = new List<(Entity node, float2 at)>();
             foreach (var e in mine)
             {
                 var ed = em.GetComponentData<Edge>(e);
@@ -153,26 +160,94 @@ namespace CityMcp
                     if (!em.HasBuffer<ConnectedEdge>(n)) continue;
                     var conn = em.GetBuffer<ConnectedEdge>(n, true);
                     for (int i = 0; i < conn.Length; i++) if (!mine.Contains(conn[i].m_Edge) && em.HasComponent<Road>(conn[i].m_Edge)) joined = true;
-                    if (conn.Length == 1 && em.HasComponent<Node>(n)) ends.Add((n, em.GetComponentData<Node>(n).m_Position.xz));
                 }
             }
             if (!joined) return "the area's roads are not joined to any road outside them.";
-            if (ends.Count == 0) return null;
-            // A cul-de-sac is fine; an end that stops just short of another road should have joined it.
+            // Streets that stop short of a road ahead, on either side of the border, and main roads that end inside the plan.
+            var near = Near(area, Gaps.Reach + 10f);
+            var gaps = Gaps.Find(area, near.ends.Select(x => { x.mine = mine.Contains(Fmt.Entity(x.road)); return x; }).ToList(),
+                near.roads.Select(x => { x.mine = mine.Contains(Fmt.Entity(x.id)); return x; }).ToList());
+            return Gaps.Text(gaps) ?? LooseMain(area, near);
+        }
+
+        private sealed class Around { public readonly List<Gaps.End> ends = new List<Gaps.End>(); public readonly List<Gaps.Road> roads = new List<Gaps.Road>(); public readonly List<(Entity node, float2 at, int roads)> nodes = new List<(Entity, float2, int)>(); }
+
+        /// <summary>The roads within d of the area, as points, their open ends with the way they point, and every node with its number of roads.</summary>
+        private static Around Near(List<float2> area, float d)
+        {
+            var em = City.EM;
+            var r = new Around();
+            Shape.Bounds(area, out var lo, out var hi);
+            lo -= d; hi += d;
+            var seen = new HashSet<Entity>();
             using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Road>(), ComponentType.ReadOnly<Curve>(), ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>()))
             using (var all = q.ToEntityArray(Allocator.Temp))
-                foreach (var (node, at) in ends)
-                    foreach (var e in all)
+                foreach (var e in all)
+                {
+                    var b = em.GetComponentData<Curve>(e).m_Bezier.xz;
+                    var box = MathUtils.Bounds(b);
+                    if (box.max.x < lo.x || box.min.x > hi.x || box.max.y < lo.y || box.min.y > hi.y) continue;
+                    float length = em.GetComponentData<Curve>(e).m_Length;
+                    int n = math.clamp((int)math.ceil(length / 4f), 1, 400);
+                    var pts = new float2[n + 1];
+                    for (int i = 0; i <= n; i++) pts[i] = MathUtils.Position(b, i / (float)n);
+                    if (!pts.Any(x => Shape.Within(area, x, d))) continue;
+                    string id = Fmt.Id(e);
+                    r.roads.Add(new Gaps.Road { id = id, pts = pts });
+                    var ed = em.GetComponentData<Edge>(e);
+                    foreach (var (node, start) in new[] { (ed.m_Start, true), (ed.m_End, false) })
                     {
-                        var ed = em.GetComponentData<Edge>(e);
-                        if (ed.m_Start == node || ed.m_End == node) continue;
-                        var b = em.GetComponentData<Curve>(e).m_Bezier.xz;
-                        var box = MathUtils.Bounds(b);
-                        if (at.x < box.min.x - kNear || at.x > box.max.x + kNear || at.y < box.min.y - kNear || at.y > box.max.y + kNear) continue;
-                        float d = MathUtils.Distance(b, at, out _);
-                        if (d <= kNear) return $"the road end {Fmt.Id(node)} at {at.x:0},{at.y:0} stops {d:0} m from road {Fmt.Id(e)} instead of joining it.";
+                        if (!em.HasBuffer<ConnectedEdge>(node) || !em.HasComponent<Node>(node)) continue;
+                        var conn = em.GetBuffer<ConnectedEdge>(node, true);
+                        int roads = 0;
+                        for (int i = 0; i < conn.Length; i++) if (em.HasComponent<Road>(conn[i].m_Edge)) roads++;
+                        var at = em.GetComponentData<Node>(node).m_Position.xz;
+                        if (seen.Add(node)) r.nodes.Add((node, at, roads));
+                        if (roads == 1) r.ends.Add(new Gaps.End { id = Fmt.Id(node), road = id, at = at, dir = start ? b.a - b.b : b.d - b.c });
                     }
+                }
+            return r;
+        }
+
+        /// <summary>A main road of the plan that ends in this area inside the plan, not at a junction: "continue it". Null when there is none.</summary>
+        private static string LooseMain(List<float2> area, Around near)
+        {
+            var main = new HashSet<string>(Plans.MainRoadIds());
+            if (main.Count == 0) return null;
+            var outer = Split.Join(Plans.AreaOutlines().Select(F).ToList()) ?? Selection.Current?.points;
+            foreach (var (node, at, roads) in near.nodes)
+            {
+                if (!Shape.Within(area, at, Edge) || !Gaps.LooseMainEnd(outer, at, roads)) continue;
+                var em = City.EM;
+                var conn = em.GetBuffer<ConnectedEdge>(node, true);
+                for (int i = 0; i < conn.Length; i++)
+                    if (main.Contains(Fmt.Id(conn[i].m_Edge)))
+                        return $"the main road {Fmt.Id(conn[i].m_Edge)} ({City.PrefabOf(conn[i].m_Edge)}) ends at {at.x:0},{at.y:0} inside the plan, not at a junction. Continue it with the same road type up to the next junction.";
+            }
             return null;
+        }
+
+        /// <summary>For a helper's brief: the open road ends and junctions just past its area, and the main road ends in it, nearest the border first.</summary>
+        private static object JoinList(List<float2> area)
+        {
+            var near = Near(area, Margin);
+            var main = new HashSet<string>(Plans.MainRoadIds());
+            var em = City.EM;
+            var list = new List<(float d, JObject o)>();
+            foreach (var (node, at, roads) in near.nodes)
+            {
+                bool inside = Shape.Contains(area, at);
+                float d = Shape.ToBorder(area, at);
+                if (!inside && d > Margin) continue;
+                var conn = em.GetBuffer<ConnectedEdge>(node, true);
+                string road = conn.Length > 0 ? City.PrefabOf(conn[0].m_Edge) : "";
+                bool isMain = false;
+                for (int i = 0; i < conn.Length; i++) isMain |= main.Contains(Fmt.Id(conn[i].m_Edge));
+                string kind = inside ? (isMain && roads < 3 ? "main road end" : null) : roads == 1 ? "open end" : roads >= 3 ? "junction" : null;
+                if (kind == null) continue;
+                list.Add((inside ? 0f : d, new JObject { ["id"] = Fmt.Id(node), ["at"] = new JArray(Fmt.R(at.x), Fmt.R(at.y)), ["kind"] = kind, ["road"] = road, ["past_edge_m"] = Mathf.Round(inside ? 0f : d) }));
+            }
+            return list.Count == 0 ? null : new JArray(list.OrderBy(x => x.d).Take(40).Select(x => x.o));
         }
 
         private static int Zoned(List<float2> area)
@@ -223,16 +298,33 @@ namespace CityMcp
 
         protected override void OnCreate() { base.OnCreate(); m_Overlay = World.GetOrCreateSystemManaged<OverlayRenderSystem>(); }
 
-        /// <summary>A number 24 m high centred on c, as strokes for line.</summary>
-        internal static void Number(int n, float2 c, Action<float2, float2> line)
+        /// <summary>
+        /// Which way is up for numbers on the ground: the camera's view direction, in steps of 90 degrees so they do not turn with every small move.
+        /// The game test showed them upside down when the camera looked south.
+        /// </summary>
+        internal static float2 Up()
         {
+            var cam = Camera.main;
+            if (cam == null) return new float2(0, 1);
+            var f = cam.transform.forward;
+            var v = new float2(f.x, f.z);
+            if (math.lengthsq(v) < 1e-6f) { var u = cam.transform.up; v = new float2(u.x, u.z); } // looking straight down: the screen's up
+            return math.abs(v.x) > math.abs(v.y) ? new float2(math.sign(v.x), 0) : new float2(0, v.y < 0 ? -1 : 1);
+        }
+
+        /// <summary>A number 24 m high centred on c, as strokes for line, upright for a camera looking along up.</summary>
+        internal static void Number(int n, float2 c, Action<float2, float2> line, float2 up = default)
+        {
+            if (math.lengthsq(up) == 0) up = new float2(0, 1);
+            var right = new float2(up.y, -up.x);
+            float2 To(float x, float y) => c + right * x + up * y;
             string digits = n.ToString();
-            float w = 12f, gap = 6f, x0 = c.x - (digits.Length * (w + gap) - gap) / 2f;
+            float w = 12f, gap = 6f, x0 = -(digits.Length * (w + gap) - gap) / 2f;
             for (int d = 0; d < digits.Length; d++)
                 foreach (char s in s_Digits[digits[d] - '0'])
                 {
                     var seg = s_Seg[s - 'a'];
-                    line(new float2(x0 + d * (w + gap) + seg.x * w, c.y - w + seg.y * w), new float2(x0 + d * (w + gap) + seg.z * w, c.y - w + seg.w * w));
+                    line(To(x0 + d * (w + gap) + seg.x * w, -w + seg.y * w), To(x0 + d * (w + gap) + seg.z * w, -w + seg.w * w));
                 }
         }
 
@@ -240,7 +332,11 @@ namespace CityMcp
         {
             if (!MainThreadSystem.InCity) return;
             var all = Plans.Outlines();
+            // Once every area has run, only the areas that need the player stay drawn, and the one the player points at in the list.
+            int hover = Plans.Hover;
+            if (all.All(x => x.state == "done" || x.state == "failed" || x.state == "stopped" || x.state == "undone")) all = all.Where(x => x.state == "failed" || x.state == "stopped" || x.n == hover).ToList();
             if (all.Count == 0) return;
+            var up = Up();
             var buffer = m_Overlay.GetBuffer(out var deps);
             deps.Complete();
             var h = City.Sys<TerrainSystem>().GetHeightData();
@@ -252,7 +348,7 @@ namespace CityMcp
                     : state == "failed" || state == "stopped" ? new Color(1f, 0.35f, 0.3f, 0.95f) : state == "undone" ? new Color(0.6f, 0.6f, 0.6f, 0.7f) : new Color(0.75f, 0.55f, 1f, 0.9f);
                 var p = pts.Select(q => new float2((float)q[0], (float)q[1])).ToList();
                 for (int i = 0, j = p.Count - 1; i < p.Count; j = i++) Line(color, At(p[j]), At(p[i]), 3f);
-                Number(n, Split.Centre(p), (a, b) => Line(color, At(a), At(b), 2.5f));
+                Number(n, Split.Centre(p), (a, b) => Line(color, At(a), At(b), 2.5f), up);
             }
 
             void Line(Color col, float3 a, float3 b, float width)

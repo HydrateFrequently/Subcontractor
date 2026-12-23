@@ -54,7 +54,13 @@ try {
   const txt = () => $(".citymcp-window").textContent, btn = (t) => [...document.querySelectorAll(".citymcp-act")].find(b => b.textContent === t);
   await push({ helpers: { now: "sonnet", count: 3, list: [{ line: "haiku", name: "Haiku" }, { line: "sonnet", name: "Sonnet" }, { line: "opus", name: "Opus" }] } });
   ok("the Helpers button shows how many at once and the helpers' model", !!btn("Helpers: 3 x Sonnet")); btn("Helpers: 3 x Sonnet").click(); await wait(); btn("Haiku").click(); await wait(); ok("and sets it", has(["helpers", "haiku"]));
-  btn("Helpers: 3 x Sonnet").click(); await wait(); btn("2 at once").click(); await wait(); ok("and how many at once", has(["helpers", "2"]));
+  btn("Helpers: 3 x Sonnet").click(); await wait();
+  { const w = $(".citymcp-window").getBoundingClientRect(), rows = [...document.querySelectorAll(".citymcp-choice")], b = rows.flatMap(r => [...r.querySelectorAll(".citymcp-act")]).map(e => [e.textContent, e.getBoundingClientRect()]), one = b.length ? b[0][1].height : 0;
+    ok("the Helpers choices: two rows, every button inside the window and as tall as the others", rows.length === 2 && b.length === 8 && b.every(([, r]) => r.width > 4 && r.left >= w.left - 1 && r.right <= w.right + 1 && Math.abs(r.height - one) < 1) && b.map(([t]) => t).join(",") === "Haiku,Sonnet,Opus,1,2,3,4,Off", JSON.stringify(b.map(([t, r]) => [t, Math.round(r.left), Math.round(r.right), Math.round(r.height)]))); }
+  btn("2").click(); await wait(); ok("and how many at once", has(["helpers", "2"]));
+  btn("Helpers: 3 x Sonnet").click(); await wait(); btn("Off").click(); await wait(); ok("and Off", has(["helpers", "off"]));
+  await push({ helpers: { now: "sonnet", count: 3, off: true, list: [{ line: "haiku", name: "Haiku" }, { line: "sonnet", name: "Sonnet" }, { line: "opus", name: "Opus" }] } }); ok("the button says when the helpers are off", !!btn("Helpers: Off"));
+  await push({ helpers: { now: "sonnet", count: 3, list: [{ line: "haiku", name: "Haiku" }, { line: "sonnet", name: "Sonnet" }, { line: "opus", name: "Opus" }] } });
   await push({ plan: { id: 1, state: "proposed", total: 2400, spent: 0, approved: 0, roads: 2, demolish: 1, areas: [{ n: 1, purpose: "homes", cost: 1000, state: "waiting" }, { n: 2, purpose: "shops", cost: 800, state: "waiting" }] } });
   ok("a proposed plan lists its areas, cost and demolitions", txt().includes("Plan: 2 areas, 2 main roads, about 2400, demolishes 1") && txt().includes("1. homes, about 1000") && txt().includes("2. shops"));
   btn("Build all").click(); await wait(); ok("Build all", has(["plan", "all"])); btn("Build next").click(); await wait(); ok("Build next", has(["plan", "next"]));

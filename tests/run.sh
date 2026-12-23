@@ -8,13 +8,14 @@ s="$here/src"; t="$here/tests"; build() { mcs -langversion:latest -unsafe -nowar
 build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Plans,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Agents,Models,Rules,Batches,ConfigFile}.cs &
 build -out:shape.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/ShapeTest.cs" "$s/Shape.cs" &
 build -out:split.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/SplitTest.cs" "$s/Split.cs" "$s/Shape.cs" &
+build -out:gaps.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/GapTest.cs" "$s/Gaps.cs" "$s/Shape.cs" &
 build -out:canvas.exe -r:Unity.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/CanvasTest.cs" "$s/Canvas.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} public void Info(object o) {} } public static class Mod { public static L log = new L(); public static bool Diagnostics => false; } }' > mod.cs
 build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Entities.dll -r:Unity.Collections.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FmtTest.cs" mod.cs "$s"/{Fmt,Work,Contract}.cs &
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
-bad=0; for x in shape split canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
+bad=0; for x in shape split gaps canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
 echo "== other mods"; mapfile -d '' mods < <(find "${CS2_MODS:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/pdx_mods}" \( -name Traffic.dll -o -name TrafficManager.dll \) -print0 2>/dev/null)
 mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1

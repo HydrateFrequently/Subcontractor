@@ -65,7 +65,7 @@ namespace CityMcp
             public readonly List<Area> areas = new List<Area>();
             public JArray roads;
             public int roadsCost;
-            public bool roadsBuilt;
+            public bool roadsBuilt, planLogged;
             public readonly List<string> demolish = new List<string>();
             public readonly HashSet<string> made = new HashSet<string>();
             /// <summary>What the main roads made: helpers do not demolish them.</summary>
@@ -133,6 +133,8 @@ namespace CityMcp
         public static Func<List<Area>, string> CheckOutlines;
         /// <summary>What is in an area and its look-only margin, for the helper.</summary>
         public static Func<Area, object> Contents;
+        /// <summary>The open road ends and junctions a helper should join, and the main road ends in its area (game side), or null.</summary>
+        public static Func<Area, object> Joins;
         /// <summary>Checks a finished area. Problem text, "" when it has to wait (the game is paused), or null when fine.</summary>
         public static Func<Area, IReadOnlyCollection<string>, Task<string>> Verify;
         /// <summary>Builds the main roads (build_road steps). Error text or null.</summary>
@@ -155,6 +157,8 @@ namespace CityMcp
         /// <summary>Split builds need Claude Code through the app: its helpers are fresh conversations with only the city tools. A joined session,
         /// Codex, an API key or a local model would get the helpers' jobs with tools of their own, or not the helpers' model.</summary>
         public static bool Available => Agents.Kind == "app" && Models.HelpersOffered;
+        /// <summary>A new plan may be proposed: helpers are there and the player did not turn them off.</summary>
+        public static bool Offered => Available && !Models.HelpersOff;
         public const string Unavailable = "Split builds work only with Claude Code through the Subcontractor app. Choose Claude Code in the app (not an open session that joined, Codex, an API key or a local model), then try again.";
 
         /// <summary>The job of the call that runs now (it follows awaits and queued main-thread work), or null.</summary>
@@ -173,6 +177,10 @@ namespace CityMcp
         /// <summary>A call of a job of the plan, a helper's or the planner's mending: it sees only the helpers' tools.</summary>
         public static bool IsHelper(Caller who) => Find(who) != null;
         public static bool Exists { get { lock (s_Lock) return s_Plan != null; } }
+        /// <summary>A plan is on the list and not finished: proposed, building or paused.</summary>
+        public static bool Open { get { lock (s_Lock) return s_Plan != null && s_Plan.state != "done" && s_Plan.state != "ended"; } }
+        /// <summary>The area the player points at in the list (0: none): its outline shows also once the plan is built.</summary>
+        public static volatile int Hover;
         public static bool Running { get { lock (s_Lock) return s_Plan != null && (s_Plan.state == "roads" || s_Plan.state == "building"); } }
 
         private static string NewId()
@@ -586,7 +594,8 @@ namespace CityMcp
             object contents = null;
             var was = Work.Here;
             Work.Here = new Job { plan = p, area = a }; // "selection" means this area while its contents are read
-            try { contents = Contents?.Invoke(a); } catch (Exception e) { Mod.log.Warn("plan contents: " + e.Message); }
+            object joins = null;
+            try { contents = Contents?.Invoke(a); joins = Joins?.Invoke(a); } catch (Exception e) { Mod.log.Warn("plan contents: " + e.Message); }
             finally { Work.Here = was; }
             var job = new JObject
             {
@@ -598,10 +607,13 @@ namespace CityMcp
             if (a.zone != "") job["zone"] = a.zone;
             if (a.prefabs.Count > 0) job["prefabs"] = new JArray(a.prefabs);
             if (p.request != "") job["whole_plan"] = p.request;
+            if (joins != null) job["join"] = JToken.FromObject(joins);
             if (contents != null) job["contents"] = JToken.FromObject(contents);
-            return "[You build one area of a bigger plan. Only this area is yours: the mod refuses changes outside it, except a road that runs up to 8 m past the edge to join an existing road end. "
-                + "The contents include a 40 m margin around the area, so you see the road ends of the neighbours: join them where it makes sense. Other helpers build other areas at the same time, never next to yours. Zone only inside the area. "
-                + "Demolish only what you built yourself, never the plan's main roads. Build what the brief asks, check that your roads join, then end your reply in one or two lines.]\n"
+            return "[You build one area of a bigger plan. Only this area is yours: the mod refuses changes outside it, except a road that crosses the edge to end on an existing junction, road or road end up to 50 m past it. "
+                + "The contents include a 50 m margin around the area. \"join\" lists the open road ends and junctions there, and the main road ends in the area: join every one that your streets meet or line up with, "
+                + "with a street that ends on it (give its id as the point's entity). Continue a main road that ends in your area with the same road type up to your next junction. Leave no street ending just short of another road. "
+                + "Other helpers build other areas at the same time, never next to yours. Zone only inside the area. "
+                + "Demolish only what you built yourself, never the plan's main roads. Build what the brief asks, check that your roads join, then end your reply in one or two lines. The mod checks that nothing was left unjoined.]\n"
                 + job.ToString(Formatting.None);
         }
 
@@ -740,6 +752,19 @@ namespace CityMcp
             }
         }
 
+        /// <summary>The chat's reply ended: when it proposed a plan, the planner's share goes in the diagnostics log, so whole plans can be compared.</summary>
+        public static void PlannerEnded(string how, string model, long tin, long cached, long tout)
+        {
+            if (!Mod.Diagnostics) return;
+            lock (s_Lock)
+            {
+                var p = s_Plan;
+                if (p == null || p.planLogged || p.state != "proposed") return;
+                p.planLogged = true;
+                Mod.log.Info($"Plan {p.id}: planner {model} {how}, {p.areas.Count} areas, {p.roads.Count} main roads, about {Total(p)}, tokens in {tin} (cached {cached}) out {tout}");
+            }
+        }
+
         /// <summary>The app was disconnected: every job ends, the plan ends.</summary>
         public static void Ended(string how)
         {
@@ -831,6 +856,7 @@ namespace CityMcp
             bool chat = who != null && who.chat;
             if (tool == "propose_plan")
             {
+                if (Available && Models.HelpersOff) return "The player turned the helpers off, so there are no plans now. Build it yourself, with the building tools.";
                 if (!Available) return Unavailable;
                 if (!chat) return "Only the agent of the game's chat can propose a plan.";
             }
@@ -905,6 +931,12 @@ namespace CityMcp
         }
 
         /// <summary>For the chat window and the map: the plan, or null.</summary>
+        /// <summary>The ids of what the main roads made, for the game's check.</summary>
+        public static List<string> MainRoadIds() { lock (s_Lock) return s_Plan == null ? new List<string>() : s_Plan.roadIds.ToList(); }
+
+        /// <summary>The outlines of the plan's areas, for the game's check.</summary>
+        public static List<List<double[]>> AreaOutlines() { lock (s_Lock) return s_Plan == null ? new List<List<double[]>>() : s_Plan.areas.Where(x => x.state != "removed").Select(x => x.points).ToList(); }
+
         public static object Snapshot()
         {
             lock (s_Lock)

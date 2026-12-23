@@ -19,6 +19,9 @@ namespace CityMcp
         private sealed class Window { public string name; public double used; public long resets; }
         private static readonly List<Window> s_Limits = new List<Window>();
 
+        /// <summary>The chat's own count for the running prompt (not the helpers'): input, cached, output.</summary>
+        public static (long input, long cached, long output) Prompt() { lock (s_Lock) { s_Prompt.TryGetValue("bridge", out var b); return (b.input, b.cached, b.output); } }
+
         /// <summary>A new prompt starts: its count starts at 0, the session's goes on.</summary>
         public static void Start() { lock (s_Lock) s_Prompt.Clear(); }
 

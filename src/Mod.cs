@@ -55,6 +55,8 @@ namespace CityMcp
         public string helperModel = "";
         /// <summary>Helpers of a split build at once, 1 to 4; 0: the default, 3.</summary>
         public int helperCount = 0;
+        /// <summary>Helpers: Off. No plans and no split areas: the agent builds everything itself.</summary>
+        public bool helpersOff = false;
         /// <summary>How long the chat stays in the API's prompt cache: 5 (cheaper to store, the usual) or 60 minutes (for long pauses between prompts).</summary>
         public int cacheMinutes = 5;
         /// <summary>The same agent stops after this many US dollars per game start, until the player allows more. 0 is no limit.</summary>

@@ -83,7 +83,7 @@ namespace CityMcp
                 case "tools/list":
                     return Ok(id, new JObject
                     {
-                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
+                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
                         {
                             ["name"] = t.name,
                             ["description"] = t.description,

@@ -1,7 +1,7 @@
 // Runs the real HTTP, MCP, login, chat and work-queue code outside the game with stub tools.
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Linq; using System.Threading; using System.Threading.Tasks; using Newtonsoft.Json.Linq;
 namespace CityMcp {
-  public sealed class Config { public int port; public bool hardmode, codex; public int hardmodeRate=10000; public string model="claude-opus-5-6", appModel="", agent="", agentTitle="", codexModel="", openAiModel="gpt-6.2-sol", localModel="", localUrl="", effort="", appEffort="", helperModel=""; public int cacheMinutes=5, helperCount=0; public double spendLimitUsd=2; public static string Dir => Environment.GetEnvironmentVariable("MOD_DIR") ?? "."; public void Save(){} }
+  public sealed class Config { public int port; public bool hardmode, codex, helpersOff; public int hardmodeRate=10000; public string model="claude-opus-5-6", appModel="", agent="", agentTitle="", codexModel="", openAiModel="gpt-6.2-sol", localModel="", localUrl="", effort="", appEffort="", helperModel=""; public int cacheMinutes=5, helperCount=0; public double spendLimitUsd=2; public static string Dir => Environment.GetEnvironmentVariable("MOD_DIR") ?? "."; public void Save(){} }
   public class Log { public static int lines; public void Info(object o){} public void Warn(object o){ lines++; Console.Error.WriteLine(o); } public void Error(object o){ Warn(o); } public void Error(Exception e, object o){ Warn(o+" "+e.Message); } }
   public static class Mod { public static Log log = new Log(); public static Config config = new Config(); public static bool Diagnostics => false; }
   public static class Tools {

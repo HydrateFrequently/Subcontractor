@@ -479,6 +479,8 @@ def forward(game, msg, job=None):
     the helper never sees it: the mod gives that job's limits to calls that carry it, and refuses late calls of a job that has ended."""
     if type(msg) is not dict:
         return None
+    if job and "params" not in msg and "method" in msg:
+        msg = dict(msg, params={})  # tools/list may come without params: the helper must still get only its own tools
     if type(msg.get("params")) is dict:
         meta = msg["params"].get("_meta")
         meta = {k: v for k, v in meta.items() if not str(k).startswith("subcontractor/")} if type(meta) is dict else {}  # never one of Claude's own

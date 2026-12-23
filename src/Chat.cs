@@ -443,6 +443,7 @@ namespace CityMcp
                 if (ended) Pairing.EndWork(life);
                 if (how != null) Ended?.Invoke(how, reply);
                 if (how != null) Plans.Ended(how);
+                if (how != null) { var u = Usage.Prompt(); Plans.PlannerEnded(how, Models.App + " " + Models.AppEffort, u.input, u.cached, u.output); }
             }
             finally { if (ended) lock (s_Lock) s_Ending = false; }
         }

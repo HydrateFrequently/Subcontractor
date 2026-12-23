@@ -34,7 +34,7 @@ namespace CityMcp
         /// <summary>Splits a drawn area or district; says in the chat when it is too big to split.</summary>
         private static List<List<float2>> PartsOf(Selection s, bool say)
         {
-            if (s == null || s.shape == "picked" || s.points == null) return null;
+            if (s == null || s.shape == "picked" || s.points == null || Models.HelpersOff) return null;
             var r = Split.Divide(s.points, s.shape);
             if (say && r.tooBig != null) Chat.Note(r.tooBig, "cost");
             return r.parts.Count > 0 ? r.parts : null;
@@ -119,7 +119,7 @@ namespace CityMcp
             o["bounds"] = new JObject { ["min"] = new JArray(Fmt.R(min.x), Fmt.R(min.y)), ["max"] = new JArray(Fmt.R(max.x), Fmt.R(max.y)) };
             if (shape == "circle") { o["centre"] = new JArray(Fmt.R(centre.x), Fmt.R(centre.y)); o["radius"] = Fmt.R(radius); }
             else o["outline"] = new JArray(points.Select(p => new JArray(Fmt.R(p.x), Fmt.R(p.y))));
-            if (parts != null)
+            if (parts != null && !Models.HelpersOff)
             {
                 o["parts"] = new JArray(parts.Select((p, i) => new JObject
                 {
@@ -265,7 +265,8 @@ namespace CityMcp
                     Preview = m_Path;
                 }
                 // The split shows while dragging; a drawn outline is split from a simpler copy, every few frames.
-                if (m_Mode != "freeform") PreviewParts = Split.Divide(Preview, m_Mode).parts;
+                if (Models.HelpersOff) PreviewParts = null;
+                else if (m_Mode != "freeform") PreviewParts = Split.Divide(Preview, m_Mode).parts;
                 else if (++m_Frames % 10 == 0 && m_Path.Count >= 3) PreviewParts = Split.Divide(Shape.Simplify(m_Path, 4f, 64), m_Mode).parts;
             }
             if (!applyAction.WasReleasedThisFrame()) return deps;
@@ -342,13 +343,18 @@ namespace CityMcp
             Line(last, first);
             // The numbered parts of a split build, thinner than the edge; a plan draws its own areas instead.
             var parts = m_Tool.Preview != null ? m_Tool.PreviewParts : Selection.Current?.parts;
-            if (parts != null && !Plans.Exists)
+            // A new selection shows its parts whatever plan is on the list; only the selection a running plan was made from leaves that to the plan.
+            bool planned = m_Tool.Preview == null && Selection.Current != null && Selection.Current == PlanGame.PlannedFrom && Plans.Open;
+            if (parts != null && !planned && !Models.HelpersOff)
+            {
+                var up = PlanOverlaySystem.Up();
                 for (int k = 0; k < parts.Count; k++)
                 {
                     var q = parts[k];
                     for (int i = 0, j = q.Count - 1; i < q.Count; j = i++) Line(At(q[j]), At(q[i]), 1.5f);
-                    PlanOverlaySystem.Number(k + 1, Split.Centre(q), (a, b) => Line(At(a), At(b), 2f));
+                    PlanOverlaySystem.Number(k + 1, Split.Centre(q), (a, b) => Line(At(a), At(b), 2f), up);
                 }
+            }
 
             void Line(float3 a, float3 b, float width = 3f)
             {

@@ -25,6 +25,8 @@
 .citymcp-tools .citymcp-act { margin-top: 3rem; }
 .citymcp-model { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 200rem; overflow: hidden; text-overflow: ellipsis; }
 .citymcp-models { flex-wrap: wrap; max-height: 80rem; overflow-y: auto; }
+.citymcp-choice { flex-wrap: nowrap; align-items: center; }
+.citymcp-choice .citymcp-act { margin-top: 3rem; }
 .citymcp-on { opacity: 1; color: #59ccff; }
 .citymcp-sel { justify-content: space-between; align-items: center; padding: 0 12rem 6rem 12rem; color: #59ccff; }
 .citymcp-pair { display: flex; flex-direction: column; align-items: center; padding: 8rem 12rem; }

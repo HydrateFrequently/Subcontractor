@@ -327,7 +327,7 @@ try:
     cmd("plan remove 3"); ok("an area can be removed before building", [a["state"] for a in cmd("show")["plan"]["areas"]] == ["waiting", "waiting", "removed"] and cmd("show")["plan"]["total"] == 2300)
     cmd("plan next"); m = g.call("/chat/next")
     ok("Build next: the main roads, then area 1 to a fresh helper with the helpers' model", m.get("type") == "prompt" and m.get("helper") is True and m.get("area") == 1 and m.get("model") == "sonnet" and m.get("effort") == "medium" and "past" not in m and "agent" not in m, m)
-    job = m.get("text", ""); ok("the helper gets only its job: outline, brief, zone, prefabs, the whole plan in a line, and the 8 m and 40 m rules", '"brief":"a grid"' in job and '"zone":"Residential"' in job and "Small Road" in job and '"whole_plan":"a suburb"' in job and "8 m" in job and "40 m" in job and "shops" not in job, job)
+    job = m.get("text", ""); ok("the helper gets only its job: outline, brief, zone, prefabs, the whole plan in a line, and the 50 m join rule, the margin and the join list", '"brief":"a grid"' in job and '"zone":"Residential"' in job and "Small Road" in job and '"whole_plan":"a suburb"' in job and "up to 50 m past it" in job and "50 m margin" in job and "join every one" in job and "shops" not in job, job)
     J = m.get("job"); ok("each job has a random id of the mod's, not in the helper's text", type(J) == str and len(J) >= 20 and J not in job, m)
     s = cmd("show"); ok("Build next starts one area", [a["state"] for a in s["plan"]["areas"]] == ["working", "waiting", "removed"] and s["plan"]["running"] == 1 and s["busy"], s["plan"])
     def listed(c, j=None): return [t["name"] for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {"subcontractor/job": j}} if j else {}}, {"Authorization": "Bearer " + c.token})[1]["result"]["tools"]]
@@ -542,6 +542,15 @@ try:
     tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan next"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "paused")
     e, r = tool(g, "propose_plan", summary="new", areas=[A(3)]); ok("review 15: a new plan does not replace a partly built one without the player", e and "End" in r and cmd("show")["plan"]["areas"][0]["state"] == "done", r); cmd("plan end")
     e, r = tool(g, "propose_plan", summary="r", areas=[A(0, cost=2000000000), A(1, cost=2000000000)]); ok("review 16: huge estimates are refused, and the window still updates", e and "100000000" in r and cmd("show")["plan"] is None, r)
+    # Helpers: Off: no plans, the agent builds itself; a plan that runs goes on
+    ok("the chat's agent is offered propose_plan with helpers on", "propose_plan" in listed(g))
+    tool(g, "propose_plan", summary="r", areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next"); s = cmd("helper off")
+    ok("Helpers: Off is saved and shown", cmd("show")["helpers"]["off"] is True and "propose_plan" not in listed(g), cmd("show")["helpers"])
+    e, r = tool(g, "build_grid", m["job"], id="offrun"); g.event("jobend", job=m["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "done")
+    ok("a plan that was running when the helpers were turned off goes on", not e and "offrun" in s["laid"], r); cmd("plan end")
+    e, r = tool(g, "propose_plan", summary="r", areas=[A(0)]); ok("with helpers off, a plan is refused and the agent is told to build it itself", e and "Build it yourself" in r and cmd("show")["plan"] is None, r)
+    e, r = tool(g, "build_grid", None, id="self"); ok("and the agent builds directly", not e and "self" in cmd("show")["laid"], r)
+    cmd("helper 2"); ok("choosing a number turns them on again", cmd("show")["helpers"]["off"] is False and cmd("show")["helpers"]["count"] == 2 and "propose_plan" in listed(g)); cmd("helper 3")
     cmd("plan roadsok"); cmd("plan parts")
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [3], "purpose": "shops", "brief": "a street"}, {"parts": [1, 2], "purpose": "homes", "brief": "a grid"}]); p = cmd("show")["plan"]
     ok("areas named by the selection's parts keep the parts' numbers; joined parts take the lowest", not e and [(a["n"], a["purpose"]) for a in p["areas"]] == [(3, "shops"), (1, "homes")], (r, p))
@@ -788,6 +797,10 @@ assert sys.stdin.read() == ""
        == ("build road (dry run): Small Road, 3 points, x 1.5", "a - failed: no room", "a - failed: Overlap", None, "move node (dry run): 123:1, x 10, z 20"))
     # tokens and plan limits as Claude Code 2.1.353 sends them (seen 2026-12-20 with claude -p --output-format stream-json --verbose)
     seen = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1798196400, "rateLimitType": "seven_day", "utilization": 0.92, "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False, "surpassedThreshold": 0.75, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 1797810000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 1798196400, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}, "overageEnabled": False}}
+    class FG:
+        def call(self, path, msg, timeout=None): FG.sent = msg; return {"jsonrpc": "2.0", "id": msg.get("id"), "result": {}}
+    b.forward(FG(), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, job="j1")
+    ok("game test: a helper's tools/list without params still carries its job, so it is offered only its own tools", FG.sent.get("params", {}).get("_meta", {}).get("subcontractor/job") == "j1", FG.sent)
     gg = b.Game(1); calls = []
     def flaky(path, body=None, **k):
         calls.append(1)

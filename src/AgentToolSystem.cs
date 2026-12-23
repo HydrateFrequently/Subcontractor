@@ -472,7 +472,7 @@ namespace CityMcp
             var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
             if (limit != null && !m_TempQuery.IsEmptyIgnoreFilter)
             {
-                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Edge : 0f).Run(m_DefinitionQuery, m_TempQuery);
+                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Join : 0f).Run(m_DefinitionQuery, m_TempQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
             }
             if (job != null && r.ok && !m_Op.dryRun)

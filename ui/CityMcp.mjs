@@ -41,7 +41,7 @@ function Plan({ plan, act, busy }) {
     : idle && (a.state === "done" || a.state === "failed") ? act("Undo", () => trigger(G, "plan", "undo:" + a.n)) : null;
   return h("div", { className: "citymcp-plan" },
     h("div", { className: "citymcp-row citymcp-sel" }, say(head)),
-    plan.areas.filter((a) => a.state !== "removed").map((a) => h("div", { key: a.n, className: "citymcp-row citymcp-next" },
+    plan.areas.filter((a) => a.state !== "removed").map((a) => h("div", { key: a.n, className: "citymcp-row citymcp-next", onMouseEnter: () => trigger(G, "plan", "hover:" + a.n), onMouseLeave: () => trigger(G, "plan", "hover:0") },
       h("div", { className: "citymcp-cut" }, a.n + ". " + a.purpose + (a.cost ? ", about " + a.cost : "") + (PLAN_STATE[a.state] && (a.state !== "waiting" || plan.state !== "proposed") ? " (" + PLAN_STATE[a.state] + ")" : "")
         + (a.state === "working" && a.action ? ": " + a.action : a.note ? ": " + a.note : "")),
       button(a))),
@@ -346,11 +346,14 @@ function Window({ onClose }) {
       pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"), pick("pick", "Pick"),
       model ? h("div", { className: "citymcp-act citymcp-model" + (models ? " citymcp-on" : ""), onClick: () => { setModels(!models); setEfforts(false); } }, "Model: " + (model.list.find((m) => m.line === model.now) || {}).name) : null,
       effort ? h("div", { className: "citymcp-act citymcp-model" + (efforts ? " citymcp-on" : ""), onClick: () => { setEfforts(!efforts); setModels(false); setHelping(false); } }, "Effort: " + (effort.list.find((e) => e.level === effort.now) || {}).name) : null,
-      helpers ? h("div", { className: "citymcp-act citymcp-model" + (helping ? " citymcp-on" : ""), onClick: () => { setHelping(!helping); setModels(false); setEfforts(false); } }, "Helpers: " + (helpers.count || 3) + " x " + (helpers.list.find((m) => m.line === helpers.now) || {}).name) : null),
-    helpers && helping ? h("div", { className: "citymcp-row citymcp-tools citymcp-models" },
-      helpers.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === helpers.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", m.line); setHelping(false); } }, m.name)),
-      [1, 2, 3, 4].map((n) => h("div", { key: n, className: "citymcp-act" + (n === (helpers.count || 3) ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", String(n)); setHelping(false); } }, n + " at once"))) : null,
-    helpers && helping ? h("div", { className: "citymcp-row citymcp-sel" }, say("The helpers build the areas of a big plan, one area each, several at once. Areas side by side never build at the same time.")) : null,
+      helpers ? h("div", { className: "citymcp-act citymcp-model" + (helping ? " citymcp-on" : ""), onClick: () => { setHelping(!helping); setModels(false); setEfforts(false); } }, "Helpers: " + (helpers.off ? "Off" : (helpers.count || 3) + " x " + (helpers.list.find((m) => m.line === helpers.now) || {}).name)) : null),
+    // Two short rows that never wrap: the game's browser made wrapped buttons twice as tall and cut the last one off.
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-tools citymcp-choice" }, say("Model"),
+      helpers.list.map((m) => h("div", { key: m.line, className: "citymcp-act" + (m.line === helpers.now ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", m.line); setHelping(false); } }, m.name))) : null,
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-tools citymcp-choice" }, say("At once"),
+      [1, 2, 3, 4].map((n) => h("div", { key: n, className: "citymcp-act" + (!helpers.off && n === (helpers.count || 3) ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", String(n)); setHelping(false); } }, String(n))),
+      h("div", { className: "citymcp-act" + (helpers.off ? " citymcp-on" : ""), onClick: () => { trigger(G, "helpers", "off"); setHelping(false); } }, "Off")) : null,
+    helpers && helping ? h("div", { className: "citymcp-row citymcp-sel" }, say("The helpers build the areas of a big plan, one area each, several at once. Areas side by side never build at the same time. Off: no plans and no split areas; the agent builds everything itself.")) : null,
     plan ? h(Plan, { plan, act, busy: s.busy }) : null,
     s.picking === "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say("Picking roads: " + pickedCount(s.selection) + " picked. Click roads and junctions to pick them; click again to drop one. The agent may also change roads joined to them. Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
     s.picking && s.picking !== "pick" ? h("div", { className: "citymcp-row citymcp-sel" }, say((s.picking === "district" ? "Choosing a district" : "Drawing an area") + ". Press Esc or click Done to stop."), act("Done", () => trigger(G, "selectDone"))) : null,
