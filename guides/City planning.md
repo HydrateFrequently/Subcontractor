@@ -11,8 +11,9 @@ Use this when the player leaves a choice open. What the player says, and their o
 - Grades: highways up to about 4%, ramps and arterials 5 to 6%, local streets 10%.
 
 ## Highways and interchanges
-Before you plan or build an interchange, search the ready-made ones (search_prefabs, category stamp).
-- Ready-made interchanges can be big: a diamond may take 640 by 760 m. Place them first, then run the highways from their open ends. On an existing highway one often fits only when that stretch is removed: ask the player for that.
+On an existing highway, use place_interchange first: it picks a type that fits and avoids weaving where it can. Search the ready-made ones yourself (search_prefabs, category stamp) only where there is no highway yet. Plan one by hand only when neither finds one.
+- Leave room between interchanges: about 500 m from an on-ramp to the next off-ramp, never less than 250 m.
+- Ready-made interchanges can be big: the game's stack is about 1250 m across. Where there is no highway yet, place them first, then run the highways from their open ends.
 - Ramps that cross each other do so on a bridge, never at a shared node.
 - A bridge needs its deck 9 to 10 m above the road below, measured where they cross and counted from that road, which may be raised itself. The game refuses about 8 m with NotEnoughClearance. Climbing 10 m at 5% takes 200 m, so start early. After a refusal, raise the crossing point by 2 m or more instead of trying small steps.
 - Add a lane to the highway where a busy ramp joins.

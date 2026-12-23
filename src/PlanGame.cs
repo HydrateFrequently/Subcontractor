@@ -29,7 +29,7 @@ namespace CityMcp
         /// junction, road or road end (the game test had neighbours' streets 17 to 44 m past the border). Margin: how far a helper sees past its area.
         /// </summary>
         public const float Edge = 8f, Join = 50f, Margin = 50f;
-        private const float kMinAcross = 60f, kMaxAcross = 800f;
+        private const float kMinAcross = 60f, kMaxAcross = 800f, kSpare = 40f; // an outline a few metres over the limit is taken: 805 m was refused in the island run, and the whole plan written again
         private static int s_Loads;
 
         public static void Init()
@@ -50,6 +50,8 @@ namespace CityMcp
             }).GetAwaiter().GetResult();
             Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
             Plans.Joins = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? JoinList(F(a.points)) : null).GetAwaiter().GetResult();
+            Plans.CheckPieces = CheckPieces;
+            Plans.Highways = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? PlanHighway.Contents(a) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
             Plans.BuildRoads = Plans.RoadsByTool;
             Plans.RoadsCheck = (roads, which) => MainThreadSystem.City(() => MainThreadSystem.InCity ? MissingRoads(roads, which) : "no city is loaded");
@@ -90,7 +92,7 @@ namespace CityMcp
         /// <summary>The area of the running call's job, as the limit for every change, or null.</summary>
         public static List<float2> Area { get { var l = Plans.Limit; return l == null ? null : F(l); } }
         /// <summary>A job's limit: its area, or for the main roads the player's selection if Stay inside is on.</summary>
-        public static List<float2> LimitOf(Plans.Job j) => j.Limit != null ? F(j.Limit) : Selection.Stay ? Selection.Current?.points : null;
+        public static List<float2> LimitOf(Plans.Job j) => j.area?.highway == true && Selection.Stay && Selection.Current != null ? Selection.Current.points : j.Limit != null ? F(j.Limit) : Selection.Stay ? Selection.Current?.points : null;
 
         /// <summary>The area being built as a selection, so that "selection": true means it.</summary>
         public static Selection AreaSelection
@@ -105,6 +107,15 @@ namespace CityMcp
             }
         }
 
+        /// <summary>A highway piece's places must be in the player's selection when Stay inside is on; then the selection is also its limit.</summary>
+        private static string CheckPieces(List<Plans.Area> pieces)
+        {
+            var sel = Selection.Stay ? Selection.Current?.points : null;
+            if (sel == null) return null;
+            foreach (var a in pieces) foreach (var q in F(a.along)) if (!Shape.Within(sel, q, 1f)) return $"Highway piece {a.n} is outside the player's selected area at {q.x:0},{q.y:0}, and Stay inside is on.";
+            return null;
+        }
+
         private static string CheckOutlines(List<Plans.Area> areas)
         {
             var sel = Selection.Stay ? Selection.Current?.points : null;
@@ -115,7 +126,7 @@ namespace CityMcp
                 Shape.Bounds(p, out var lo, out var hi);
                 float across = math.cmax(hi - lo);
                 if (across < kMinAcross) return $"Area {i + 1} is only {across:0} m across; join it to a neighbour (areas are about 200 to 400 m across).";
-                if (across > kMaxAcross) return $"Area {i + 1} is {across:0} m across; split it (at most {kMaxAcross:0} m).";
+                if (across > kMaxAcross + kSpare) return $"Area {i + 1} is {across:0} m across; split it (at most {kMaxAcross:0} m).";
                 if (Shape.Triangles(p) == null) return $"The outline of area {i + 1} crosses itself.";
                 if (sel != null) foreach (var q in p) if (!Shape.Within(sel, q, 1f)) return $"Area {i + 1} reaches outside the player's selected area at {q.x:0},{q.y:0}, and Stay inside is on.";
                 for (int j = 0; j < all.Count; j++)
@@ -141,6 +152,7 @@ namespace CityMcp
         private static async Task<string> Verify(Plans.Area area, IReadOnlyCollection<string> made)
         {
             var p = F(area.points);
+            if (area.highway) return await MainThreadSystem.City(() => PlanHighway.Check(area, made));
             string roads = await MainThreadSystem.City(() => Roads(p, made));
             if (roads != null) return roads;
             if (area.zone != "")

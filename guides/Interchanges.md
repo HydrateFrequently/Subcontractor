@@ -2,6 +2,8 @@
 
 Use this when the player leaves the choice open. Where it differs from the city planning guide, this file counts.
 
+On an existing highway, use place_interchange first and let it choose the type. Name a type there only when the player asks for one. The tables are for deciding what should meet where, and for interchanges that you build by hand.
+
 ## Rules
 - Avoid weaving. It happens when traffic joining a road and traffic leaving it must cross lanes over a short stretch, usually an on-ramp followed closely by an off-ramp. Prefer types without it.
 - Along each side of a highway, the exit comes before the entry. Aim for 500 m from an on-ramp to the next off-ramp, and never go below 250 m. If there is no room, let one ramp cross the other on a bridge, or leave one out.
@@ -13,7 +15,7 @@ Use this when the player leaves the choice open. Where it differs from the city 
 ## Highway meets a smaller road
 | Type | Choose it when | Drawback |
 |---|---|---|
-| Diamond | Default for light to normal traffic. Cheap, one bridge | Jams when busy |
+| Diamond | Default by hand for light to normal traffic. Cheap, one bridge | Jams when busy |
 | SPUI | Busy road, little space. All ramps meet at one junction | Wider, dearer bridge |
 | Dumbbell, teardrop | Light traffic, no signals wanted | Longer ramps, jams when busy |
 | Partial cloverleaf | One left turn is much busier, or a river or building blocks a corner | More land |
@@ -51,8 +53,9 @@ Starting values. Give curves more room where there is space.
 - No trees in the median or close to the inside of a curve.
 
 ## How to build one
+For when place_interchange finds nothing, or there is no highway yet.
 1. Decide which roads meet and which turns are busy, then pick the type above.
-2. Search the stamps for that word (diamond, single, dumbbell, trumpet, stack) and compare sizes. Names differ between players. Take the smallest that suits the traffic and the highway's lanes.
+2. Look through the stamps (search_prefabs, category stamp) and compare sizes. The game has no ready-made turbine or diamond, only what the player downloaded. For two crossing highways without weaving it has just the stack, about 1250 m across. Take the smallest that suits the traffic and the highway's lanes.
 3. Check that the space is free and fairly flat, place it, and read its open ends before you connect anything.
 4. Line the roads up with the open ends so that they flow on without a kink.
 5. Build by hand only when no ready-made one fits.

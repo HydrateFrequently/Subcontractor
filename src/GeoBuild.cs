@@ -27,7 +27,7 @@ namespace CityMcp
         private static Geo.V V(float2 p) => new Geo.V(p.x, p.y);
         private static float2 F(Geo.V v) => new float2((float)v.x, (float)v.z);
 
-        /// <summary>even_slope (build_road's option and the tool): off for 0.4.0, not right in the game yet; the code stays for 0.4.1.</summary>
+        /// <summary>even_slope as an option of build_road: off, not right in the game. The tool even_slope is there with diagnostics on, to be tried.</summary>
         public const bool EvenSlope = false;
         public const string ParallelSchema = "'parallel':{'type':'object','description':'evenly spaced copies beside the road, with the game\\u0027s parallel option: for parallel streets too, joined by cross streets afterwards; a one-way road alternates its direction. Not around sharp corners','properties':{'left':{'type':'integer','description':'copies on the left, seen along the points'},'right':{'type':'integer'},'gap':{'type':'number','description':'metres between the roads, edge to edge'}},'required':['gap']},";
 

@@ -19,7 +19,7 @@ namespace CityMcp
     /// </summary>
     public static class Guides
     {
-        /// <summary>Not sent with the prompt: it goes along with the answer when the agent looks for ready-made interchanges.</summary>
+        /// <summary>Not sent with the prompt: it goes along when the agent looks for ready-made interchanges, or when place_interchange found none that fits, because then it may build one by hand.</summary>
         public const string Interchanges = "Interchanges.md";
         private const string Prefix = "guide/";
         private static readonly object s_Lock = new object();
@@ -112,8 +112,16 @@ namespace CityMcp
         /// <summary>The interchange guide, when this search is for ready-made interchanges and the asker did not just get it. Else null.</summary>
         internal static string ForSearch(string tool, JObject args, string job)
         {
-            if (tool != "search_prefabs" || !Has(Interchanges)) return null;
-            if (Json.Str(args["category"]) != "stamp" && !s_Asks.IsMatch(Json.Str(args["query"]) ?? "")) return null;
+            if (tool != "search_prefabs" || Json.Str(args["category"]) != "stamp" && !s_Asks.IsMatch(Json.Str(args["query"]) ?? "")) return null;
+            return Give(job);
+        }
+
+        /// <summary>The same when place_interchange has none that fits. By its message, because a long call fails in wait_for_work.</summary>
+        internal static string ForFailure(string message, string job) => message.IndexOf("ready-made interchange", StringComparison.OrdinalIgnoreCase) >= 0 ? Give(job) : null;
+
+        private static string Give(string job)
+        {
+            if (!Has(Interchanges)) return null;
             try
             {
                 string own = Rules.Own(Interchanges), text = own ?? (On(State(), Interchanges) ? Shipped[Interchanges] : "");
@@ -125,7 +133,7 @@ namespace CityMcp
                 }
                 return (own != null ? "[The player's own guide for interchanges:]\n" : "[The mod's guide for interchanges. What the player says counts more:]\n") + text;
             }
-            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return null; } // the search itself still answers
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return null; } // the tool itself still answers
         }
 
         // ---- the window ----

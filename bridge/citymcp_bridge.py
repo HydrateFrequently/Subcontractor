@@ -21,8 +21,15 @@ SYSTEM = ("You are the city agent inside a running Cities: Skylines II game. The
 
 # Rarely used city tools are only named at the start, and the agent loads one when it needs it (Claude Code's tool search).
 # ToolSearch only loads the city tools: it runs nothing, and --strict-mcp-config leaves no other tools to find.
-# Tool search: rare tools load when needed. Compaction near 100k (Claude Code's smallest) and not near the model's whole window: every step rereads it all.
+# Tool search: rare tools load when needed. The compaction window: Claude Code summarises well before it is full (at about 67k tokens for 100000),
+# and not near the model's whole window, because every step rereads it all.
 AGENT_ENV = dict(os.environ, ENABLE_TOOL_SEARCH="true", CLAUDE_CODE_AUTO_COMPACT_WINDOW="100000")
+
+
+def compact_at(model):
+    """The main agent's compaction window. A long job at 100000 was summarised six times, a minute each (the island run of 2026-12-23), and rereading
+    costs little on the large models. Haiku costs five times as much for a request over 100k tokens, so it keeps the small one, as the helpers do."""
+    return AGENT_ENV["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] if "haiku" in (model or "").lower() else "200000"
 
 
 def config_path():
@@ -904,7 +911,7 @@ class Agent:
                 if job.stopped:
                     p = None
                 else:
-                    self.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name, env=dict(AGENT_ENV, CLAUDE_CODE_PROMPT_CACHE_TTL="1h" if job.cache == 60 else "5m"),
+                    self.proc = p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", cwd=self.home.name, env=dict(AGENT_ENV, CLAUDE_CODE_AUTO_COMPACT_WINDOW=compact_at(job.model or self.args.model), CLAUDE_CODE_PROMPT_CACHE_TTL="1h" if job.cache == 60 else "5m"),
                                                      start_new_session=True, **HIDDEN)
             if not p:
                 return self.game.event("error", "Stopped.")

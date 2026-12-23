@@ -38,6 +38,8 @@ namespace CityMcp
         private readonly Dictionary<string, int> m_Lost = new Dictionary<string, int>();
         private readonly BuildOp m_Op;
         private Transform m_From;
+        /// <summary>Courses: the roads that the new ones replace, as they were.</summary>
+        private List<Course> m_Replaced;
         /// <summary>Reshape: where the nodes were, which segments ended at them, and the curves before.</summary>
         private Dictionary<Entity, (float3 at, Entity[] ends)> m_NodesBefore;
         private Dictionary<Entity, Bezier4x3> m_CurvesBefore;
@@ -54,6 +56,7 @@ namespace CityMcp
         {
             m_Op = op;
             if (op.kind == OpKind.Move) m_From = EM.GetComponentData<Transform>(op.target);
+            if (op.kind == OpKind.Courses && op.entities != null && op.entities.Count > 0) m_Replaced = op.entities.Select(Courses.Of).ToList();
             if (op.kind == OpKind.Reshape)
             {
                 m_NodesBefore = op.moves.Keys.ToDictionary(n => n, n => (EM.GetComponentData<Node>(n).m_Position, Ends(n)));
@@ -195,6 +198,8 @@ namespace CityMcp
                     return theirs ? UndoResult.Theirs : r;
                 });
             }
+            // Taken back after the new roads are gone, because the last step added is the first one undone.
+            if (m_Replaced != null) Undo.Add(entry, "the road that was there built again", () => Run(Courses.Again(m_Replaced)));
             var made = new List<Made>();
             foreach (var e in m_Made)
                 if (Alive(e))

@@ -42,6 +42,10 @@ namespace CityMcp
         {
             public int n;
             public List<double[]> points;
+            /// <summary>One interchange or stretch of highway: built before everything else, in order, one at a time, each checked before the next.</summary>
+            public bool highway;
+            /// <summary>Highway pieces: where the interchange is, or the places the stretch runs through.</summary>
+            public List<double[]> along;
             public string purpose, brief, zone;
             public List<string> prefabs;
             public int cost;
@@ -83,6 +87,8 @@ namespace CityMcp
             public string limited;
             public int approved, spent;
             public bool all, stopping, started;
+            /// <summary>A highway piece needs the player: nothing is built on it until they press Continue.</summary>
+            public bool held;
             /// <summary>An area found the AI service busy too often: nothing new starts, and the plan pauses when the running ones end.</summary>
             public bool tired;
             /// <summary>proposed, roads, building, paused, done, ended</summary>
@@ -144,6 +150,10 @@ namespace CityMcp
         public static Func<Area, object> Contents;
         /// <summary>The open road ends and junctions a helper should join, and the main road ends in its area (game side), or null.</summary>
         public static Func<Area, object> Joins;
+        /// <summary>Checks the highway pieces against the player's selection. Error text or null.</summary>
+        public static Func<List<Area>, string> CheckPieces;
+        /// <summary>The highway at a piece's places and the open highway ends near it, for its helper (game side), or null.</summary>
+        public static Func<Area, object> Highways;
         /// <summary>Checks a finished area. Problem text, "" when it has to wait (the game is paused), or null when fine.</summary>
         public static Func<Area, IReadOnlyCollection<string>, Task<string>> Verify;
         /// <summary>Builds the main roads (build_road steps). Error text or null.</summary>
@@ -167,7 +177,7 @@ namespace CityMcp
         public static Func<string> OfficeWhy = () => "";
 
         /// <summary>Tools that a helper gets. The planner's tool propose_plan and undo are not among them.</summary>
-        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape",
+        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway",
             "place_building", "add_upgrade", "set_zoning", "set_road_service", "replace_road", "bulldoze", "do_steps", "wait_for_work", "find_problems", "get_lanes" };
 
         // ---- who may take part ----
@@ -307,19 +317,20 @@ namespace CityMcp
                 if (s_Plan != null && s_Plan.state != "proposed" && (s_Plan.roadsBuilt || s_Plan.areas.Any(x => x.finished > 0)))
                     throw new ToolError("The player's earlier plan is partly built and still open, with Undo for each area. Nothing was stored. Ask the player to press End (or Close) on it first if they want a new plan, then call propose_plan again.");
             }
-            var list = a["areas"] as JArray ?? throw new ToolError("areas is missing.");
-            if (list.Count == 0) throw new ToolError("A plan needs at least one area. For a small job, build it directly instead.");
+            var pieces = Pieces(a["highways"] as JArray);
+            var list = a["areas"] as JArray ?? (pieces.Count > 0 ? new JArray() : throw new ToolError("areas is missing."));
+            if (list.Count == 0 && pieces.Count == 0) throw new ToolError("A plan needs at least one area. For a small job, build it directly instead.");
             if (list.Count > MaxAreas) throw new ToolError($"At most {MaxAreas} areas. Join some, or leave part of the work for a later plan.");
             var areas = new List<Area>();
             var taken = new HashSet<int>();
             bool byParts = list.OfType<JObject>().Any(o => o["parts"] != null || o["part"] != null);
-            int i = 0;
+            int i = 0, first = byParts ? 0 : pieces.Count; // the pieces come first in the list, so they have the first numbers
             foreach (var x in list)
             {
                 if (!(x is JObject o)) throw new ToolError("Each area must be an object.");
                 i++;
                 List<double[]> pts;
-                int n = i;
+                int n = first + i;
                 if (byParts)
                 {
                     // The player's selection was split into numbered parts: an area is one part or neighbouring parts joined, under the lowest number.
@@ -346,7 +357,8 @@ namespace CityMcp
                     cost = (int)o["cost"],
                 });
             }
-            string wrong = CheckOutlines?.Invoke(areas);
+            for (int k = 0; k < pieces.Count; k++) pieces[k].n = byParts ? areas.Max(x => x.n) + 1 + k : 1 + k;
+            string wrong = (areas.Count > 0 ? CheckOutlines?.Invoke(areas) : null) ?? (pieces.Count > 0 ? CheckPieces?.Invoke(pieces) : null);
             if (wrong != null) throw new ToolError(wrong + " Nothing was stored.");
             var roads = a["main_roads"] as JArray ?? new JArray();
             if (roads.Count > 30) throw new ToolError("At most 30 main roads.");
@@ -358,15 +370,63 @@ namespace CityMcp
                 city = City(), request = Cut(Json.Str(a["summary"]), 300), roads = roads, roadsCost = roads.Count > 0 ? (int)rc : 0,
             };
             foreach (var d in (a["demolish"] as JArray) ?? new JArray()) { string id = Json.Str(d) ?? ""; if (id != "") plan.demolish.Add(id); }
+            plan.areas.AddRange(pieces);
             plan.areas.AddRange(areas);
             lock (s_Lock) { plan.id = ++s_Next; s_Plan = plan; }
             Chat.Touch();
             return new
             {
                 ok = true,
-                stored = $"{areas.Count} areas, {roads.Count} main roads, about {Total(plan)} in city money",
+                stored = (pieces.Count > 0 ? $"{pieces.Count} highway pieces, " : "") + $"{areas.Count} areas, {roads.Count} main roads, about {Total(plan)} in city money",
                 next = "The plan is shown to the player with numbered outlines. End your reply now with a two-line summary. The player builds it with Build all or Build next, or types a change; then call propose_plan again with the whole changed plan. get_plan shows it again, also in a later conversation.",
             };
+        }
+
+        public const int MaxPieces = 12;
+
+        /// <summary>
+        /// The highway part of a plan: only a sketch of which interchange goes where and which stretches run between them, in building order. Each is
+        /// built by a helper with a fresh, short memory. One conversation for a whole highway network lost its way (R, 2026-12-23).
+        /// </summary>
+        private static List<Area> Pieces(JArray list)
+        {
+            var r = new List<Area>();
+            if (list == null) return r;
+            if (list.Count > MaxPieces) throw new ToolError($"At most {MaxPieces} highway pieces. Leave part of the work for a later plan.");
+            int i = 0;
+            foreach (var x in list)
+            {
+                i++;
+                if (!(x is JObject o)) throw new ToolError("Each highway piece must be an object.");
+                string kind = Json.Str(o["kind"]);
+                if (kind != "interchange" && kind != "stretch") throw new ToolError($"Highway piece {i}: kind is interchange or stretch.");
+                var pts = (o["points"] as JArray)?.Select(q => q as JArray).Where(q => q != null && q.Count >= 2 && q.All(v => v.Type == JTokenType.Integer || v.Type == JTokenType.Float)).Select(q => new[] { (double)q[0], (double)q[1] }).ToList();
+                if (pts == null || pts.Count < (kind == "stretch" ? 2 : 1) || pts.Count > 20) throw new ToolError($"Highway piece {i}: points is [[x,z]] for an interchange, and 2 to 20 of them for a stretch.");
+                if (kind == "interchange") pts = pts.Take(1).ToList();
+                string purpose = (Json.Str(o["purpose"]) ?? "").Trim(), brief = (Json.Str(o["brief"]) ?? "").Trim();
+                if (purpose.Length == 0 || brief.Length == 0) throw new ToolError($"Highway piece {i}: purpose and brief are needed.");
+                if (o["cost"]?.Type != JTokenType.Integer || (long)o["cost"] < 0 || (long)o["cost"] > MaxCost) throw new ToolError($"Highway piece {i}: cost is needed, the estimated city money (0 to {MaxCost}). Nothing was stored.");
+                r.Add(new Area { highway = true, along = pts, points = Around(pts, kind == "interchange" ? 700 : 300), purpose = Cut(purpose, 60), brief = Cut(brief, 1500), zone = "", prefabs = new List<string>(), cost = (int)o["cost"] });
+            }
+            return r;
+        }
+
+        /// <summary>The convex outline that holds everything within d of the points.</summary>
+        public static List<double[]> Around(List<double[]> pts, double d)
+        {
+            var all = pts.SelectMany(p => Enumerable.Range(0, 16).Select(k => new[] { p[0] + d * Math.Cos(k * Math.PI / 8), p[1] + d * Math.Sin(k * Math.PI / 8) })).OrderBy(p => p[0]).ThenBy(p => p[1]).ToList();
+            var hull = new List<double[]>();
+            foreach (var way in new[] { all, Enumerable.Reverse(all).ToList() })
+            {
+                int from = hull.Count;
+                foreach (var p in way)
+                {
+                    while (hull.Count >= from + 2 && Cross(hull[hull.Count - 2], hull[hull.Count - 1], p) <= 1e-6) hull.RemoveAt(hull.Count - 1);
+                    hull.Add(p);
+                }
+                hull.RemoveAt(hull.Count - 1);
+            }
+            return hull;
         }
 
         private static int Total(Plan p) => p.roadsCost + p.areas.Where(x => x.state != "removed").Sum(x => x.cost);
@@ -401,6 +461,7 @@ namespace CityMcp
                 p.started = false;
                 p.stopping = false;
                 p.tired = false;
+                p.held = false;
                 p.limited = null;
                 p.roadsNote = null;
                 p.roadsTries = 0;
@@ -490,7 +551,7 @@ namespace CityMcp
             lock (s_Lock)
             {
                 if (s_Plan != p || p.state == "ended") return;
-                if (p.roadsBuilt || p.roads.Count == 0) { p.state = "building"; Schedule(p); return; }
+                if (p.roadsBuilt || p.roads.Count == 0 || p.areas.Any(x => x.highway && x.state == "waiting")) { p.state = "building"; Schedule(p); return; }
                 p.state = "roads";
                 // The mod's own job: no id, so nobody's calls can carry it. Stop and the time limit end it, also while a build waits for the player.
                 roads = s_Roads = new Job { plan = p, who = "main roads" };
@@ -546,7 +607,11 @@ namespace CityMcp
         {
             if (s_Plan != p || p.state != "building") return;
             var start = new List<Job>();
-            bool blocked = p.stopping || p.tired || p.limited != null || p.over;
+            bool blocked = p.stopping || p.tired || p.limited != null || p.over || p.held;
+            // The highways first, one piece at a time: each joins what the one before it left. Then the main roads, then the areas.
+            var piece = p.areas.FirstOrDefault(x => x.highway && x.state == "waiting");
+            bool pieces = piece != null || p.areas.Any(x => x.highway && (x.state == "working" || x.state == "checking" || x.state == "mending"));
+            if (!blocked && !pieces && !p.roadsBuilt && p.roads.Count > 0 && s_Jobs.Count == 0 && s_Roads == null && (p.all || !p.started)) { Go(p); return; }
             if (!blocked && !Available) { if (s_Jobs.Count == 0) Pause(p, "The agent was switched, so the plan paused. " + Unavailable + " Then press Continue."); return; }
             if (!blocked && p.roadsBroken != null)
             {
@@ -567,6 +632,7 @@ namespace CityMcp
                     if (s_Jobs.Count >= cap) break;
                     if (a.state != "waiting" || a.retryAt > DateTime.UtcNow) continue;
                     if (!p.all && p.started && a.retries == 0 && a.mend == null) continue; // Build next: one area, and what that area still needs
+                    if (pieces && (a != piece || busy.Count > 0)) continue;
                     if (busy.Any(b => Near(b.points, a.points, Touch))) continue;
                     bool mend = a.mend != null;
                     a.state = mend ? "mending" : "working";
@@ -590,8 +656,8 @@ namespace CityMcp
                     var a = j.area;
                     if (a == null) { Chat.SendJob(j.id, "Mending the main roads", MendRoads(p, j.problem), true, 0); continue; }
                     string text = Brief(p, a); // outside the lock: the contents come from the main thread
-                    if (j.planner) Chat.SendJob(j.id, $"Area {a.n}: mending", $"[From the mod, not the player:] Area {a.n} of the plan ({a.purpose}) did not pass the mod's check: {j.problem}\nMend it inside the area, then end your reply in one line.\n" + text, true, a.n);
-                    else Chat.SendJob(j.id, $"Area {a.n}: {a.purpose}", text, false, a.n);
+                    if (j.planner) Chat.SendJob(j.id, $"{(a.highway ? "Highway piece" : "Area")} {a.n}: mending", $"[From the mod, not the player:] {(a.highway ? "Highway piece" : "Area")} {a.n} of the plan ({a.purpose}) did not pass the mod's check: {j.problem}\nMend {(a.highway ? "it" : "it inside the area")}, then end your reply in one line.\n" + text, true, a.n);
+                    else Chat.SendJob(j.id, $"{(a.highway ? "Highway piece" : "Area")} {a.n}: {a.purpose}", text, false, a.n);
                 }
             });
         }
@@ -653,6 +719,12 @@ namespace CityMcp
             if (p.stopping) { Pause(p, "Stopped. Finished areas stay. Continue goes on with the rest."); return; }
             if (p.tired) { Pause(p, "The AI service stayed busy, so the plan paused. Wait a little, or choose fewer helpers at once, then press Continue."); return; }
             if (p.over) { Pause(p, OverText(p)); return; }
+            if (p.held)
+            {
+                var bad = p.areas.LastOrDefault(x => x.highway && (x.state == "failed" || x.state == "stopped"));
+                Pause(p, $"Highway piece {bad?.n} needs you: see the list. Nothing more is built on it until you press Continue; Undo takes the piece back.");
+                return;
+            }
             if (p.roadsBroken != null) { Pause(p, (p.roadsNote ?? "The main roads are not all built.") + " No area starts without its main roads. Continue lets the planner's model try again, also after you built them yourself; End keeps what was built."); return; }
             // A retry is due: the plan keeps running, and the watch starts it at its time.
             if (waiting.Any(x => x.retries > 0 && x.retries < MaxRetries)) return;
@@ -681,6 +753,7 @@ namespace CityMcp
 
         private static string Brief(Plan p, Area a)
         {
+            if (a.highway) return PieceBrief(p, a);
             object contents = null;
             var was = Work.Here;
             Work.Here = new Job { plan = p, area = a }; // "selection" means this area while its contents are read
@@ -704,6 +777,31 @@ namespace CityMcp
                 + "with a street that ends on it (give its id as the point's entity). Continue a main road that ends in your area with the same road type up to your next junction. Leave no street ending just short of another road. "
                 + "Other helpers build other areas at the same time, never next to yours. Zone only inside the area. "
                 + "Demolish only what you built yourself, never the plan's main roads. Build what the brief asks, check that your roads join, then end your reply in one or two lines. The mod checks that nothing was left unjoined.]\n"
+                + job.ToString(Formatting.None);
+        }
+
+        /// <summary>One interchange or stretch: what it is, what is there, and the whole plan in a sentence. Nothing else, so its memory stays short.</summary>
+        private static string PieceBrief(Plan p, Area a)
+        {
+            object there = null;
+            try { there = Highways?.Invoke(a); } catch (Exception e) { Mod.log.Warn("plan highways: " + e.Message); }
+            var job = new JObject
+            {
+                ["piece"] = a.n, ["purpose"] = a.purpose, ["brief"] = a.brief,
+                ["points"] = new JArray(a.along.Select(q => new JArray(Math.Round(q[0], 1), Math.Round(q[1], 1)))),
+            };
+            if (p.request != "") job["whole_plan"] = p.request;
+            lock (s_Lock)
+            {
+                var next = p.areas.Where(x => x.highway && x.n > a.n && x.state == "waiting").Take(2).Select(x => $"{x.n}: {x.purpose}").ToArray();
+                if (next.Length > 0) job["built_after_this"] = new JArray(next);
+            }
+            if (there != null) job["there_now"] = JToken.FromObject(there);
+            return "[You build one piece of a bigger highway plan: one interchange or one stretch. Only this piece is yours. The pieces before it are built and checked, the ones after it are built later, so leave the ends for them open. "
+                + "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. If it is refused, follow its reason, or move along the highway. "
+                + (Mod.Diagnostics ? "A stretch: one call of build_highway with the open ends it starts and ends at (both carriageways) and a few points. " : "A stretch: build_road with a one-way highway for each direction, from open end to open end by id, with smooth on the points. Traffic runs from the first point to the last. ")
+                + "No weaving where it can be avoided. Every road that crosses the highway goes over or under it. The mod checks that no highway ends stop short of each other and no traffic runs head-on. "
+                + "Do not look around more than you need. End your reply in one line.]\n"
                 + job.ToString(Formatting.None);
         }
 
@@ -776,6 +874,7 @@ namespace CityMcp
                         else
                         {
                             a.state = "stopped";
+                            if (a.highway) p.held = true;
                             a.finished = ++s_Finished;
                             a.note = j.timedOut ? $"no progress for {HelperTimeout / 60:0.#} minutes" : retry ? "the AI service stayed busy" : how == "stopped" || how.StartsWith("error: Stopped") ? "stopped" : Cut(how.StartsWith("error: ") ? how.Substring(7) : how, 200);
                             if (retry) { a.retries = MaxRetries; p.tired = true; }
@@ -793,7 +892,7 @@ namespace CityMcp
                             a.note += ": it tries again";
                             if (j.planner) a.mend = j.problem;
                         }
-                        else { a.state = "failed"; a.finished = ++s_Finished; }
+                        else { a.state = "failed"; a.finished = ++s_Finished; if (a.highway) p.held = true; }
                         if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: area {a.n}: {a.note}");
                         Schedule(p);
                     }
@@ -851,7 +950,7 @@ namespace CityMcp
                     {
                         a.state = problem == null ? "done" : "failed";
                         a.finished = ++s_Finished;
-                        if (problem != null) a.note = Cut(problem, 300);
+                        if (problem != null) { a.note = Cut(problem, 300); if (a.highway) p.held = true; }
                     }
                 }
                 Schedule(p);
@@ -986,6 +1085,8 @@ namespace CityMcp
             }
             // Helpers and the planner's mending alike: the building tools, the plan's cost, its demolition list.
             if (!HelperTools.Contains(tool)) return j.area == null ? $"{tool} is not for mending the main roads. Use the building tools: build, reroute or demolish only what this plan built or lists for demolition." : $"{tool} is not for the jobs of a plan. Use the building tools for your area only.";
+            // They take existing highway away, so they are for the pieces that the player approved as such.
+            if ((tool == "place_interchange" || tool == "build_highway") && j.area != null && !j.area.highway) return $"{tool} is only for the plan's highway pieces. Join the roads that are there.";
             lock (s_Lock) if (writes && !dry && p.over) { j.costRefused = true; return $"The plan's approved city cost ({p.approved}) is used up. Nothing more is built until the player approves more. End your reply."; }
             string bad = Removes(tool, args, p, j);
             if (bad != null) return bad;
@@ -1044,7 +1145,7 @@ namespace CityMcp
         public static List<string> MainRoadIds() { lock (s_Lock) return s_Plan == null ? new List<string>() : s_Plan.roadIds.ToList(); }
 
         /// <summary>The outlines of the plan's areas, for the game's check.</summary>
-        public static List<List<double[]>> AreaOutlines() { lock (s_Lock) return s_Plan == null ? new List<List<double[]>>() : s_Plan.areas.Where(x => x.state != "removed").Select(x => x.points).ToList(); }
+        public static List<List<double[]>> AreaOutlines() { lock (s_Lock) return s_Plan == null ? new List<List<double[]>>() : s_Plan.areas.Where(x => x.state != "removed" && !x.highway).Select(x => x.points).ToList(); }
 
         public static object Snapshot()
         {
@@ -1056,7 +1157,7 @@ namespace CityMcp
                 {
                     p.id, p.state, note = p.note, total = Total(p), p.spent, p.approved, over = p.over, roads = p.roads.Count, roadsBuilt = p.roadsBuilt,
                     demolish = p.demolish.Count, running = s_Jobs.Count,
-                    areas = p.areas.Select(x => new { x.n, x.purpose, x.cost, x.state, x.note, x.action }).ToArray(),
+                    areas = p.areas.Select(x => new { x.n, x.highway, x.purpose, x.cost, x.state, x.note, x.action }).ToArray(),
                 };
             }
         }
@@ -1074,7 +1175,8 @@ namespace CityMcp
                     p.id, p.state, note = p.note, summary = p.request, total = Total(p), p.spent, p.approved,
                     main_roads = p.roads.Select((r, i) => new { n = i + 1, built = p.roadsBuilt && !missing.Contains(i + 1), as_planned = r }).ToArray(),
                     main_roads_problem = p.roadsBroken,
-                    areas = p.areas.Where(x => x.state != "removed").Select(x => new { x.n, x.purpose, x.state, x.note, x.zone, outline = x.points.Select(q => new[] { Math.Round(q[0]), Math.Round(q[1]) }).ToArray() }).ToArray(),
+                    highways = p.areas.Where(x => x.highway && x.state != "removed").Select(x => new { x.n, x.purpose, x.brief, x.state, x.note, points = x.along }).ToArray(),
+                    areas = p.areas.Where(x => !x.highway && x.state != "removed").Select(x => new { x.n, x.purpose, x.state, x.note, x.zone, outline = x.points.Select(q => new[] { Math.Round(q[0]), Math.Round(q[1]) }).ToArray() }).ToArray(),
                 };
             }
         }
