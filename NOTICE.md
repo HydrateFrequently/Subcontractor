@@ -7,6 +7,8 @@ Subcontractor is under the MIT licence (see LICENSE). Parts of it follow methods
 - **Mert's ToolBox** by Flashbond, Copyright (c) 2026 Mert Ener, https://github.com/Flashbond/Mert-s-ToolBox.
   `build_shape` (`src/Shapes.cs`) follows its method: roads worked out as the sub-roads of a stamp prefab made while the game runs, placed as a stamp. The circle and spiral curves are adapted from its `ShapeToolSystem.BuildShapeSubNets` and `HelixToolSystem.BuildHelixSubNets`.
 
+The guide `guides/Interchanges.md` was written in our own words, with facts from the Wikipedia articles [Interchange (road)](https://en.wikipedia.org/wiki/Interchange_(road)) and [Grade separation](https://en.wikipedia.org/wiki/Grade_separation). Its curve sizes start from the numbers in the Steam guide [Advanced Interchange Geometry](https://steamcommunity.com/sharedfiles/filedetails/?id=495789494) by Koesj.
+
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.

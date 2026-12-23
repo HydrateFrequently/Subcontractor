@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 25 and "propose_plan" not in [t["name"] for t in tl])
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 26 and "propose_plan" not in [t["name"] for t in tl])
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})

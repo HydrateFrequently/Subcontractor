@@ -12,7 +12,7 @@ const h = React.createElement;
 const G = "cityMcp";
 const state$ = bindValue(G, "state", '{"messages":[]}');
 const earlier$ = bindValue(G, "earlier", "[]"); // the chat but its last message: sent only when it changes, not with every piece of an answer
-const rules$ = bindValue(G, "rules", '{"files":[],"city":"","cityName":"","error":"","saved":0,"max":8000}'); // the .md files with standing instructions
+const rules$ = bindValue(G, "rules", '{"files":[],"guides":[],"city":"","cityName":"","error":"","saved":0,"max":8000}'); // the .md files with standing instructions
 
 const heading$ = bindValue(G, "heading", -1); // where the camera looks, in degrees clockwise from north; -1: no city
 
@@ -217,12 +217,16 @@ function Rules({ onBack }) {
   React.useEffect(() => { if (r.saved !== savedSeen) { savedSeen = r.saved; edit(null); } }, [r.saved]);
   const error = r.error ? note(r.error, null, "bad") : null;
   const quiet = (e) => e.stopPropagation(); // typing must not press the game's keys
+  if (file && file.read) return h("div", { className: "citymcp-page citymcp-rules" },
+    pageHead(file.name, () => open(null), "Back to the files"),
+    h("textarea", { className: "citymcp-input citymcp-field citymcp-write", style: wide(2), value: file.text, readOnly: true, onKeyDown: quiet }),
+    h("div", { className: "citymcp-row citymcp-says" }, h("div", { className: "citymcp-text citymcp-dim" }, "The mod's text. You use your own copy.")));
   if (file) return h("div", { className: "citymcp-page citymcp-rules" },
-    pageHead(file.was === null ? "New file" : file.name, () => open(null), "Back to the files"),
-    file.was === null ? h("input", { className: "citymcp-input citymcp-field citymcp-name", style: wide(2), type: "text", value: file.name, maxLength: 60, placeholder: "Name, such as CLAUDE.md", onChange: (e) => edit({ ...file, name: e.target.value }), onKeyDown: quiet }) : null,
+    pageHead(file.was === null && !file.guide ? "New file" : file.name, () => open(null), "Back to the files"),
+    file.was === null && !file.guide ? h("input", { className: "citymcp-input citymcp-field citymcp-name", style: wide(2), type: "text", value: file.name, maxLength: 60, placeholder: "Name, such as CLAUDE.md", onChange: (e) => edit({ ...file, name: e.target.value }), onKeyDown: quiet }) : null,
     h("textarea", { className: "citymcp-input citymcp-field citymcp-write", style: wide(2), value: file.text, maxLength: r.max, placeholder: "For example: Use roundabouts, not traffic lights. Name new roads after trees. Ask me before you demolish a house.", onChange: (e) => edit({ ...file, text: e.target.value }), onKeyDown: quiet }),
     error,
-    h("div", { className: "citymcp-row citymcp-says" }, h("div", { className: "citymcp-text citymcp-dim" }, (file.city ? "Only this city" : "All cities") + " \u00b7 " + file.text.length + " of " + r.max),
+    h("div", { className: "citymcp-row citymcp-says" }, h("div", { className: "citymcp-text citymcp-dim" }, (file.guide ? "Saved as your own copy" : file.city ? "Only this city" : "All cities") + " \u00b7 " + file.text.length + " of " + r.max),
       h("div", { className: "citymcp-row" },
         act("Cancel", () => open(null)),
         act("Save", () => trigger(G, "saveRule", JSON.stringify({ name: file.name, text: file.text, was: file.was, city: file.city })), "main"))));
@@ -238,11 +242,20 @@ function Rules({ onBack }) {
           sure === id(f) ? act("No", () => setSure("")) : act("Remove", () => setSure(id(f))))))
         : h("div", { className: "citymcp-none", style: wide(IN_LIST) }, "No files yet."));
   };
+  // The guides that come with the mod. Edit makes the player's own copy, which takes the guide's place and which updates leave alone.
+  const guides = (r.guides || []).map((g) => h("div", { key: "guide/" + g.name, className: "citymcp-row citymcp-item", style: wide(IN_LIST) },
+    h("div", { className: "citymcp-text" }, g.name, h("div", { className: "citymcp-dim" },
+      g.own ? "You use your own copy, below." + (g.newer ? " The mod has a newer text: read it here, or remove your copy to use it." : "")
+        : !g.on ? "Off" : g.later ? "On, sent when the agent looks for interchanges" : "On")),
+    h("div", { className: "citymcp-row" }, g.own ? act("Read", () => open({ name: g.name, text: g.text, read: true }))
+      : [h(React.Fragment, { key: "edit" }, act("Edit", () => open({ name: g.name, text: g.text, was: null, city: "", guide: true }))),
+        h(React.Fragment, { key: "switch" }, act(g.on ? "Turn off" : "Turn on", () => trigger(G, "switchGuide", JSON.stringify({ name: g.name, on: !g.on }))))])));
   return h("div", { className: "citymcp-page citymcp-rules" },
     pageHead("Instructions", onBack),
     h("div", { className: "citymcp-row citymcp-says" }, say("What the agent should always do. It gets all files for all cities, and those for the loaded city. A change counts from the next prompt.")),
     error,
-    files(set("", "All cities"),
+    files(guides.length ? h(React.Fragment, { key: "guides" }, h("div", { className: "citymcp-row citymcp-set", style: wide(IN_LIST) }, say("Guides from the mod. Your own files count more.")), guides) : null,
+      set("", "All cities"),
       r.city ? set(r.city, "Only this city" + (r.cityName ? ": " + r.cityName : "")) : h("div", { key: "none", className: "citymcp-none", style: wide(IN_LIST) }, "Load a city to write files only for that city.")));
 }
 let pageOpen = ""; // what the window shows in place of the chat: "settings", "rules" for the files, "agents" for the choice of agent

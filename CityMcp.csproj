@@ -18,6 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
+    <EmbeddedResource Include="guides/*.md" LogicalName="guide/%(Filename)%(Extension)" />
     <Reference Include="Game;Colossal.Core;Colossal.Logging;Colossal.IO.AssetDatabase;Colossal.UI.Binding;Colossal.UI;Colossal.Localization;Colossal.Mathematics;Colossal.Collections;Colossal.PSI.Common;Newtonsoft.Json;netstandard;System.Numerics;Unity.Burst;Unity.Collections;Unity.Entities;Unity.Mathematics;Unity.InputSystem;UnityEngine.CoreModule;UnityEngine.IMGUIModule;System.Net.Http;UnityEngine.ImageConversionModule;UnityEngine.ScreenCaptureModule;Colossal.AssetPipeline;Unity.RenderPipelines.Core.Runtime;Cinemachine">
       <Private>false</Private>
     </Reference>

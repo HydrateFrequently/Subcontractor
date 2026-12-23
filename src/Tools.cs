@@ -72,7 +72,7 @@ namespace CityMcp
 
         public static IEnumerable<Tool> All() => new[]
         {
-            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, and this mod's protest: whether it is on, how many prompts this city has had, how many fake protesters each place wants and how many stand there, and when it ends.", "", "", a => Read(Overview)),
+            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, where the wind blows to, and this mod's protest: whether it is on, how many prompts this city has had, how many fake protesters each place wants and how many stand there, and when it ends.", "", "", a => Read(Overview)),
             T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
             T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
             T("search_prefabs", false, "Find names of things to build, with cost and lot size: roads, buildings, zones, utilities, paths, trees, props, stops, lines, and stamps (ready-made road layouts such as interchanges, smallest first, with their size in metres). Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line','stamp']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
@@ -83,7 +83,7 @@ namespace CityMcp
             T("get_lanes", false, "Lanes of a junction or segment, left to right for the driver: what each is for, speed limit, and at a junction where each one leads, who gives way and in which light phase it has green. Marks what the Traffic and Traffic Manager mods have set, and says whether those mods are on. Use it before and after changing a junction.", "'id':{'type':'string','description':'node or segment id'}", "id", a => Read(() => Lanes.Get(a))),
             T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
             T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
-            T("get_terrain", false, "Grid of ground heights and water depths.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
+            T("get_terrain", false, "Grid of ground heights and water depths, and where the wind blows to at x, z.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
             T("get_policies", false, "Policies and their state, of the city or of one district.", "'district_id':{'type':'string'}", "", a => Read(() => Policies(a))),
             T("get_districts", false, "All districts with their position, size and active policies.", "", "", a => Read(Areas.List)),
             T("get_lines", false, "All transit lines, or with id the stops, settings and vehicles of one line.", "'id':{'type':'string'}", "", a => Read(() => Lines.List(a))),
@@ -156,6 +156,7 @@ namespace CityMcp
                 theme = City.CityTheme,
                 time = City.Sys<TimeSystem>().GetCurrentDateTime().ToString("yyyy-MM-dd HH:mm"),
                 speed = sim.selectedSpeed,
+                wind_blows_to = WindTo(City.Sys<WindSimulationSystem>().constantWind),
                 money = City.Sys<CitySystem>().moneyAmount,
                 monthly = new { income = budget.GetTotalIncome(), expenses = budget.GetTotalExpenses(), balance = budget.GetBalance() },
                 population = pop.m_Population, happiness = pop.m_AverageHappiness, health = pop.m_AverageHealth,
@@ -167,6 +168,15 @@ namespace CityMcp
                 },
                 protest = Crowd.Snapshot()
             };
+        }
+
+        /// <summary>Where the wind blows to, as air pollution follows it (AirPollutionSystem takes each place's pollution from upwind).</summary>
+        private static string WindTo(float2 wind) => math.length(wind) < 0.01f ? "nowhere, it is calm" : Geo.Point(wind.x, wind.y);
+        private static string WindAt(float2 c)
+        {
+            var map = City.Sys<WindSystem>().GetMap(true, out var deps);
+            deps.Complete();
+            return WindTo(WindSystem.GetWind(new float3(c.x, 0, c.y), map).m_Wind);
         }
 
         private static EntityQuery Q(params ComponentType[] c) => City.EM.CreateEntityQuery(c);
@@ -552,7 +562,7 @@ namespace CityMcp
                 wet |= any;
                 water[j] = any ? depth : (object)0;
             }
-            return new { note = "rows go south to north, columns west to east; 0 for a whole water row means dry", spacing = Fmt.R(2 * r / (n - 1)), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
+            return new { note = "rows go south to north, columns west to east; 0 for a whole water row means dry", spacing = Fmt.R(2 * r / (n - 1)), wind_blows_to = WindAt(c), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
         }
 
         private static List<(Entity e, string name)> PolicyPrefabs(bool district = false)

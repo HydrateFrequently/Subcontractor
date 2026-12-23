@@ -93,6 +93,7 @@ namespace CityMcp
                 s_Sent++;
                 if (!goOn) Interlocked.Increment(ref Contract.Signed);
                 Usage.Start();
+                Guides.NewPrompt();
                 string past = Past();
                 bool keep = plan || Asked(); // no fresh start now: the player answers the agent's questions, or a plan is open
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }

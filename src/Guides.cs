@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// The guides that come with the mod: the .md files of the folder guides, built into the DLL. To change a text, change the file.
+    /// They are never written into the player's folder, so an update always brings the new text and cannot touch what the player wrote.
+    /// A file of the player's with a guide's name, in the set for all cities, takes the guide's place. guides.json beside those files keeps
+    /// what is switched off, and which text of the mod a copy began with, so that the window can say that there is a newer one.
+    /// No game types, so it can be tested outside the game.
+    /// </summary>
+    public static class Guides
+    {
+        /// <summary>Not sent with the prompt: it goes along with the answer when the agent looks for ready-made interchanges.</summary>
+        public const string Interchanges = "Interchanges.md";
+        private const string Prefix = "guide/";
+        private static readonly object s_Lock = new object();
+
+        /// <summary>Name and text. The tests put their own here.</summary>
+        internal static Dictionary<string, string> Shipped = Built();
+
+        private static Dictionary<string, string> Built()
+        {
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var a = typeof(Guides).Assembly;
+            foreach (string n in a.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
+                using (var r = new StreamReader(a.GetManifestResourceStream(n), Encoding.UTF8)) d[n.Substring(Prefix.Length)] = r.ReadToEnd().Replace("\r\n", "\n").Trim();
+            return d;
+        }
+
+        public static bool Has(string name) => name != null && Shipped.ContainsKey(name);
+        private static string Mark(string text)
+        {
+            using (var h = SHA256.Create()) return string.Concat(h.ComputeHash(Encoding.UTF8.GetBytes(text)).Take(8).Select(b => b.ToString("x2")));
+        }
+
+        // ---- what the player chose ----
+
+        private static string FileName => Path.Combine(Rules.Root, "guides.json");
+        private static JObject State()
+        {
+            try { if (File.Exists(FileName)) return JObject.Parse(File.ReadAllText(FileName)); }
+            catch (JsonException) { Mod.log.Warn("guides.json is broken: all guides count as on"); }
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); }
+            return new JObject();
+        }
+        private static void Change(Action<JObject> change)
+        {
+            lock (s_Lock)
+            {
+                var s = State();
+                change(s);
+                Directory.CreateDirectory(Rules.Root);
+                string part = FileName + ".new";
+                File.WriteAllText(part, s.ToString());
+                if (File.Exists(FileName)) File.Delete(FileName);
+                File.Move(part, FileName);
+            }
+        }
+
+        private static bool On(JObject s, string name) => !((s["off"] as JArray)?.Any(x => string.Equals(Json.Str(x), name, StringComparison.OrdinalIgnoreCase)) ?? false);
+
+        internal static void Switch(string name, bool on)
+        {
+            if (!Has(name)) throw new ToolError("There is no such guide.");
+            Change(s =>
+            {
+                var off = new JArray((s["off"] as JArray ?? new JArray()).Where(x => !string.Equals(Json.Str(x), name, StringComparison.OrdinalIgnoreCase)));
+                if (!on) off.Add(name);
+                s["off"] = off;
+            });
+        }
+
+        /// <summary>The player saved a copy: it knows the mod's text of today.</summary>
+        internal static void Copied(string name) => Change(s =>
+        {
+            var from = s["from"] as JObject ?? new JObject();
+            from[name.ToLowerInvariant()] = Mark(Shipped[name]);
+            s["from"] = from;
+        });
+
+        // ---- what the agent gets ----
+
+        /// <summary>For the start of the standing instructions: the guides that are on and that the player has no copy of. own: the names of the player's files for all cities.</summary>
+        internal static string Text(ICollection<string> own)
+        {
+            if (Shipped.Count == 0) return "";
+            var s = State();
+            return string.Join("\n\n", Shipped.Where(g => !Is(g.Key, Interchanges) && On(s, g.Key) && !own.Contains(g.Key, StringComparer.OrdinalIgnoreCase)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Value));
+        }
+
+        /// <summary>A player's file that goes along with the interchange search and not with the prompt.</summary>
+        internal static bool Later(string name, string city) => city == "" && Has(Interchanges) && Is(name, Interchanges);
+        private static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        private static readonly Regex s_Asks = new Regex(@"interchange|spui|single.?point|diamond|dumbbell|trumpet|clover|stack|turbine", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Dictionary<string, DateTime> s_Given = new Dictionary<string, DateTime>(); // by helper job; "" is everybody else
+        /// <summary>A long job summarises its own chat, and the guide can be lost in that: after this time it goes along again.</summary>
+        public static TimeSpan Again = TimeSpan.FromMinutes(10);
+
+        /// <summary>A new prompt can be a new conversation, which does not have the guide yet.</summary>
+        public static void NewPrompt() { lock (s_Given) s_Given.Clear(); }
+
+        /// <summary>The interchange guide, when this search is for ready-made interchanges and the asker did not just get it. Else null.</summary>
+        internal static string ForSearch(string tool, JObject args, string job)
+        {
+            if (tool != "search_prefabs" || !Has(Interchanges)) return null;
+            if (Json.Str(args["category"]) != "stamp" && !s_Asks.IsMatch(Json.Str(args["query"]) ?? "")) return null;
+            try
+            {
+                string own = Rules.Own(Interchanges), text = own ?? (On(State(), Interchanges) ? Shipped[Interchanges] : "");
+                if (text == "") return null;
+                lock (s_Given)
+                {
+                    if (s_Given.TryGetValue(job ?? "", out var at) && DateTime.UtcNow - at < Again) return null;
+                    s_Given[job ?? ""] = DateTime.UtcNow;
+                }
+                return (own != null ? "[The player's own guide for interchanges:]\n" : "[The mod's guide for interchanges. What the player says counts more:]\n") + text;
+            }
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return null; } // the search itself still answers
+        }
+
+        // ---- the window ----
+
+        /// <summary>own: the names of the player's files for all cities. newer: the player's copy began with an older text of the mod.</summary>
+        internal static JArray Snapshot(ICollection<string> own)
+        {
+            var s = State();
+            return new JArray(Shipped.OrderBy(g => g.Key, StringComparer.Ordinal).Select(g =>
+            {
+                bool mine = own.Contains(g.Key, StringComparer.OrdinalIgnoreCase);
+                string from = Json.Str((s["from"] as JObject)?[g.Key.ToLowerInvariant()]);
+                return new JObject { ["name"] = g.Key, ["text"] = g.Value, ["on"] = On(s, g.Key), ["own"] = mine, ["newer"] = mine && from != null && from != Mark(g.Value), ["later"] = Is(g.Key, Interchanges) };
+            }));
+        }
+    }
+}

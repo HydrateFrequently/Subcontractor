@@ -665,7 +665,7 @@ def standing(known, now):
         return ""
     if not now:
         return "[The player removed the standing instructions. The earlier ones no longer count.]\n"
-    return ("[The player changed the standing instructions. These replace the earlier ones:]\n" if known else "[The player's standing instructions, from files that they wrote for you:]\n") + now + "\n"
+    return ("[The player changed the standing instructions. These replace the earlier ones:]\n" if known else "[The player's standing instructions, from files that they wrote for you or that came with the mod:]\n") + now + "\n"
 
 
 COPY = ("[You are now a copy of this conversation, and the player's city agent in the game. Use what you know from it. Only the city tools work here: "

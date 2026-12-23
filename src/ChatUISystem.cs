@@ -29,6 +29,7 @@ namespace CityMcp
             AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
             AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
+            AddBinding(new TriggerBinding<string>("cityMcp", "switchGuide", Rules.Switch));
             AddBinding(new TriggerBinding<string>("cityMcp", "send", t => { World.GetOrCreateSystemManaged<SelectToolSystem>().Close(); Send(t); }));
             AddBinding(new TriggerBinding("cityMcp", "stop", Chat.Stop));
             AddBinding(new TriggerBinding("cityMcp", "clear", Chat.Clear));

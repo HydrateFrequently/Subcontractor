@@ -1,0 +1,59 @@
+# Interchanges
+
+Use this when the player leaves the choice open. Where it differs from the city planning guide, this file counts.
+
+## Rules
+- Avoid weaving. It happens when traffic joining a road and traffic leaving it must cross lanes over a short stretch, usually an on-ramp followed closely by an off-ramp. Prefer types without it.
+- Along each side of a highway, the exit comes before the entry. Aim for 500 m from an on-ramp to the next off-ramp, and never go below 250 m. If there is no room, let one ramp cross the other on a bridge, or leave one out.
+- Roads that cross a highway go over or under it, never through it at the same level. Not every crossing needs ramps: a plain bridge is often enough.
+- No signals, stops or crossings on a highway or where two highways meet. A junction is fine only where ramps meet the smaller road.
+- Every direction should be possible, unless the player wants less. If a movement is missing, say so.
+- Ramps leave and join on the outer side, not in the fast lane.
+
+## Highway meets a smaller road
+| Type | Choose it when | Drawback |
+|---|---|---|
+| Diamond | Default for light to normal traffic. Cheap, one bridge | Jams when busy |
+| SPUI | Busy road, little space. All ramps meet at one junction | Wider, dearer bridge |
+| Dumbbell, teardrop | Light traffic, no signals wanted | Longer ramps, jams when busy |
+| Partial cloverleaf | One left turn is much busier, or a river or building blocks a corner | More land |
+
+With a partial cloverleaf, never put two loops one after the other on the same side of the highway.
+
+## A highway ends at another highway
+| Type | Choose it when | Drawback |
+|---|---|---|
+| Trumpet | Default. Little bridge work, no weaving | One slow loop: give it to the quieter turn |
+| Directional T or Y | Heavy traffic in all directions | More bridges, more money |
+
+## Two highways cross
+| Type | Choose it when | Drawback |
+|---|---|---|
+| Stack | Heavy traffic, limited land | Very expensive, up to four levels |
+| Turbine | Heavy traffic, plenty of land. Cheaper than a stack | Many short bridges |
+| Loops and flyovers mixed | Only some turns are busy: flyovers for those, loops for the rest | Never two loops in a row |
+| Cloverleaf | Only if the player asks for it, or nothing else fits or is affordable. Say that it weaves | Weaves between its loops, takes much land |
+
+## Sizes when you build by hand
+Starting values. Give curves more room where there is space.
+
+| Speed | Used for | Smallest curve radius |
+|---|---|---|
+| 100 km/h | Highway | 600 m |
+| 80 km/h | Fast ramp | 350 m |
+| 60 km/h | Tight ramp | 190 m |
+| 50 km/h | Roomy loop | 135 m |
+| 35 km/h | Tight loop | 65 m |
+
+- Go from straight to tight in steps: put a wider curve before and after the tightest part.
+- A ramp first runs beside the highway, then joins or leaves at a shallow angle. Allow about 110 m for leaving.
+- Keep slopes at about 6% or less. To rise 9 m, a ramp then needs about 150 m.
+- No trees in the median or close to the inside of a curve.
+
+## How to build one
+1. Decide which roads meet and which turns are busy, then pick the type above.
+2. Search the stamps for that word (diamond, single, dumbbell, trumpet, stack) and compare sizes. Names differ between players. Take the smallest that suits the traffic and the highway's lanes.
+3. Check that the space is free and fairly flat, place it, and read its open ends before you connect anything.
+4. Line the roads up with the open ends so that they flow on without a kink.
+5. Build by hand only when no ready-made one fits.
+6. Check at the end: every ramp joined, each one running the right way, no weaving, no dead ends.
