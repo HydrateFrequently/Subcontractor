@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -75,6 +76,7 @@ namespace CityMcp
             JObject sent, prefabs = null;
             if (!Busy) try { prefabs = Catalog?.Invoke(); } catch (Exception e) { Mod.log.Warn("prefab list: " + e.Message); } // the agent can still search
             string rules = Busy ? "" : Rules.Text(); // a prompt that has to wait comes here again
+            bool plan = Plans.Open; // before the chat's lock: the plan's lock is never taken inside it
             lock (s_Lock)
             {
                 bool closed = !goOn && !Contract.Open; // it waits until the office works
@@ -92,6 +94,7 @@ namespace CityMcp
                 if (!goOn) Interlocked.Increment(ref Contract.Signed);
                 Usage.Start();
                 string past = Past();
+                bool keep = plan || Asked(); // no fresh start now: the player answers the agent's questions, or a plan is open
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
                 Add("user", text);
                 s_Busy = true;
@@ -121,6 +124,7 @@ namespace CityMcp
                 // The companion uses the earlier text only when it does not have this conversation any more.
                 o["chat"] = s_Id;
                 if (past != "") o["past"] = past;
+                if (keep) o["keep"] = true;
                 if (prefabs != null) o["prefabs"] = prefabs;
                 if (rules != "") o["rules"] = rules;
                 if (Agents.Codex) o["by"] = "codex";
@@ -163,12 +167,31 @@ namespace CityMcp
         public static void PlanBusy(bool on) { lock (s_Lock) { if (s_PlanBusy == on) return; s_PlanBusy = on; if (on) s_Status = "Building the plan"; else if (!s_Busy) s_Status = ""; Changed(); } }
 
         /// <summary>The end of the conversation as plain text. Much shorter than what Claude Code keeps, which has every tool result.</summary>
-        private static string Past()
+        /// <summary>
+        /// The chat's text for a fresh start: the last exchange (the player's last message and all the agent answered) word for word, however long,
+        /// and before it as much as fits in MaxPast.
+        /// </summary>
+        internal static string Past()
         {
-            string all = "";
-            for (int i = s_Messages.Count - 1; i >= 0 && all.Length < MaxPast; i--)
-                if (s_Messages[i].role == "user" || s_Messages[i].role == "agent") all = (s_Messages[i].role == "user" ? "Player: " : "Agent: ") + s_Messages[i].text.Trim() + "\n" + all;
-            return all.Length > MaxPast ? "..." + all.Substring(all.Length - MaxPast) : all;
+            int last = s_Messages.FindLastIndex(m => m.role == "user");
+            string whole = "", all = "";
+            for (int i = Math.Max(0, last); i < s_Messages.Count; i++)
+                if (s_Messages[i].role == "user" || s_Messages[i].role == "agent") whole += Line(s_Messages[i]);
+            for (int i = last - 1; i >= 0 && all.Length < MaxPast; i--)
+                if (s_Messages[i].role == "user" || s_Messages[i].role == "agent") all = Line(s_Messages[i]) + all;
+            if (all.Length > MaxPast) all = "..." + all.Substring(all.Length - MaxPast);
+            return all + whole;
+        }
+
+        private static string Line(Msg m) => (m.role == "user" ? "Player: " : "Agent: ") + m.text.Trim() + "\n";
+
+        /// <summary>The agent's last answer asks the player something: a line of it ends with a question mark.</summary>
+        internal static bool Asked()
+        {
+            int last = s_Messages.FindLastIndex(m => m.role == "user");
+            for (int i = last + 1; i < s_Messages.Count; i++)
+                if (s_Messages[i].role == "agent" && s_Messages[i].text.Split('\n').Any(l => l.TrimEnd(' ', '\r', '*', '_', ')', '"').EndsWith("?"))) return true;
+            return false;
         }
 
         /// <summary>The next waiting prompt when it can start, else null. Main thread; the caller passes it to Send.</summary>

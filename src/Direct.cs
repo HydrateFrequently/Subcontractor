@@ -55,6 +55,21 @@ namespace CityMcp
         private static JArray s_Messages = new JArray();
         private static string s_Chat, s_Form; // s_Form: whose API the messages are for
         private static JObject s_Known; // the prefab list as this conversation has it
+        private static string s_AreaKey; private static JToken s_AreaContents; // the last selection's contents: the game sends them once per area and chat
+
+        /// <summary>
+        /// The selection's text for the agent. The game sends what is inside an area once per area and chat; a fresh conversation gets
+        /// the last contents back while the area is the same.
+        /// </summary>
+        internal static string Area(JObject area, string chat, bool fresh)
+        {
+            var a = (JObject)area.DeepClone();
+            var key = (JObject)area.DeepClone(); key.Remove("contents"); key.Remove("changes_outside_allowed");
+            string k = chat + key.ToString(Formatting.None);
+            if (a["contents"] != null) { s_AreaKey = k; s_AreaContents = a["contents"].DeepClone(); }
+            else if (fresh && k == s_AreaKey && s_AreaContents != null) a["contents"] = s_AreaContents.DeepClone();
+            return "[Selected area: " + a.ToString(Formatting.None) + "]\n";
+        }
         private static string s_Rules; // the player's standing instructions as this conversation has them
         private static long s_Context; // tokens in the last request
         private static DateTime s_Last; // when the last request ended
@@ -276,7 +291,6 @@ namespace CityMcp
             try
             {
                 string text = Json.Str(m["text"]), chat = Json.Str(m["chat"]), past = Json.Str(m["past"]), rules = Json.Str(m["rules"]);
-                if (m["selection"] is JObject area) text = "[Selected area: " + area.ToString(Formatting.None) + "]\n" + text;
                 string list;
                 var model = Models.Now(wire.by);
                 if (wire.paid && key == null) throw new ApiError("There is no API key.");
@@ -284,8 +298,11 @@ namespace CityMcp
                 if (no != null) throw new ApiError(no);
                 string form = wire.by + (wire.OwnItems ? model.id : "");
                 if (CacheLife > TimeSpan.FromSeconds(1)) CacheLife = TimeSpan.FromMinutes(CacheMinutes); // (tests set less than a second)
-                bool expired = s_Context > 0 && Expired(s_Last, DateTime.UtcNow);
-                if (chat != s_Chat || form != s_Form || s_Context > wire.LongChat(model) || expired)
+                bool keep = m["keep"]?.Type == JTokenType.Boolean && (bool)m["keep"]; // the player answers the agent's questions, or a plan is open: no fresh start for the cache's sake
+                bool expired = !keep && s_Context > 0 && Expired(s_Last, DateTime.UtcNow);
+                bool fresh = chat != s_Chat || form != s_Form || s_Context > wire.LongChat(model) || expired;
+                if (m["selection"] is JObject area) text = Area(area, chat, fresh) + text;
+                if (fresh)
                 {
                     // Another chat was loaded, this one got long and dear, or another maker's model cannot read it: go on from its text alone.
                     if (chat == s_Chat && form == s_Form && s_Context <= wire.LongChat(model) && expired) Chat.Note("The last prompt was more than " + (int)CacheLife.TotalMinutes + " minutes ago, so the stored conversation has run out and this prompt starts fresh from this chat's text. That is cheaper than storing all of it again.", "cost");

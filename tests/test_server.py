@@ -610,8 +610,8 @@ if res.startswith("00000000"):
     base = 5.0
 out({"type": "system", "subtype": "init", "session_id": sid, "model": {"opus": "claude-opus-5-6[1m]", "haiku": "claude-haiku-4-5-20251001"}.get(asked, "claude-sonnet-5-6")})
 out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 4000000000 - 1, "rateLimitType": "seven_day", "utilization": 0.92, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 3900000000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 3999999999, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}}, "session_id": sid})
-out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text == "huge" else 649, "output_tokens": 4}}}})
-out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text == "huge" else 649, "output_tokens": 40}}})
+out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text.startswith("huge") else 649, "output_tokens": 4}}}})
+out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3579, "cache_read_input_tokens": 70000 if text.startswith("huge") else 649, "output_tokens": 40}}})
 if text == "early": call("steps")
 if text == "shorten": out({"type": "system", "subtype": "compact_boundary", "session_id": sid, "compact_metadata": {"trigger": "auto"}})
 if text == "die": sys.stderr.write("not logged in"); sys.exit(1)
@@ -622,7 +622,7 @@ if "[You build one area" in text:
     n = text.split('"area":')[1].split(",")[0]; t0 = time.time(); w = json.loads(call("query_area")["result"]["content"][0]["text"]); time.sleep(0.8)
     open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "area" + n), "w").write(json.dumps([w.get("area"), t0, time.time()]))
 city = json.loads(call("get_city")["result"]["content"][0]["text"])["name"]
-out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": f"{text}|{env}|{res}|{city}" + ("|past" if past else "")}}})
+out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": f"{text}|{env}|{res}|{city}" + ("|past" if past else "") + ("\\nWhich way?" if text.endswith("?") else "")}}})
 out({"type": "result", "session_id": "S1", "is_error": False, "total_cost_usd": base + 0.01})
 assert sys.stdin.read() == ""
 '''); fake.chmod(0o755)
@@ -657,7 +657,9 @@ assert sys.stdin.read() == ""
         full = cmd("show")["messages"]; p1 = cmd("parts")["read"]; p2 = cmd("parts")["read"]
         ok("the window gets the earlier messages once and the last one apart, which together are the chat", len(full) > 2 and p1["earlier"] + p1["last"] == full and p1["from"] == len(full) - 1 and p2["earlier"] is None and p2["last"] == full[-1:], (len(full), p1["from"], p2["earlier"] is None))
         cmd("send huge"); s = until(lambda s: not s["busy"]); cmd("send after"); s2 = until(lambda s: not s["busy"])
-        ok("past 60k tokens the next prompt starts a fresh conversation from the chat's text, and the window says so", any(m["role"] == "cost" and "fresh one" in m["text"] for m in s["messages"]) and "|S1|" in s["messages"][-1]["text"] and "|S1|" not in s2["messages"][-1]["text"] and "[Earlier in this chat:]" in (d / "got").read_text(), [m["text"][:60] for m in s2["messages"][-4:]])
+        ok("past 60k tokens the next prompt starts a fresh conversation from the chat's text, and the window says so", any(m["role"] == "cost" and "fresh one" in m["text"] for m in s2["messages"][-4:]) and "|S1|" in s["messages"][-1]["text"] and "|S1|" not in s2["messages"][-1]["text"] and "[Earlier in this chat:]" in (d / "got").read_text(), [m["text"][:60] for m in s2["messages"][-4:]])
+        cmd("send huge?"); until(lambda s: not s["busy"]); cmd("send north"); s = until(lambda s: not s["busy"]); cmd("send after"); s2 = until(lambda s: not s["busy"])
+        ok("no fresh start while the player answers the agent's question, even past 60k tokens; the next prompt then starts fresh", "|S1|" in s["messages"][-1]["text"] and not any(m["role"] == "cost" and "fresh one" in m["text"] for m in s["messages"][-4:]) and "|S1|" not in s2["messages"][-1]["text"] and any(m["role"] == "cost" and "fresh one" in m["text"] for m in s2["messages"][-4:]), [m["text"][:60] for m in s2["messages"][-6:]])
         e0 = cmd("show")["effort"]; cmd("effort high"); cmd("send which"); s = until(lambda s: not s["busy"]); e1 = json.loads((d / "toolsarg").read_text())[3]; cmd("effort huge"); e2 = cmd("show")["effort"]["now"]; cmd("effort "); cmd("send which"); until(lambda s: not s["busy"]); e3 = json.loads((d / "toolsarg").read_text())[3]
         ok("the effort from the window goes to Claude Code; an unknown one is refused; none chosen is Medium", e0["now"] == "medium" and [x["level"] for x in e0["list"]] == ["low", "medium", "high", "xhigh", "max"] and e1 == "high" and e2 == "high" and e3 == "medium", (e0, e1, e2, e3))
         x = [asked(c) for c in ("show", "model opus", "model haiku", "model gpt", "model ")]; ok("the model from the window goes to Claude Code, in the same chat, and what runs is shown", x == [("sonnet", "sonnet", "Sonnet 5.6", True), ("opus", "opus", "Opus 5.6", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("haiku", "haiku", "Haiku 4.5 (update Claude Code for Haiku 5.5)", True), ("sonnet", "sonnet", "Sonnet 5.6", True)], x)

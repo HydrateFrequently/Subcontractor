@@ -719,6 +719,8 @@ class Agent:
         self.home = tempfile.TemporaryDirectory(prefix="citymcp-", ignore_cleanup_errors=True)  # private and empty; Windows keeps it while a program still ends in it
         self.session, self.proc = None, None
         self.ended = None  # when the last prompt's run ended: the stored conversation runs out an hour later
+        self.long = 0  # tokens of the last conversation, when it got long: the next prompt starts a fresh one, unless it keeps it
+        self.contents = None  # (chat and area, what is inside): the game sends the contents once per area and chat
         self.doing = ""  # the city tool in use, for the window
         self.number = 0  # of the last piece of a reply
         self.chat = None  # the game's id of the conversation in self.session, and the agent chosen for it
@@ -732,8 +734,9 @@ class Agent:
         self.codex = part("codex").Codex(types.SimpleNamespace(**globals()), codex, self) if codex else None
         threading.Thread(target=self.work, daemon=True).start()
 
-    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False, job_id=None):
+    def prompt(self, text, shown=None, chat=None, past="", prefabs=None, model=None, rules="", agent=None, by=None, effort=None, cache=5, helper=False, job_id=None, area=None, keep=False):
         job = Job(text, shown, chat, past, prefabs, model, rules, agent, by, effort, cache, helper)
+        job.area, job.keep, job.typed = area if type(area) is dict else None, keep is True, text
         job.id = job_id if type(job_id) is str and JOB_ID.fullmatch(job_id) else None
         with self.lock:
             self.open.append(job)
@@ -742,6 +745,18 @@ class Agent:
             threading.Thread(target=self.side, args=(job,), daemon=True).start()
             return
         self.jobs.put(job)
+
+    def selected(self, job):
+        """The selection's text. What is inside an area comes once per area and chat: a fresh conversation gets the last contents back."""
+        if not job.area:
+            return ""
+        area = dict(job.area)
+        key = json.dumps([job.chat, {k: v for k, v in area.items() if k not in ("contents", "changes_outside_allowed")}], sort_keys=True)
+        if "contents" in area:
+            self.contents = (key, area["contents"])
+        elif not self.session and self.contents and self.contents[0] == key:
+            area["contents"] = self.contents[1]
+        return f"[Selected area: {json.dumps(area)}]\n"
 
     def side(self, job):
         try:
@@ -858,12 +873,16 @@ class Agent:
             return self.helper(job, cmd)
         if (job.chat, job.agent) != self.chat:
             self.chat, self.session = (job.chat, job.agent), None  # the game was restarted, another chat was loaded, or another agent was chosen
-        if expired(self.session, self.ended, time.monotonic(), job.agent, job.cache):
+        if self.long and not job.keep:
+            self.session = None
+            self.game.event("note", f"The conversation reached {self.long // 1000}k tokens, so this prompt starts a fresh one from this chat's text. That keeps each step cheap; the agent looks at the city again where it needs to.")
+        elif expired(self.session, self.ended, time.monotonic(), job.agent, job.cache) and not job.keep:
             self.session = None
             self.game.event("note", f"The last prompt was more than {'an hour' if job.cache == 60 else str(job.cache) + ' minutes'} ago, so the stored conversation has run out and this prompt starts fresh from this chat's text. That is cheaper than storing all of it again.")
         resumed = self.session
         if not resumed:
-            self.known, self.rules = None, ""
+            self.known, self.rules, self.long = None, "", 0
+        job.text = self.selected(job) + job.typed  # again on a second try
         before = standing(self.rules, job.rules) + listing(self.known, job.prefabs) + (f"[Earlier in this chat:]\n{job.past}\n" if job.past and not resumed else "")
         if job.agent:
             cmd += ["--system-prompt-snapshot", "off"]  # else Claude Code uses the system prompt of the earlier conversation, also in the copy
@@ -1052,9 +1071,9 @@ class Agent:
                 self.ended = time.monotonic()
                 if self.session and job.tokens.last() > FRESH:
                     # Every request reads the whole conversation again, so a long one costs a lot on each step. The next prompt starts a new one
-                    # from the chat's visible text (the game sends it), without the old tool results and thinking.
-                    self.session = None
-                    game.event("note", f"The conversation reached {job.tokens.last() // 1000}k tokens, so the next prompt starts a fresh one from this chat's text. That keeps each step cheap; the agent looks at the city again where it needs to.")
+                    # from the chat's visible text (the game sends it), without the old tool results and thinking; not while the player answers
+                    # the agent's questions or a plan is open (the game says so with the prompt).
+                    self.long = job.tokens.last()
                 self.charge(m.get("total_cost_usd"))
                 why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None
                 with gate:
@@ -1389,7 +1408,7 @@ def chat(game, agent, tell):
             continue
         kind, text, area = m.get("type"), m.get("text"), m.get("selection")
         if kind == "prompt" and type(text) is str:
-            agent.prompt((f"[Selected area: {json.dumps(area)}]\n" if type(area) is dict else "") + text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True, m.get("job"))
+            agent.prompt(text, text, m.get("chat"), m.get("past") or "", prefab_lists(m.get("prefabs")), m.get("model"), m["rules"] if type(m.get("rules")) is str else "", m.get("agent"), m.get("by"), m.get("effort"), m.get("cache"), m.get("helper") is True, m.get("job"), area, m.get("keep") is True)
         elif kind == "stop" and type(m.get("job")) is str:
             if not agent.stop(m["job"]):
                 game.event("jobend", job=m["job"], how="stopped")  # not here (any more): the mod can go on
