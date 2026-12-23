@@ -16,7 +16,7 @@ On an existing highway, use place_interchange first: it picks a type that fits a
 - Ready-made interchanges can be big: the game's stack is about 1250 m across. Where there is no highway yet, place them first, then run the highways from their open ends.
 - Ramps that cross each other do so on a bridge, never at a shared node.
 - A bridge needs its deck 9 to 10 m above the road below, measured where they cross and counted from that road, which may be raised itself. The game refuses about 8 m with NotEnoughClearance. Climbing 10 m at 5% takes 200 m, so start early. After a refusal, raise the crossing point by 2 m or more instead of trying small steps.
-- Add a lane to the highway where a busy ramp joins.
+- A ramp that you build by hand gets its own lane: make the highway one lane wider for a segment or two, and let the ramp leave or join where it goes back to one lane less.
 
 ## Blocks and zoning
 - Zones reach 48 m from a road. Parallel streets more than 96 m plus the road's width apart leave unused land in the middle; closer than that, lots get shallow.
