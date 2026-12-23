@@ -51,6 +51,7 @@ namespace CityMcp
             Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
             Plans.Joins = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? JoinList(F(a.points)) : null).GetAwaiter().GetResult();
             Plans.CheckPieces = CheckPieces;
+            Plans.NotYet = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? PlanHighway.NotYet(a) : null).GetAwaiter().GetResult();
             Plans.Highways = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? PlanHighway.Contents(a) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
             Plans.BuildRoads = Plans.RoadsByTool;

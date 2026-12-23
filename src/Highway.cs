@@ -21,7 +21,7 @@ namespace CityMcp
     internal static class Highway
     {
         private static EntityManager EM => City.EM;
-        private const float kPiece = 80f, kBlend = 160f, kOverWater = 6f, kSpare = 1f;
+        private const float kPiece = 80f, kBlend = 160f, kOverWater = 6f, kSpare = 1f, kCut = 6f, kFill = 12f, kOff = 150f;
 
         /// <summary>An open end that the highway goes on from. forward: its traffic goes along the new highway at the start, or comes from it at the end.</summary>
         private sealed class Open { public Entity node, edge; public float3 at; public float2 away; public bool leaves; public RoadKind kind; }
@@ -47,7 +47,7 @@ namespace CityMcp
             return l;
         }
 
-        private sealed class Plan { public List<Course> courses = new List<Course>(); public float length, steepest, highest, deepest, radius; public List<Entity> nodes; }
+        private sealed class Plan { public List<Course> courses = new List<Course>(); public float length, steepest, highest, deepest, radius; public List<Entity> nodes; public Layout.Route route; public float[] along, y; }
 
         private static Plan Make(JObject a)
         {
@@ -73,18 +73,24 @@ namespace CityMcp
             if (points.Count < 2) throw new ToolError("Give at least two \"points\" that are 20 m or more apart, or open ends at both sides.");
             if (points.Count > 30) throw new ToolError("At most 30 points. A few are enough: the mod makes the curve.");
 
-            var route = new Layout.Route(points, dirA, dirB);
-            if (route.Length > 12000f) throw new ToolError($"This is {route.Length / 1000f:0.0} km. At most 12 km in one call.");
             float floor = Fmt.In(a, "min_radius", 50f, 2000f, 350f);
-            if (route.radius < floor) throw new ToolError($"The bend near {route.bend.x:0},{route.bend.y:0} has a radius of {route.radius:0} m. Under {floor:0} m is too tight to be realistic, and about 600 m looks right for a highway: move the points further apart, or leave some out.");
-            int n = math.max(1, (int)math.ceil(route.Length / kPiece));
-            var along = Enumerable.Range(0, n + 1).Select(i => route.Length * i / n).ToArray();
-            var ground = new float[n + 1]; var low = new float[n + 1]; var high = new float[n + 1];
+            // Interchanges that the plan puts on this highway later need a straight part.
+            var later = (Plans.LaterInterchanges(Work.Here) ?? new List<double[]>()).Select(q => new float2((float)q[0], (float)q[1])).Concat((a["interchanges_at"] as JArray)?.Select(Fmt.Pos) ?? new float2[0]).ToList();
+            float From(float2 q) { float d = float.MaxValue; for (int i = 0; i + 1 < points.Count; i++) d = math.min(d, MathUtils.Distance(new Line2.Segment(points[i], points[i + 1]), q, out float _)); return d; }
+            later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList();
+            var route = new Layout.Route(points, dirA, dirB, floor, later);
+            if (route.Length > 12000f) throw new ToolError($"This is {route.Length / 1000f:0.0} km. At most 12 km in one call.");
+            if (route.radius < floor) throw new ToolError($"There is no room for bends of {floor:0} m or more between these ends: the widest that fits is {route.radius:0} m, near {route.bend.x:0},{route.bend.y:0}. The ends point too much away from each other or are too near. Use ends further apart, or let the highway end somewhere else.");
+            if (route.off > kOff) throw new ToolError($"With bends of {floor:0} m or more the highway cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}. This line fits: points [{string.Join(",", route.corners.Select(q => $"[{q.x:0},{q.y:0}]"))}] with the same ends. Call again with it if that is good.");
+            var along = route.Nodes(kPiece);
+            int n = along.Length - 1;
+            // land: the ground there. ground: the same for the heights, but nothing over water, or the bed of a channel would pull the road down.
+            var land = new float[n + 1]; var ground = new float[n + 1]; var low = new float[n + 1]; var high = new float[n + 1];
             for (int i = 0; i <= n; i++)
             {
-                float sum = 0f; int k = 0;
-                for (float s = math.max(0f, along[i] - 40f); s <= math.min(route.Length, along[i] + 40f) + 0.01f; s += 10f) { sum += City.Ground(route.At(s, out _)); k++; }
-                ground[i] = sum / k; low[i] = float.MinValue; high[i] = float.MaxValue;
+                float sum = 0f, dry = 0f; int k = 0, kd = 0;
+                for (float s = math.max(0f, along[i] - 40f); s <= math.min(route.Length, along[i] + 40f) + 0.01f; s += 10f) { var q = route.At(s, out _); float h = City.Ground(q); sum += h; k++; if (Site.Water(q) == null) { dry += h; kd++; } }
+                land[i] = sum / k; ground[i] = kd * 2 > k ? dry / kd : float.NaN; low[i] = float.MinValue; high[i] = float.MaxValue;
             }
 
             // Water and the roads that it crosses. A need between two nodes counts for both, because the road is straight between them.
@@ -93,33 +99,33 @@ namespace CityMcp
             for (float s = 0f; s <= route.Length; s += 20f) { var p = route.At(s, out _); lo = math.min(lo, p); hi = math.max(hi, p); }
             var without = new HashSet<Entity>(start.Concat(end).Select(o => o.edge));
             var roads = Site.Roads(new Bounds2(lo - reach - 30f, hi + reach + 30f), without);
+            for (int once = 0, i = 0; once < 1; once++)
             for (float s = 0f; s <= route.Length; s += 5f)
             {
                 var p = route.At(s, out float2 d);
-                int i = math.min(n - 1, (int)(s / route.Length * n));
+                while (i < n - 1 && s > along[i + 1]) i++;
                 float need = float.MinValue, most = float.MaxValue;
                 foreach (float off in new[] { -reach, 0f, reach }) { var w = Site.Water(p + Layout.Right(d) * off); if (w != null) need = math.max(need, w.Value + kOverWater - kind.below); }
                 foreach (var r in roads)
                 {
                     if (MathUtils.Distance(r.curve.xz, p, out float t) > reach + r.width / 2f) continue;
                     float theirs = MathUtils.Position(r.curve, t).y, under = theirs + r.body.min - kind.above - kSpare;
-                    if (under >= ground[i] - 1f && under >= ground[i + 1] - 1f) most = math.min(most, under); // a high bridge: go below it
+                    if (under >= land[i] - 1f && under >= land[i + 1] - 1f) most = math.min(most, under); // a high bridge: go below it
                     else need = math.max(need, theirs + r.body.max - kind.below + kSpare);
                 }
                 for (int k = i; k <= i + 1; k++) { low[k] = math.max(low[k], need); high[k] = math.min(high[k], most); }
             }
             float? ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null;
-            var y = Layout.Grade(along, ground, low, high, slope, ya, yb, out int bad);
+            var y = Layout.Grade(along, ground, low, high, slope, ya, yb, kCut, kFill, out int bad, out float miss);
             if (bad >= 0)
             {
                 var p = route.At(along[bad], out _);
-                float miss = y[bad] < low[bad] ? low[bad] - y[bad] : math.abs(y[bad] - (y[bad] > high[bad] ? high[bad] : ya ?? y[bad]));
                 throw new ToolError($"Too steep: at {p.x:0},{p.y:0} the highway is {miss:0.0} m from the height it needs to clear what is there, at {slope * 100f:0.0}% at most. It needs about {math.ceil(miss / slope / 10f) * 10f:0} m more length before that place, another line, or a larger max_slope_percent.");
             }
 
-            var plan = new Plan { length = route.Length, radius = route.radius, nodes = start.Concat(end).Select(o => o.node).ToList() };
+            var plan = new Plan { route = route, along = along, y = y, length = route.Length, radius = route.radius, nodes = start.Concat(end).Select(o => o.node).ToList() };
             for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
-            for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - ground[i]); plan.deepest = math.max(plan.deepest, ground[i] - y[i]); }
+            for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - land[i]); plan.deepest = math.max(plan.deepest, land[i] - y[i]); }
 
             foreach (bool forward in kind.oneway ? new[] { true, false } : new[] { true })
             {
@@ -163,8 +169,22 @@ namespace CityMcp
                 kind = OpKind.Courses, courses = plan.courses, dryRun = dry,
                 prepare = op => { if (plan.nodes.Any(e => !Courses.Alive(e))) throw new ToolError("An open end changed meanwhile. Look again."); }
             });
+            float? off = null;
+            if (r.ok && !dry)
+            {
+                var got = await Courses.Reached(plan.courses);
+                off = got.off;
+                if (got.off > 0.5f) (r.warnings ?? (r.warnings = new List<string>())).Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
+                if (got.lost > 0) (r.warnings ?? (r.warnings = new List<string>())).Add($"{got.lost} ends of its pieces are not where they were planned. Look at the highway with query_area.");
+            }
+            int step = 1 + plan.along.Length / 40;
             return new
             {
+                note = !r.ok ? null : "Its heights are one steady line already: do not use even_slope on it.",
+                no_straight_part_for_an_interchange_near = plan.route.cramped.Count == 0 ? null : plan.route.cramped.Select(q => new[] { Math.Round(q.x), Math.Round(q.y) }).ToArray(),
+                passes_your_points_within_m = Math.Round(plan.route.off),
+                planned_heights = Enumerable.Range(0, plan.along.Length).Where(i => i % step == 0 || i == plan.along.Length - 1).Select(i => { var q = plan.route.At(plan.along[i], out _); return new[] { Math.Round(q.x), Math.Round(q.y), Math.Round(plan.y[i], 1) }; }).ToArray(),
+                heights_off_by_at_most_m = off == null ? (double?)null : Math.Round(off.Value, 2),
                 r.ok, dry_run = dry ? true : (bool?)null, r.cost, length_m = Math.Round(plan.length), steepest_percent = Math.Round(plan.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(plan.radius, 9999f)),
                 tight_bend = plan.radius < 350f ? "tighter than 350 m, as asked" : null,
                 highest_above_ground_m = Math.Round(plan.highest), deepest_below_ground_m = Math.Round(plan.deepest), r.ends, r.errors, r.warnings

@@ -47,6 +47,8 @@ namespace CityMcp
         public Dictionary<Entity, float3> moves;
         /// <summary>Reshape: segments with a given new curve. Other segments at a moved node follow it.</summary>
         public Dictionary<Entity, Bezier4x3> bends;
+        /// <summary>Courses: no price, for a road that is only built again.</summary>
+        public bool free;
         /// <summary>Courses: roads with exact curves and heights, built in one step. entities are the roads that go away in the same step.</summary>
         public List<Course> courses;
         /// <summary>Reshape: the Elevation that roads had before the mod changed it for this op, to put back when the op is not applied. null: none.</summary>

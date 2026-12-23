@@ -111,6 +111,7 @@ namespace CityMcp
             var answer = Call(tool, args, work, gone, who);
             Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds, who?.job);
             bool dry = args["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"];
+            if (answer["isError"] != null) Plans.Refusal(who, (string)answer["content"]?[0]?["text"]);
             Plans.Tool(answer["isError"] != null, who, tool.writes && !dry && Plans.Worked(answer));
             return answer;
         }

@@ -72,6 +72,14 @@ namespace CityMcp
             return new JObject { ["at"] = at, ["open_highway_ends"] = ends };
         }
 
+        /// <summary>An interchange stands on a highway: null when there is one within reach of its place, otherwise what is missing.</summary>
+        public static string NotYet(Plans.Area a)
+        {
+            var p = F(a.along)[0];
+            foreach (var e in Highways(F(a.points))) if (MathUtils.Distance(EM.GetComponentData<Curve>(e).m_Bezier.xz, p, out float _) < 300f) return null;
+            return $"there is no highway within 300 m of {p.x:0},{p.y:0} yet. The piece that builds it must be done first.";
+        }
+
         /// <summary>The check after a piece, without AI: highway ends left just short of each other, traffic that runs head-on, and roads through a highway. Null when fine.</summary>
         public static string Check(Plans.Area a, IReadOnlyCollection<string> made)
         {

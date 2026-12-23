@@ -21,8 +21,13 @@ namespace CityMcp
     internal static class Interchange
     {
         private static EntityManager EM => City.EM;
-        /// <summary>How many the game is asked to check before giving up: good ones, and after them ones that weave.</summary>
-        private const int kTries = 4, kWeaving = 2;
+        /// <summary>How many the game is asked to check before giving up: at the place given, at each place further along, and in all.</summary>
+        private const int kTries = 4, kFurther = 2, kPreviews = 10;
+        private const string kNone = "No ready-made interchange fits here";
+        /// <summary>How far along the highway it looks for a better place, in metres.</summary>
+        private static readonly float[] s_Along = { 0f, 150f, -150f, 300f, -300f, 450f, -450f, 600f, -600f };
+        /// <summary>What was read of each ready-made one, by the side traffic drives on: reading all takes about a tenth of a second.</summary>
+        private static readonly Dictionary<(Entity, bool), Ready> s_Read = new Dictionary<(Entity, bool), Ready>();
         private const float kGrade = 0.05f;
         /// <summary>
         /// Tighter than this is not realistic (R, 2026-12-23), so it is left out unless the player asks for that type. Ramps: the tightest of the
@@ -74,7 +79,7 @@ namespace CityMcp
         private static Fit Try(Ready r, Layout.Through t, Mainline m, float sign, bool both, float2? toward, bool named)
         {
             var f = new Fit { ready = r };
-            r.layout.Bends(t, out float bend, out float ramp);
+            r.layout.Bends(t, out float bend, out float ramp, out float steep);
             if (!named && (bend < kHighway || ramp < kRamp)) { f.why = $"too compact to be realistic: {(bend < kHighway ? $"its highway bends at {bend:0} m" : $"its ramps bend at {ramp:0} m")}"; return f; }
             float2 dir = m.dir * sign;
             float sa = math.dot(t.a.At - t.centre, t.Axis), sb = -math.dot(t.b.At - t.centre, t.Axis);
@@ -156,7 +161,7 @@ namespace CityMcp
                     f.courses.Add(course); f.check.Add((course, leaves ? new float2(0f, 20f) : new float2(20f, 0f), w.kind.width));
                 }
             int lanes = math.abs(t.a.lanes - m.mine.kind.lanes) + math.abs(t.b.lanes - m.mine.kind.lanes);
-            f.score = r.missing * 30f + lanes * 8f + (f.spare ? 25f : 0f) + r.size / 20f + land * 3f + math.max(0f, kEasy - ramp) / 3f + r.info.cost / 2000f;
+            f.score = r.missing * 30f + lanes * 8f + (f.spare ? 25f : 0f) + r.size / 20f + land * 3f + math.max(0f, kEasy - ramp) / 3f + math.max(0f, steep - 0.06f) * 1000f + r.info.cost / 2000f;
             return f;
         }
 
@@ -185,25 +190,31 @@ namespace CityMcp
             if (!both && joins != "road_ends" && joins != "highway_ends") throw new ToolError("\"joins\" is road_crosses, road_ends, highway_crosses or highway_ends.");
             float2? toward = a["toward"] is JArray v ? Fmt.Pos(v) : (float2?)null;
             if (!both && toward == null) throw new ToolError($"{joins} needs \"toward\": [x,z], a place on the side where the other road comes from.");
+            bool exact = Fmt.B(a, "exact_place"), asked = prefab != null || type != null;
             float max = Fmt.In(a, "max_size", 50f, 3000f, 3000f), t0 = math.saturate(Fmt.F(a, "t", 0.5f));
             var words = (type ?? "").ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             var refused = new List<string>();
             int lockedOnes = 0;
             string title = null;
 
-            var fits = await MainThreadSystem.City(() =>
+            string first = null; // why it did not fit where it was asked for
+            Func<float, List<Fit>> look = by =>
             {
                 var m = Mainline.Find(id, t0);
-                bool named = prefab != null || type != null;
+                if (by != 0f) { m = m.Shifted(by); if (m == null) return new List<Fit>(); }
+                bool named = asked, left = City.Sys<CityConfigurationSystem>().leftHandTraffic;
                 var all = new List<Fit>();
                 var no = new List<Fit>();
                 IEnumerable<PrefabInfo> from = prefab != null ? new[] { City.Find(prefab, "stamp") } : City.Prefabs().Where(p => p.category == "stamp");
                 foreach (var info in from)
                 {
                     if (info.name == Shapes.Name || words.Length > 0 && !words.All((info.name + " " + info.title).ToLowerInvariant().Contains)) continue;
-                    var r = Read(info);
-                    // Real layouts can only be read in the game: the log shows how each was understood.
-                    if (Mod.Diagnostics && r != null) Mod.log.Info($"Interchange {info.name}: {r.size:0} m, {r.layout.pieces.Count} roads, arms {string.Join(" ", r.layout.arms.Select(x => (x.Fast ? "highway" : x.highway ? "two-way highway" : "road") + " " + x.lanes))}, loose ends {r.layout.loose.Count}, ways through {r.layout.Throughs(m.twin != null).Count}, weaves {(r.weave == null ? "no" : $"over {r.weave:0} m")}, missing directions {r.missing}");
+                    if (!s_Read.TryGetValue((info.entity, left), out var r))
+                    {
+                        s_Read[(info.entity, left)] = r = Read(info);
+                        // Real layouts can only be read in the game: the log shows how each was understood.
+                        if (Mod.Diagnostics && r != null) Mod.log.Info($"Interchange {info.name}: {r.size:0} m, {r.layout.pieces.Count} roads, arms {string.Join(" ", r.layout.arms.Select(x => (x.Fast ? "highway" : x.highway ? "two-way highway" : "road") + " " + x.lanes))}, loose ends {r.layout.loose.Count}, ways through {r.layout.Throughs(m.twin != null).Count}, weaves {(r.weave == null ? "no" : $"over {r.weave:0} m")}, missing directions {r.missing}");
+                    }
                     if (r == null || !Whole(r) || r.size > max) continue;
                     var ways = r.layout.Throughs(m.twin != null).Where(x => x.others.Count > 0 && x.others.All(o => o.Fast == fast)).ToList();
                     if (ways.Count == 0) continue;
@@ -220,44 +231,56 @@ namespace CityMcp
                 }
                 if (all.Count == 0)
                 {
-                    if (no.Count > 0) throw new ToolError("No ready-made interchange fits here. " + string.Join("; ", no.OrderBy(f => f.ready.size).Select(f => $"{f.ready.info.name} ({f.ready.size:0} m): {f.why}").Take(4)) + ". Try another place on the highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. Tell the player rather than squeezing one in.");
+                    if (no.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", no.OrderBy(f => f.ready.size).Select(f => $"{f.ready.info.name} ({f.ready.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. Tell the player rather than squeezing one in.");
                     throw new ToolError((lockedOnes > 0 ? $"The {lockedOnes} ready-made interchanges for this are not unlocked yet in this city." : "The game and the player's downloads have no ready-made interchange for this" + (type != null ? $" with \"{type}\" in its name" : "") + $" and a highway {(m.twin != null ? "with two carriageways" : "of one two-way road")}.") + " Build it by hand, or use a bridge without ramps.");
                 }
                 // No weaving comes first, unless the player asked for a type.
                 return all.OrderBy(f => !named && f.ready.weave != null ? 1 : 0).ThenBy(f => f.score).ToList();
-            });
+            };
 
             if (!dry) await Saves.BeforeWrite();
-            int good = 0, weaving = 0;
-            bool asked = prefab != null || type != null;
-            foreach (var f in fits)
+            // The place that was asked for first, then further along the highway both ways; all of that without weaving before any that weaves.
+            var seen = new Dictionary<float, List<Fit>>();
+            int previews = 0;
+            foreach (bool weaves in asked ? new[] { false } : new[] { false, true })
+            foreach (float by in exact ? new[] { 0f } : s_Along)
             {
-                bool weaves = f.ready.weave != null;
-                if (weaves && !asked ? weaving >= kWeaving : good >= kTries) continue;
-                string stop = await MainThreadSystem.City(() => Blocked(f));
-                if (stop != null) { refused.Add($"{f.ready.info.name}: {stop}"); continue; }
-                if (weaves && !asked) weaving++; else good++;
-                var r = await Tools.Build(new BuildOp
-                {
-                    kind = OpKind.Courses, courses = f.courses, dryRun = dry,
-                    prepare = op =>
+                if (!seen.TryGetValue(by, out var fits))
+                    seen[by] = fits = await MainThreadSystem.City(() =>
                     {
-                        if (f.gone.Concat(f.keep).Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call this again.");
-                        op.entities = f.gone.ToList();
-                    }
-                });
-                if (!r.ok) { refused.Add($"{f.ready.info.name}: {string.Join(", ", (r.errors ?? new List<string>()).Take(3))}"); continue; }
-                title = f.ready.info.title;
-                return new
+                        try { return look(by); }
+                        catch (ToolError e) when (by != 0f || !exact && e.Message.StartsWith(kNone)) { if (by == 0f) first = e.Message; return new List<Fit>(); }
+                    });
+                int tried = 0;
+                foreach (var f in fits)
                 {
-                    ok = true, dry_run = dry ? true : (bool?)null, prefab = f.ready.info.name, untrusted_title = title == null ? null : Fmt.Untrusted(title), size_m = Math.Round(f.ready.size), r.cost,
-                    weaves_over_m = weaves ? Math.Round(f.ready.weave.Value) : (double?)null, missing_directions = f.ready.missing > 0 ? f.ready.missing : (int?)null,
-                    replaced_segments = f.gone.Count, ends = r.ends, created = r.created, warnings = r.warnings,
-                    note = (weaves && !asked ? "Every type without weaving was refused here, so this one weaves: tell the player. " : "") + (f.spare ? "It has one more open arm than was asked for. " : "") + "Ends with roads 1 are open: build the other road from them, by id.",
-                    refused = refused.Count > 0 ? refused.Take(5).ToArray() : null
-                };
+                    if (!asked && f.ready.weave != null != weaves) continue;
+                    if (previews >= kPreviews || tried >= (by == 0f ? kTries : kFurther)) break;
+                    string stop = await MainThreadSystem.City(() => Blocked(f));
+                    if (stop != null) { if (by == 0f) refused.Add($"{f.ready.info.name}: {stop}"); continue; }
+                    tried++; previews++;
+                    var r = await Tools.Build(new BuildOp
+                    {
+                        kind = OpKind.Courses, courses = f.courses, dryRun = dry,
+                        prepare = op =>
+                        {
+                            if (f.gone.Concat(f.keep).Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call this again.");
+                            op.entities = f.gone.ToList();
+                        }
+                    });
+                    if (!r.ok) { if (by == 0f || refused.Count < 3) refused.Add($"{f.ready.info.name}: {string.Join(", ", (r.errors ?? new List<string>()).Take(3))}"); continue; }
+                    title = f.ready.info.title;
+                    return new
+                    {
+                        ok = true, dry_run = dry ? true : (bool?)null, prefab = f.ready.info.name, untrusted_title = title == null ? null : Fmt.Untrusted(title), size_m = Math.Round(f.ready.size), r.cost,
+                        weaves_over_m = f.ready.weave != null ? Math.Round(f.ready.weave.Value) : (double?)null, missing_directions = f.ready.missing > 0 ? f.ready.missing : (int?)null,
+                        moved_along_the_highway_m = by == 0f ? (float?)null : math.abs(by), replaced_segments = f.gone.Count, ends = r.ends, created = r.created, warnings = r.warnings,
+                        note = (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ") + (weaves && !asked ? "Every type without weaving was refused here, so this one weaves: tell the player. " : "") + (f.spare ? "It has one more open arm than was asked for. " : "") + "Ends with roads 1 are open: build the other road from them, by id.",
+                        refused = refused.Count > 0 ? refused.Take(5).ToArray() : null
+                    };
+                }
             }
-            throw new ToolError("No ready-made interchange fits here, nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps.");
+            throw new ToolError(refused.Count == 0 && first != null ? first : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps.");
         }
     }
 }

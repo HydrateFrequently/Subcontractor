@@ -139,7 +139,7 @@ namespace CityMcp
         }
 
         /// <summary>The shortest way along the traffic from one node to another, at most so long, over the pieces that count. Null when there is none.</summary>
-        private List<int> Path(int from, int to, float most, Func<Piece, bool> counts)
+        private List<int> Path(int from, int to, float most, Func<Piece, bool> counts, bool straight = false)
         {
             var far = new Dictionary<int, float> { [from] = 0f };
             var by = new Dictionary<int, int>();
@@ -158,7 +158,7 @@ namespace CityMcp
                 {
                     if (!counts(pieces[p])) continue;
                     int m = pieces[p].nodes.x == n ? pieces[p].nodes.y : pieces[p].nodes.x;
-                    float d = far[n] + pieces[p].Length;
+                    float d = far[n] + pieces[p].Length * (straight && Radius(pieces[p].curve) < 200f ? 20f : 1f); // straight: the highway itself, and not a short cut over a ramp
                     if (d > most || far.TryGetValue(m, out float old) && old <= d) continue;
                     far[m] = d; by[m] = p;
                     if (!open.Contains(m)) open.Add(m);
@@ -169,19 +169,19 @@ namespace CityMcp
 
         /// <summary>
         /// The tightest bends in metres: of the highway through it, and of its ramps and loops. Roundabouts, the last piece before one and
-        /// the last piece before the smaller road do not count: traffic is slow there anyway.
+        /// the last piece before the smaller road do not count: traffic is slow there anyway. steep: the steepest piece of the highway, as a fraction.
         /// </summary>
-        public void Bends(Through t, out float highway, out float ramps)
+        public void Bends(Through t, out float highway, out float ramps, out float steep)
         {
             var main = new HashSet<int>();
             Func<Piece, bool> wide = p => !p.ring && p.lanes > 1; // the highway itself, and not a short cut over its ramps
-            foreach (var e in new[] { new int2(t.b.enter.node, t.a.leave.node), new int2(t.a.enter.node, t.b.leave.node) }) main.UnionWith(Path(e.x, e.y, 1e6f, wide) ?? Path(e.x, e.y, 1e6f, p => true) ?? new List<int>());
-            highway = ramps = float.MaxValue;
+            foreach (var e in new[] { new int2(t.b.enter.node, t.a.leave.node), new int2(t.a.enter.node, t.b.leave.node) }) main.UnionWith(Path(e.x, e.y, 1e6f, wide, true) ?? Path(e.x, e.y, 1e6f, p => true, true) ?? new List<int>());
+            highway = ramps = float.MaxValue; steep = 0f;
             for (int i = 0; i < pieces.Count; i++)
             {
                 var p = pieces[i];
                 if (p.Length < 15f) continue; // too short to say
-                if (main.Contains(i)) { highway = math.min(highway, Radius(p.curve)); continue; }
+                if (main.Contains(i)) { steep = math.max(steep, math.abs(p.curve.d.y - p.curve.a.y) / p.Length); highway = math.min(highway, Radius(p.curve)); continue; }
                 if (!p.oneway || !p.highway || p.ring) continue;
                 bool slow = false;
                 foreach (int n in new[] { p.nodes.x, p.nodes.y }) foreach (int q in m_Out[n].Concat(m_In[n])) slow |= pieces[q].ring || !pieces[q].oneway || !pieces[q].highway;
@@ -305,44 +305,223 @@ namespace CityMcp
 
         // ---- a road through points ----
 
-        /// <summary>A smooth line through points, that can be asked for its place and direction at any distance along it.</summary>
+        /// <summary>
+        /// The line of a highway as a player thinks of it: straight from place to place, with a round bend at each. The bends get as wide as the
+        /// legs allow, up to kWide. Where a bend would be tighter than the floor, the line takes the places a little less exactly: it leaves one out,
+        /// or cuts a short leg off. off says by how much.
+        /// </summary>
         public sealed class Route
         {
+            private const float kWide = 600f;
+            /// <summary>An interchange needs about this much straight highway: its own length and the joins.</summary>
+            public const float kStraight = 700f;
+            private float m_Wide = kWide;
             private readonly List<float2> m_At = new List<float2>();
             private readonly List<float> m_Along = new List<float>();
+            private readonly List<float2> m_Dir = new List<float2>();
             public float Length => m_Along[m_Along.Count - 1];
             /// <summary>The tightest bend in metres, and where.</summary>
             public readonly float radius = float.MaxValue;
             public readonly float2 bend;
+            /// <summary>Where bends begin and end.</summary>
+            public readonly List<float> breaks = new List<float>();
+            /// <summary>How far the line passes from the place that it misses most, and which place that is.</summary>
+            public readonly float off;
+            public readonly float2 missed;
+            /// <summary>Places where an interchange comes later, but the line has no straight part for one.</summary>
+            public readonly List<float2> cramped = new List<float2>();
+            /// <summary>The corners of the line that was drawn, without its ends.</summary>
+            public readonly List<float2> corners;
 
-            /// <summary>first and last: the direction of travel at the two ends, or null to let the points decide.</summary>
-            public Route(IList<float2> points, float2? first, float2? last)
+            private sealed class Line { public List<float2> p; public float[] r; public float least = float.MaxValue, length; public int worst = -1; }
+
+            /// <summary>The radius of each corner when all are as wide as their legs allow.</summary>
+            private Line Bend(List<float2> q)
             {
-                int n = points.Count;
-                var d = new float2[n];
+                var p = new List<float2>();
+                foreach (var x in q) if (p.Count == 0 || math.distance(p[p.Count - 1], x) > 0.5f) p.Add(x);
+                int n = p.Count;
+                var l = new Line { p = p, r = new float[n] };
+                if (n < 2) return l;
+                var t = new float[n];
                 for (int i = 1; i < n - 1; i++)
                 {
-                    // The direction at a point is that of the circle through it and its neighbours.
-                    float2 u = points[i] - points[i - 1], v = points[i + 1] - points[i];
-                    float lu = math.length(u), lv = math.length(v);
-                    d[i] = math.normalizesafe(u / lu * lv + v / lv * lu, math.normalizesafe(v));
+                    float c = math.dot(math.normalize(p[i] - p[i - 1]), math.normalize(p[i + 1] - p[i]));
+                    t[i] = c < -0.996f ? 1e6f : math.tan(math.acos(math.clamp(c, -1f, 1f)) / 2f);
+                    if (t[i] < 0.002f) t[i] = 0f; // straight on
                 }
-                Func<float2, float2, float2> mirror = (at, chord) => { float2 c = math.normalize(chord); return 2f * math.dot(at, c) * c - at; };
-                d[0] = first ?? (n == 2 ? last == null ? math.normalize(points[1] - points[0]) : mirror(last.Value, points[1] - points[0]) : mirror(d[1], points[1] - points[0]));
-                d[n - 1] = last ?? (n == 2 ? mirror(d[0], points[1] - points[0]) : mirror(d[n - 2], points[n - 1] - points[n - 2]));
-                m_At.Add(points[0]); m_Along.Add(0f);
-                for (int i = 0; i + 1 < n; i++)
+                for (int i = 0; i + 1 < n; i++) l.length += math.distance(p[i], p[i + 1]);
+                for (int i = 1; i < n - 1; i++)
                 {
-                    var c = Join(new float3(points[i].x, 0f, points[i].y), d[i], new float3(points[i + 1].x, 0f, points[i + 1].y), d[i + 1]);
-                    float r = Radius(c);
-                    if (r < radius) { radius = r; bend = MathUtils.Position(c.xz, 0.5f); }
-                    int k = math.clamp((int)math.ceil(math.distance(points[i], points[i + 1]) / 2f), 2, 4000);
-                    for (int j = 1; j <= k; j++)
+                    if (t[i] == 0f) continue;
+                    l.r[i] = math.min(m_Wide, math.min(math.distance(p[i], p[i - 1]) / (t[i] + t[i - 1]), math.distance(p[i], p[i + 1]) / (t[i] + t[i + 1])));
+                    if (l.r[i] < l.least) { l.least = l.r[i]; l.worst = i; }
+                }
+                return l;
+            }
+
+            /// <summary>The best line through the places that leaves and arrives in the given directions: how far it goes straight on first is free.</summary>
+            private Line Lead(List<float2> p, float2? first, float2? last, float floor)
+            {
+                var none = new[] { 0f };
+                var steps = new[] { 0f, 30f, 60f, 100f, 150f, 220f, 300f, 400f, 550f, 750f, 1000f, 1400f };
+                Line best = null;
+                foreach (float a in first == null ? none : steps)
+                    foreach (float b in last == null ? none : steps)
                     {
-                        float2 q = MathUtils.Position(c.xz, j / (float)k);
-                        m_Along.Add(Length + math.distance(q, m_At[m_At.Count - 1])); m_At.Add(q);
+                        // Straight on is only right when the next place lies there.
+                        if (first != null && a == 0f && math.dot(math.normalizesafe((p.Count > 2 || b == 0f ? p[1] : p[1] - last.Value * b) - p[0]), first.Value) < 0.9999f) continue;
+                        if (last != null && b == 0f && math.dot(math.normalizesafe(p[p.Count - 1] - (p.Count > 2 || a == 0f ? p[p.Count - 2] : p[0] + first.Value * a)), last.Value) < 0.9999f) continue;
+                        var q = new List<float2>(p);
+                        if (b > 0f) q.Insert(q.Count - 1, p[p.Count - 1] - last.Value * b);
+                        if (a > 0f) q.Insert(1, p[0] + first.Value * a);
+                        var l = Bend(q);
+                        if (best == null || Better(l, best, floor)) best = l;
+                    }
+                return best;
+            }
+
+            private bool Better(Line a, Line b, float floor)
+            {
+                if (a.least >= floor != b.least >= floor) return a.least >= floor;
+                return a.least < floor ? a.least > b.least : a.length + (m_Wide - math.min(m_Wide, a.least)) * 0.5f < b.length + (m_Wide - math.min(m_Wide, b.least)) * 0.5f;
+            }
+
+            private static float Off(Line l, IList<float2> places, out float2 which)
+            {
+                float most = 0f; which = default;
+                var pts = new List<float2>(); Draw(l, (q, d, edge) => pts.Add(q));
+                foreach (var x in places)
+                {
+                    float near = float.MaxValue;
+                    for (int i = 0; i + 1 < pts.Count; i++) near = math.min(near, MathUtils.Distance(new Line2.Segment(pts[i], pts[i + 1]), x, out float _));
+                    if (near > most) { most = near; which = x; }
+                }
+                return most;
+            }
+
+            /// <summary>Hands out the points of the line, a few metres apart in bends; edge: a bend begins or ends there.</summary>
+            private static void Draw(Line l, Action<float2, float2, bool> to)
+            {
+                var p = l.p;
+                to(p[0], math.normalizesafe(p[1] - p[0]), false);
+                for (int i = 1; i < p.Count - 1; i++)
+                {
+                    if (l.r[i] <= 0f) continue;
+                    float2 u = math.normalize(p[i] - p[i - 1]), v = math.normalize(p[i + 1] - p[i]);
+                    float turn = math.acos(math.clamp(math.dot(u, v), -1f, 1f)), side = u.x * v.y - u.y * v.x > 0f ? 1f : -1f;
+                    float2 from = p[i] - u * (l.r[i] * math.tan(turn / 2f)), across = new float2(-u.y, u.x) * side;
+                    int k = math.max(4, (int)math.ceil(turn * l.r[i] / 5f));
+                    for (int j = 0; j <= k; j++)
+                    {
+                        float a = turn * j / k;
+                        to(from + u * (l.r[i] * math.sin(a)) + across * (l.r[i] * (1f - math.cos(a))), u * math.cos(a) + across * math.sin(a), j == 0 || j == k);
                     }
                 }
+                to(p[p.Count - 1], math.normalizesafe(p[p.Count - 1] - p[p.Count - 2]), false);
+            }
+
+            /// <summary>first and last: the direction of travel at the two ends, or null for straight to the next place. floor: no bend tighter than this where possible. straight: places where an interchange comes later, so the line runs straight there where it can.</summary>
+            public Route(IList<float2> points, float2? first, float2? last, float floor = 350f, IList<float2> straight = null)
+            {
+                var best = Fit(points.ToList(), points, first, last, floor);
+                if (straight != null && straight.Count > 0)
+                {
+                    int most = straight.Count(q => Room(best, q));
+                    var tries = new List<List<float2>> { points.ToList() };
+                    for (int i = 1; i < points.Count - 1; i++) { var q = points.ToList(); q.RemoveAt(i); tries.Add(q); }
+                    foreach (float wide in new[] { kWide, 450f, floor })
+                        foreach (var q in tries)
+                        {
+                            if (most == straight.Count) break;
+                            m_Wide = math.max(floor, wide);
+                            var l = Fit(q, points, first, last, floor);
+                            int k = straight.Count(x => Room(l, x));
+                            if (l.least >= floor && k > most && Off(l, points, out float2 _) < 150f) { best = l; most = k; }
+                        }
+                    cramped = straight.Where(q => !Room(best, q)).ToList();
+                }
+                radius = best.least; if (best.worst >= 0) bend = best.p[best.worst];
+                off = Off(best, points, out missed);
+                corners = best.p.Skip(1).Take(best.p.Count - 2).ToList();
+                Draw(best, (q, dir, edge) =>
+                {
+                    if (m_At.Count == 0) { m_At.Add(q); m_Along.Add(0f); m_Dir.Add(dir); return; }
+                    float2 from = m_At[m_At.Count - 1], was = m_Dir[m_Dir.Count - 1];
+                    float d = math.distance(from, q);
+                    int k = math.max(1, (int)math.ceil(d / 5f));
+                    float along = Length;
+                    if (d > 0.01f) for (int j = 1; j <= k; j++) { m_At.Add(math.lerp(from, q, j / (float)k)); m_Along.Add(along + d * j / k); m_Dir.Add(math.normalizesafe(math.lerp(was, dir, j / (float)k), dir)); }
+                    if (edge) breaks.Add(Length);
+                });
+            }
+
+            /// <summary>Is there a straight part long enough for an interchange within reach of the place?</summary>
+            private static bool Room(Line l, float2 at)
+            {
+                for (int i = 0; i + 1 < l.p.Count; i++)
+                {
+                    float2 u = l.p[i + 1] - l.p[i]; float d = math.length(u); u /= d;
+                    float from = Cut(l, i), to = d - Cut(l, i + 1);
+                    if (to - from < kStraight) continue;
+                    float2 q = l.p[i] + u * math.clamp(math.dot(at - l.p[i], u), from + kStraight / 2f, to - kStraight / 2f);
+                    if (math.distance(q, at) < 400f) return true;
+                }
+                return false;
+            }
+
+            /// <summary>How much of the legs at a corner its bend takes.</summary>
+            private static float Cut(Line l, int i)
+            {
+                if (i == 0 || i == l.p.Count - 1 || l.r[i] <= 0f) return 0f;
+                float c = math.dot(math.normalize(l.p[i] - l.p[i - 1]), math.normalize(l.p[i + 1] - l.p[i]));
+                return l.r[i] * math.tan(math.acos(math.clamp(c, -1f, 1f)) / 2f);
+            }
+
+            private Line Fit(List<float2> p, IList<float2> points, float2? first, float2? last, float floor)
+            {
+                var best = Lead(p, first, last, floor);
+                while (best.least < floor && p.Count > 2)
+                {
+                    List<float2> next = null; Line line = null; float miss = 0f;
+                    Action<List<float2>> look = q =>
+                    {
+                        var l = Lead(q, first, last, floor);
+                        float o = Off(l, points, out float2 _);
+                        bool ok = l.least >= floor;
+                        if (line == null || ok != line.least >= floor ? line == null || ok : ok ? o < miss : l.least > line.least) { next = q; line = l; miss = o; }
+                    };
+                    for (int i = 1; i < p.Count - 1; i++) { var q = new List<float2>(p); q.RemoveAt(i); look(q); }
+                    for (int i = 1; i < p.Count - 2; i++)
+                    {
+                        // One corner for two: where the legs before and after them meet, or half way.
+                        var q = new List<float2>(p); q.RemoveAt(i + 1); q[i] = (p[i] + p[i + 1]) / 2f; look(q);
+                        float2 u = p[i] - p[i - 1], v = p[i + 2] - p[i + 1], w = p[i + 1] - p[i];
+                        float cross = u.x * v.y - u.y * v.x;
+                        if (math.abs(cross) < 1e-3f * math.length(u) * math.length(v)) continue;
+                        float t = (w.x * v.y - w.y * v.x) / cross;
+                        if (t <= 0f) continue;
+                        q = new List<float2>(q); q[i] = p[i] + u * t; look(q);
+                    }
+                    p = next; best = line;
+                }
+                return best;
+            }
+
+            /// <summary>Places for nodes: at most so far apart, with one where each bend begins and ends.</summary>
+            public float[] Nodes(float most)
+            {
+                var fixedAt = new List<float> { 0f };
+                foreach (float b in breaks) if (b - fixedAt[fixedAt.Count - 1] > 24f && Length - b > 24f) fixedAt.Add(b);
+                fixedAt.Add(Length);
+                var r = new List<float> { 0f };
+                for (int i = 0; i + 1 < fixedAt.Count; i++)
+                {
+                    float d = fixedAt[i + 1] - fixedAt[i];
+                    int k = math.max(1, (int)math.ceil(d / most - 0.01f));
+                    for (int j = 1; j <= k; j++) r.Add(fixedAt[i] + d * j / k);
+                }
+                return r.ToArray();
             }
 
             public float2 At(float s, out float2 dir)
@@ -352,9 +531,7 @@ namespace CityMcp
                 float2 v = m_At[hi] - m_At[lo];
                 float l = m_Along[hi] - m_Along[lo];
                 float2 q = m_At[lo] + v * (l > 0f ? math.saturate((s - m_Along[lo]) / l) : 0f);
-                // The direction over a few metres on both sides, not that of one short step.
-                int i = math.max(0, lo - 1), j = math.min(m_At.Count - 1, hi + 1);
-                dir = math.normalizesafe(m_At[j] - m_At[i], math.normalizesafe(v));
+                dir = math.normalizesafe(math.lerp(m_Dir[lo], m_Dir[hi], l > 0f ? math.saturate((s - m_Along[lo]) / l) : 0f), math.normalizesafe(v));
                 return q;
             }
         }
@@ -395,28 +572,56 @@ namespace CityMcp
         // ---- heights ----
 
         /// <summary>
-        /// Heights for a road at a steady grade. along: the places of its nodes. ground: the land there. low: the road must be at least
-        /// this high at a node, high: at most (float.MinValue and MaxValue: free). It cuts hills and fills dips about equally, no piece is
-        /// steeper than slope, and its two ends are fixed when given. bad: the first node that cannot be as high or low as it must.
+        /// Heights for a highway, as flat as they can be: a straight line from end to end wherever the land allows it, over valleys and water on
+        /// a bridge. It goes up or down only where it would be more than cut under the ground, more than fill above it, or in the way of low and
+        /// high. along: the places of its nodes. ground: the land there, float.NaN over water. low: the road must be at least this high at a
+        /// node, high: at most (float.MinValue and MaxValue: free). No piece is steeper than slope, and the two ends are fixed when given.
+        /// bad: the first node that cannot be as high or low as it must, miss: by how much.
         /// </summary>
-        public static float[] Grade(float[] along, float[] ground, float[] low, float[] high, float slope, float? first, float? last, out int bad)
+        public static float[] Grade(float[] along, float[] ground, float[] low, float[] high, float slope, float? first, float? last, float cut, float fill, out int bad, out float miss)
         {
             int n = along.Length;
+            // The lowest line above all of v, and the highest below, that are nowhere steeper than the slope.
             Func<float[], int, float> up = (v, i) => { float r = float.MinValue; for (int k = 0; k < n; k++) if (v[k] > -1e6f) r = math.max(r, v[k] - slope * math.abs(along[k] - along[i])); return r; };
             Func<float[], int, float> down = (v, i) => { float r = float.MaxValue; for (int k = 0; k < n; k++) if (v[k] < 1e6f) r = math.min(r, v[k] + slope * math.abs(along[k] - along[i])); return r; };
-            var y = new float[n];
+            var least = new float[n]; var most = new float[n]; // what must be
+            var under = new float[n]; var over = new float[n]; // what is wanted
+            for (int i = 0; i < n; i++) { bool dry = !float.IsNaN(ground[i]); under[i] = dry ? ground[i] - cut : float.MinValue; over[i] = dry ? ground[i] + fill : float.MinValue; }
+            bool land = over.Any(v => v > -1e6f);
+            bad = -1; miss = 0f;
             for (int i = 0; i < n; i++)
             {
-                // Each part changes at most as fast as the slope, and so does the larger or smaller of two such parts.
-                y[i] = (up(ground, i) + down(ground, i)) / 2f;
-                y[i] = math.min(y[i], down(high, i));
-                y[i] = math.max(y[i], up(low, i));
-                if (first != null) y[i] = math.clamp(y[i], first.Value - slope * along[i], first.Value + slope * along[i]);
-                if (last != null) y[i] = math.clamp(y[i], last.Value - slope * (along[n - 1] - along[i]), last.Value + slope * (along[n - 1] - along[i]));
+                least[i] = up(low, i); most[i] = down(high, i);
+                if (first != null) { least[i] = math.max(least[i], first.Value - slope * along[i]); most[i] = math.min(most[i], first.Value + slope * along[i]); }
+                if (last != null) { float d = along[n - 1] - along[i]; least[i] = math.max(least[i], last.Value - slope * d); most[i] = math.min(most[i], last.Value + slope * d); }
+                // Where several miss by the same, the one that something really stands at.
+                float lack = least[i] - most[i];
+                if (lack > 0.05f && (lack > miss + 0.01f || lack > miss - 0.01f && (low[i] > least[i] - 0.01f || high[i] < most[i] + 0.01f))) { bad = i; miss = math.max(miss, lack); }
             }
-            bad = -1;
-            for (int i = 0; i < n && bad < 0; i++)
-                if (y[i] < low[i] - 0.05f || y[i] > high[i] + 0.05f || first != null && i == 0 && math.abs(y[i] - first.Value) > 0.05f) bad = i;
+            var a = new float[n]; var b = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                a[i] = math.max(least[i], math.min(most[i], up(under, i)));
+                b[i] = math.max(a[i], math.min(most[i], land ? math.max(up(over, i), least[i]) : float.MaxValue));
+            }
+            var y = new float[n];
+            Func<int, float> near = i => math.clamp(float.IsNaN(ground[i]) ? a[i] : ground[i], a[i], b[i]);
+            y[0] = first ?? near(0); y[n - 1] = last ?? near(n - 1);
+            // The shortest line between a and b: like a thread pulled tight.
+            for (int i = 0; i < n - 1;)
+            {
+                float lo = float.MinValue, hi = float.MaxValue; int atLo = -1, atHi = -1, to = -1; float at = 0f;
+                for (int k = i + 1; k < n && to < 0; k++)
+                {
+                    float d = along[k] - along[i], x = ((k == n - 1 ? y[k] : a[k]) - y[i]) / d, z = ((k == n - 1 ? y[k] : b[k]) - y[i]) / d;
+                    if (x > hi) { to = atHi; at = b[atHi]; }
+                    else if (z < lo) { to = atLo; at = a[atLo]; }
+                    else { if (x > lo) { lo = x; atLo = k; } if (z < hi) { hi = z; atHi = k; } }
+                }
+                if (to < 0) { to = n - 1; at = y[n - 1]; }
+                for (int k = i + 1; k <= to; k++) y[k] = math.lerp(y[i], at, (along[k] - along[i]) / (along[to] - along[i]));
+                i = to;
+            }
             return y;
         }
 

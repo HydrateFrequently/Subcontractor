@@ -124,6 +124,7 @@ namespace CityMcp
             internal int steps, refused;
             /// <summary>Calls that changed the city (writes that were not refused, failed or dry runs).</summary>
             internal int changed;
+            internal string lastRefusal;
             internal long tin, tout, tcached;
             internal string who = "";
             public int Plan => plan.id;
@@ -154,6 +155,18 @@ namespace CityMcp
         public static Func<List<Area>, string> CheckPieces;
         /// <summary>The highway at a piece's places and the open highway ends near it, for its helper (game side), or null.</summary>
         public static Func<Area, object> Highways;
+        /// <summary>Why an interchange piece cannot start yet: the highway it stands on is not there. Null when it can.</summary>
+        public static Func<Area, string> NotYet;
+
+        /// <summary>The places of the interchanges that the job's plan builds after it, for a stretch that must be straight there. Null outside a plan.</summary>
+        public static List<double[]> LaterInterchanges(object job)
+        {
+            lock (s_Lock)
+            {
+                var p = job is Job j ? j.plan : s_Plan != null && s_Plan.state != "ended" && s_Plan.state != "done" && s_Plan.state != "proposed" ? s_Plan : null;
+                return p?.areas.Where(x => x.highway && x.along.Count == 1 && (x.state == "waiting" || x.state == "stopped")).Select(x => x.along[0]).ToList();
+            }
+        }
         /// <summary>Checks a finished area. Problem text, "" when it has to wait (the game is paused), or null when fine.</summary>
         public static Func<Area, IReadOnlyCollection<string>, Task<string>> Verify;
         /// <summary>Builds the main roads (build_road steps). Error text or null.</summary>
@@ -225,6 +238,13 @@ namespace CityMcp
             var j = Find(who);
             if (j == null) return;
             lock (s_Lock) { j.quiet.Restart(); j.steps++; if (refused) j.refused++; if (changed) j.changed++; }
+        }
+
+        /// <summary>The last refusal that a job got, for whoever tries its piece next.</summary>
+        internal static void Refusal(Caller who, string text)
+        {
+            var j = Find(who);
+            if (j != null) lock (s_Lock) j.lastRefusal = Cut(text, 500);
         }
 
         /// <summary>A tool's answer shows that something was done: not refused, and at least one part of it worked.</summary>
@@ -455,7 +475,7 @@ namespace CityMcp
                 }
                 else if (p.over) { int more = More(p); p.approved = p.spent + more; p.over = false; Chat.Note($"Approved {more} more: up to {p.approved} in city money for this plan.", "cost"); }
                 // Areas that waited for the player go again.
-                foreach (var a in p.areas) if (a.state == "stopped") { a.state = "waiting"; a.retries = 0; a.note = null; }
+                foreach (var a in p.areas) if (a.state == "stopped") { a.state = "waiting"; a.retries = 0; a.note = null; a.emptyAgain = false; }
                 foreach (var a in p.areas) if (a.state == "waiting") a.retries = 0;
                 p.all = all;
                 p.started = false;
@@ -655,6 +675,9 @@ namespace CityMcp
                 {
                     var a = j.area;
                     if (a == null) { Chat.SendJob(j.id, "Mending the main roads", MendRoads(p, j.problem), true, 0); continue; }
+                    string wait = null;
+                    try { if (a.highway && a.along.Count == 1) wait = NotYet?.Invoke(a); } catch (Exception e) { Mod.log.Warn("plan highway: " + e.Message); }
+                    if (wait != null) { JobEnded(j.id, "error: " + wait); continue; }
                     string text = Brief(p, a); // outside the lock: the contents come from the main thread
                     if (j.planner) Chat.SendJob(j.id, $"{(a.highway ? "Highway piece" : "Area")} {a.n}: mending", $"[From the mod, not the player:] {(a.highway ? "Highway piece" : "Area")} {a.n} of the plan ({a.purpose}) did not pass the mod's check: {j.problem}\nMend {(a.highway ? "it" : "it inside the area")}, then end your reply in one line.\n" + text, true, a.n);
                     else Chat.SendJob(j.id, $"{(a.highway ? "Highway piece" : "Area")} {a.n}: {a.purpose}", text, false, a.n);
@@ -798,8 +821,8 @@ namespace CityMcp
             }
             if (there != null) job["there_now"] = JToken.FromObject(there);
             return "[You build one piece of a bigger highway plan: one interchange or one stretch. Only this piece is yours. The pieces before it are built and checked, the ones after it are built later, so leave the ends for them open. "
-                + "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. If it is refused, follow its reason, or move along the highway. "
-                + (Mod.Diagnostics ? "A stretch: one call of build_highway with the open ends it starts and ends at (both carriageways) and a few points. " : "A stretch: build_road with a one-way highway for each direction, from open end to open end by id, with smooth on the points. Traffic runs from the first point to the last. ")
+                + "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. It looks along the highway for a good spot by itself. If it is refused, follow its reason. "
+                + (Mod.Diagnostics ? "A stretch: one call of build_highway with the open ends it starts and ends at (both carriageways) and its few points, not as a dry run. The mod makes the bends, the heights and straight parts for the interchanges of later pieces; do not work them out. " : "A stretch: build_road with a one-way highway for each direction, from open end to open end by id, with smooth on the points. Traffic runs from the first point to the last. ")
                 + "No weaving where it can be avoided. Every road that crosses the highway goes over or under it. The mod checks that no highway ends stop short of each other and no traffic runs head-on. "
                 + "Do not look around more than you need. End your reply in one line.]\n"
                 + job.ToString(Formatting.None);
@@ -891,8 +914,12 @@ namespace CityMcp
                             a.state = "waiting";
                             a.note += ": it tries again";
                             if (j.planner) a.mend = j.problem;
+                            // Another light model would run into the same thing (R's network run): a highway piece goes to the planner's model, with the reason.
+                            else if (a.highway) { a.mend = "nothing was built. " + (j.lastRefusal != null ? "The last refusal: " + j.lastRefusal : "The helper did not try, or only did a dry run."); a.note = "its helper changed nothing: the planner's model tries"; }
                         }
-                        else { a.state = "failed"; a.finished = ++s_Finished; if (a.highway) p.held = true; }
+                        // stopped, not failed: Continue tries this piece again before the ones that need it.
+                        else if (a.highway) { a.state = "stopped"; a.finished = ++s_Finished; p.held = true; if (j.lastRefusal != null) a.note = Cut("nothing was built: " + j.lastRefusal, 300); }
+                        else { a.state = "failed"; a.finished = ++s_Finished; }
                         if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: area {a.n}: {a.note}");
                         Schedule(p);
                     }

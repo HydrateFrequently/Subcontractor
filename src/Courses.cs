@@ -45,8 +45,9 @@ namespace CityMcp
                 // The game lets a road follow the ground between its ends. A start at or over the elevation limit makes the line between the
                 // ends the lowest it may go, an end at or under minus the limit makes it the highest (CourseSplitSystem.CourseHeightData).
                 // Both together keep it exactly on that line. The game then works out the real elevation from the ground (CalculateElevation).
+                // SubElevation is what the game's road tool sets: without it the new roads cost nothing (GenerateEdgesSystem, CostSystem; R's run on 2026-12-24).
                 var def = cb.CreateEntity();
-                cb.AddComponent(def, new CreationDefinition { m_Prefab = c.prefab, m_RandomSeed = random.NextInt() });
+                cb.AddComponent(def, new CreationDefinition { m_Prefab = c.prefab, m_RandomSeed = random.NextInt(), m_Flags = op.free ? 0 : CreationFlags.SubElevation });
                 cb.AddComponent(def, default(Updated));
                 cb.AddComponent(def, new NetCourse
                 {
@@ -92,6 +93,33 @@ namespace CityMcp
             return best;
         }
 
+        /// <summary>
+        /// After a build: how far the nodes are from the heights that were asked for, in metres, from the game's own nodes. lost: ends without a node.
+        /// </summary>
+        public static async System.Threading.Tasks.Task<(float off, int lost)> Reached(List<Course> built)
+        {
+            int start = await MainThreadSystem.City(() => UnityEngine.Time.frameCount);
+            for (int i = 0; i < 40; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(50);
+                if (await MainThreadSystem.City(() => UnityEngine.Time.frameCount - start >= 3)) break;
+            }
+            return await MainThreadSystem.City(() =>
+            {
+                float off = 0f; int lost = 0;
+                foreach (var c in built)
+                    foreach (var p in new[] { c.curve.a, c.curve.d })
+                    {
+                        var n = NodeAt(p, 18f);
+                        var at = n == Entity.Null ? default : EM.GetComponentData<Node>(n).m_Position;
+                        if (n == Entity.Null || math.distance(at.xz, p.xz) > 3f) { lost++; continue; }
+                        off = math.max(off, math.abs(at.y - p.y));
+                        if (Mod.Diagnostics) Mod.log.Info($"height at {p.x:0},{p.z:0} ({Fmt.Id(n)}): asked {p.y:0.00}, now {at.y:0.00}");
+                    }
+                return (off, lost);
+            });
+        }
+
         /// <summary>A road as it is now, so that it can be built again.</summary>
         public static Course Of(Entity e) => new Course
         {
@@ -105,7 +133,7 @@ namespace CityMcp
         /// <summary>The op that builds removed roads again, joined to what is left at their ends.</summary>
         public static BuildOp Again(List<Course> old) => new BuildOp
         {
-            kind = OpKind.Courses, brief = true,
+            kind = OpKind.Courses, brief = true, free = true,
             prepare = op => op.courses = old.Select(c => new Course { prefab = c.prefab, curve = c.curve, upgrades = c.upgrades, elevation = c.elevation, from = NodeAt(c.curve.a), to = NodeAt(c.curve.d) }).ToList()
         };
     }
@@ -119,9 +147,12 @@ namespace CityMcp
         public int lanes;
         public float width, slope, above, below;
 
+        private static readonly Dictionary<Entity, RoadKind> s_Known = new Dictionary<Entity, RoadKind>();
+
         public static RoadKind Of(Entity prefab)
         {
             var em = City.EM;
+            if (s_Known.TryGetValue(prefab, out var known) && known.name == City.PrefabName(prefab)) return known;
             var k = new RoadKind { entity = prefab, name = City.PrefabName(prefab), road = em.HasComponent<RoadData>(prefab), width = 8f, slope = 0.1f, above = 5f, below = -1f };
             if (k.road)
             {
@@ -135,9 +166,23 @@ namespace CityMcp
                 k.width = g.m_DefaultWidth; k.slope = g.m_MaxSlopeSteepness;
                 k.above = math.max(g.m_DefaultHeightRange.max, g.m_ElevatedHeightRange.max); k.below = math.min(g.m_DefaultHeightRange.min, g.m_ElevatedHeightRange.min);
             }
-            if (em.HasBuffer<DefaultNetLane>(prefab))
-                foreach (var l in em.GetBuffer<DefaultNetLane>(prefab, true))
-                    if ((l.m_Flags & LaneFlags.Road) != 0 && (l.m_Flags & LaneFlags.Master) == 0) k.lanes++;
+            // Roads have no DefaultNetLane (it read as 0 lanes for every road in the game, 2026-12-24), so the lanes are counted in their parts.
+            if (em.HasBuffer<NetGeometrySection>(prefab))
+            {
+                var sys = AgentToolSystem.Instance;
+                using (var parts = new NativeList<NetCompositionPiece>(32, Allocator.Temp))
+                {
+                    NetCompositionHelpers.GetCompositionPieces(parts, em.GetBuffer<NetGeometrySection>(prefab, true).AsNativeArray(), default, sys.GetBufferLookup<NetSubSection>(true), sys.GetBufferLookup<NetSectionPiece>(true));
+                    foreach (var p in parts.AsArray())
+                        if (em.HasBuffer<NetPieceLane>(p.m_Piece))
+                            foreach (var l in em.GetBuffer<NetPieceLane>(p.m_Piece, true))
+                            {
+                                var f = l.m_ExtraFlags | (em.HasComponent<NetLaneData>(l.m_Lane) ? em.GetComponentData<NetLaneData>(l.m_Lane).m_Flags : 0);
+                                if ((f & LaneFlags.Road) != 0 && (f & (LaneFlags.Master | LaneFlags.BicyclesOnly)) == 0) k.lanes++;
+                            }
+                }
+            }
+            s_Known[prefab] = k;
             return k;
         }
     }
@@ -234,6 +279,25 @@ namespace CityMcp
             }
             cut.why = "the highway is cut into too many pieces here";
             return cut;
+        }
+
+        /// <summary>The highway so many metres further along (or back, when negative), or null when it ends or branches before that.</summary>
+        public Mainline Shifted(float by)
+        {
+            var e = mine.edge; float t = mine.t; bool up = by > 0f; float left = math.abs(by);
+            for (int guard = 0; guard < 60; guard++)
+            {
+                var c = CurveOf(e); float length = MathUtils.Length(c.xz), here = (up ? 1f - t : t) * length;
+                if (left <= here) { t += (up ? 1f : -1f) * left / math.max(1f, length); try { return Find(Fmt.Id(e), math.saturate(t)); } catch (ToolError) { return null; } }
+                left -= here;
+                var node = up ? EM.GetComponentData<Edge>(e).m_End : EM.GetComponentData<Edge>(e).m_Start;
+                var next = Courses.Ends(node);
+                if (next.Count != 2) return null;
+                e = next[0] == e ? next[1] : next[0];
+                if (EM.HasComponent<Owner>(e) || !RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab).highway) return null;
+                up = EM.GetComponentData<Edge>(e).m_Start == node; t = up ? 0f : 1f;
+            }
+            return null;
         }
 
         /// <summary>The height of a carriageway so far along a direction, or null when it does not reach so far.</summary>
