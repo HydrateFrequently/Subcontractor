@@ -31,7 +31,7 @@ namespace CityMcp
         private static readonly Dictionary<string, Tool> s_Tools = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToDictionary(t => t.name);
 
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
-        public static Action<string, JObject, JObject, long> Called;
+        public static Action<string, JObject, JObject, long, string> Called; // tool, args, answer, ms, the job of a split build or null
 
         internal const string Instructions =
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
@@ -101,7 +101,7 @@ namespace CityMcp
         }
 
         /// <summary>The tools in the form of the Claude API.</summary>
-        internal static JArray ApiTools() => new JArray(s_Tools.Values.Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
+        internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
 
         /// <summary>Runs a tool by name and reports it to the job log.</summary>
         internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null)
@@ -109,7 +109,7 @@ namespace CityMcp
             if (!s_Tools.TryGetValue(name, out var tool)) return new JObject { ["content"] = new JArray(Text("unknown tool")), ["isError"] = true };
             var age = System.Diagnostics.Stopwatch.StartNew();
             var answer = Call(tool, args, work, gone, who);
-            Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds);
+            Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds, who?.job);
             Plans.Tool(answer["isError"] != null, who);
             return answer;
         }
@@ -168,9 +168,10 @@ namespace CityMcp
                 while (result == null && !((IAsyncResult)task).AsyncWaitHandle.WaitOne(250))
                 {
                     if (gone()) cancel.Cancel();
-                    else if (tool.queued && age.ElapsedMilliseconds >= Jobs.Patience && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work)) != null)
+                    else if (tool.queued && age.ElapsedMilliseconds >= Jobs.Patience && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job)) != null)
                     {
                         kept = true;
+                        job?.Kept(task); // its area is checked when this work has finished
                         task.ContinueWith(t => { var seen = t.Exception; cancel.Dispose(); }, TaskScheduler.Default);
                     }
                 }

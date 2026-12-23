@@ -140,7 +140,7 @@ try:
     ok("unknown path is 404", post("{}", path="/x")[0] == 404)
     s, r = rpc("initialize", {"protocolVersion": "2025-06-18"}); ok("initialize", s == 200 and r["result"]["protocolVersion"] == "2025-06-18")
     ok("notification is 202", post({"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
-    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 22 and "propose_plan" not in [t["name"] for t in tl])
+    tl = rpc("tools/list")[1]["result"]["tools"]; ok("tools/list", len(tl) == 25 and "propose_plan" not in [t["name"] for t in tl])
     ok("tools/list: Claude Code keeps the common tools loaded", all(t["_meta"] == {"anthropic/alwaysLoad": True} for t in tl), [t.get("_meta") for t in tl])
     ok("call, nulls dropped", json.loads(rpc("tools/call", {"name": "get_city"})[1]["result"]["content"][0]["text"]) == {"name": "Testville", "population": 1234})
     ok("expected error text", rpc("tools/call", {"name": "fail"})[1]["result"] == {"content": [{"type": "text", "text": "expected failure"}], "isError": True})
@@ -240,6 +240,10 @@ try:
     ok("done ends the tools of that session only", b1[0][1]["result"].get("isError") is True and "isError" not in b2[0][1]["result"])
     # building work that takes long goes on after the answer
     def tool(g, name, job=None, **a):
+        if name == "propose_plan" and not a.pop("nocost", False):  # the estimates are needed; most tests give the default
+            for x in a.get("areas") or []:
+                if isinstance(x, dict) and "cost" not in x: x["cost"] = 100
+            if a.get("main_roads") and "main_roads_cost" not in a: a["main_roads_cost"] = 100
         r = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a, **({"_meta": {"subcontractor/job": job}} if job else {})}}, {"Authorization": "Bearer " + g.token})[1]["result"]; v = r["content"][0]["text"]
         try: v = json.loads(v)
         except ValueError: pass
@@ -344,7 +348,7 @@ try:
     g.event("tool", "build grid: 4 streets", job=J)
     s = cmd("show"); ok("the area shows as working with what its helper does, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "working" and "build grid" in s["plan"]["areas"][0]["action"] and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
     g.event("jobend", job=J, how="done"); s = until(lambda s: s["plan"]["state"] == "paused")
-    e, r = tool(g, "query_area", J); ok("a late call of the ended job counts for no area", not e and r["area"] == 0, r)
+    e, r = tool(g, "query_area", J); ok("a late call of the ended job is refused, also once the plan is paused", e and "has ended" in r, r)
     ok("Build next stops after one area that passed the check", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "removed"] and not s["busy"], s["plan"])
     cmd("plan checkfail"); cmd("plan all"); m = g.call("/chat/next"); ok("Build all goes on with area 2", m.get("area") == 2 and m.get("helper") is True, m); g.event("jobend", job=m["job"], how="done")
     m2 = g.call("/chat/next"); ok("a failed check goes once to the planner's model, as a job of its own", m2.get("helper") is False and m2.get("area") == 2 and "stops 5 m" in m2.get("text", "") and m2.get("model") == "sonnet" and m2.get("job") not in (None, m["job"]), m2); g.event("jobend", job=m2["job"], how="done")
@@ -405,12 +409,15 @@ try:
     ts = [threading.Thread(target=lambda a=a: res.__setitem__(a, tool(g, "build_grid", jobs[a], id=f"{a}:big", cost=left // 2 + 50, wait=random.randint(0, 5)))) for a in (1, 3)]
     [t.start() for t in ts]; [t.join(10) for t in ts]
     s = cmd("show"); ok("two helpers at once cannot spend past the plan's approved cost together", sum(not e for e, _ in res.values()) == 1 and s["plan"]["spent"] <= 1600 and any("approved city cost" in str(r) for e, r in res.values() if e), (res, s["plan"]["spent"]))
-    e, r = tool(g, "build_grid", jobs[1], id="1:after", cost=0); ok("then helpers build nothing more", e and "used up" in r, r)
+    lost = next((k for k, (e, _) in res.items() if e), 3); won = 4 - lost  # whichever came second was refused
+    e, r = tool(g, "build_grid", jobs[lost], id="late:after", cost=0); ok("then helpers build nothing more", e and "used up" in r, r)
     g.event("jobend", job=jobs[1], how="done"); g.event("jobend", job=jobs[3], how="done")
-    s = until(lambda s: s["plan"]["state"] == "paused"); ok("when they have ended, the plan pauses for the player's approval, and area 2 did not start", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting", "done", "stopped"] and "Continue approves more" in s["plan"]["note"] and not s["busy"], s["plan"])
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("when they have ended, the plan pauses for the player's approval; the area refused for cost waits, and area 2 did not start", [a["state"] for a in s["plan"]["areas"]] == [("done" if k == won else "waiting") for k in (1, 2, 3)] + ["stopped"] and "cost ran out" in s["plan"]["areas"][lost - 1]["note"] and "Continue approves 1000 more" in s["plan"]["note"] and not s["busy"], s["plan"])
+    first, then = min(lost, 2), max(lost, 2)  # the area that ran out of money and area 2 touch: the lower number first
     cmd("plan all"); ms = nexts(2); areas = sorted(m.get("area") for m in ms); jobs = {m.get("area"): m.get("job") for m in ms}
-    ok("Continue approves more and fills in: area 2 beside the finished ones, and stopped area 4 again", areas == [2, 4] and cmd("show")["plan"]["approved"] > 1600, ms)
-    e, r = tool(g, "build_grid", jobs[2], id="2:x"); g.event("jobend", job=jobs[2], how="done"); g.event("jobend", job=jobs[4], how="done")
+    ok("Continue approves more, says how much, in number order: the first waiting area and stopped area 4, while the area beside it waits", areas == sorted([first, 4]) and cmd("show")["plan"]["approved"] > 1600 and any("Approved 1000 more" in x["text"] for x in cmd("show")["messages"][-4:]), ms)
+    e0, _ = tool(g, "build_grid", jobs[first], id=f"{first}:x"); g.event("jobend", job=jobs[first], how="done"); m3 = g.call("/chat/next")
+    ok("then the other fills in beside the finished ones", m3.get("area") == then, m3); e, r = tool(g, "build_grid", m3["job"], id=f"{then}:x"); e = e or e0; g.event("jobend", job=m3["job"], how="done"); g.event("jobend", job=jobs[4], how="done")
     s = until(lambda s: s["plan"]["state"] == "done"); ok("then the plan is built", not e and [a["state"] for a in s["plan"]["areas"]] == ["done"] * 4 and not s["busy"], s["plan"])
     # undo per area, also when areas were built in between each other
     before = cmd("show")["laid"].split(","); cmd("plan undo 1"); s = until(lambda s: s["plan"]["areas"][0]["state"] == "undone"); after = s["laid"].split(",")
@@ -454,8 +461,87 @@ try:
     tool(g, "propose_plan", summary="gone", areas=[four[0], four[2]]); cmd("plan all"); ms = nexts(2); jobs = [m.get("job") for m in ms]
     cmd("drop"); s = cmd("show"); ok("when the app disconnects, the plan ends and finished areas stay", s["plan"] is None and "disconnected" in s["messages"][-1]["text"], s["messages"][-1])
     g = link(); AUTH["Authorization"] = "Bearer " + g.token; g.event("who", "app")
-    ok("and the old job ids count for no area, also after the app connects again", all(tool(g, "query_area", j)[1]["area"] == 0 for j in jobs))
+    ok("and the old job ids are refused, also after the app connects again", all(tool(g, "build_grid", j, id="old")[0] for j in jobs) and "old" not in cmd("show")["laid"])
     ok("nothing of these left a plan", cmd("show")["plan"] is None)
+    # ---- the review of 2026-12-23: one test for each finding
+    A = lambda k, **m: dict({"outline": sq(k * 600, 0), "purpose": "p%d" % k, "brief": "b", "cost": 100}, **m)
+    def laid(): return cmd("show")["laid"].split(",")
+    # 1: main roads that fail are not taken as built; the planner mends them before any area starts
+    cmd("plan realroads"); tool(g, "propose_plan", summary="r", main_roads=[{"what": "a1", "points": [], "fail": True}, {"what": "b1", "points": []}], main_roads_cost=100, areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next")
+    ok("review 1: a main road that fails goes to the planner's model before any area, and the roads after it are not built", m.get("helper") is False and m.get("area") == 0 and "blocked" in m.get("text", "") and "main roads built: 0 of 2" in m.get("text", "") and "road:b1" not in laid(), m)
+    g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next"); ok("review 1: after the mending, the areas start", m.get("helper") is True and m.get("area") == 1, m); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    tool(g, "propose_plan", summary="r", main_roads=[{"what": "c1", "points": [], "bad": True}], main_roads_cost=100, areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next")
+    ok("review 1: a main road that answers ok=false counts as failed too", m.get("helper") is False and "OverlapExisting" in m.get("text", ""), m)
+    g.event("jobend", job=m["job"], how="error: it broke"); s = until(lambda s: s["plan"]["state"] == "paused")
+    ok("review 1: when mending fails, the plan pauses with the reason and no area starts", "could not be mended: it broke" in s["plan"]["note"] and s["plan"]["areas"][0]["state"] == "waiting" and s["plan"]["running"] == 0, s["plan"])
+    cmd("plan all"); m = g.call("/chat/next"); ok("review 1: Continue tries the mending again", m.get("helper") is False and m.get("area") == 0, m); g.event("jobend", job=m["job"], how="stopped"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end")
+    # 2: Stop and the time limit end the main roads between roads
+    tool(g, "propose_plan", summary="r", main_roads=[{"what": "s%d" % k, "points": [], "wait": 300} for k in range(8)], main_roads_cost=100, areas=[A(0)]); cmd("plan all"); time.sleep(0.5); cmd("stop")
+    s = until(lambda s: s["plan"]["state"] == "paused"); nr = sum(x.startswith("road:s") for x in s["laid"].split(","))
+    ok("review 2: Stop ends the main roads: at most the road under way is finished", nr <= 2 and "Stopped" in s["plan"]["note"] and not s["busy"], (nr, s["plan"])); g.call("/chat/next")
+    cmd("plan all"); m = g.call("/chat/next"); ok("review 2: Continue lets the planner's model finish the main roads", m.get("helper") is False and "Stopped" in m.get("text", ""), m); g.event("jobend", job=m["job"], how="stopped"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end")
+    cmd("plan roadtime 0.6"); tool(g, "propose_plan", summary="r", main_roads=[{"what": "t%d" % k, "points": [], "wait": 400} for k in range(5)], main_roads_cost=100, areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next")
+    ok("review 2: the main roads have a time limit, also while a build waits", m.get("helper") is False and "took longer than" in m.get("text", "") and sum(x.startswith("road:t") for x in laid()) <= 2, m); g.event("jobend", job=m["job"], how="stopped"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end"); cmd("plan roadtime 600")
+    # 4: every spending of the plan goes through its limit, and estimates are needed
+    tool(g, "propose_plan", summary="r", main_roads=[{"what": "x%d" % k, "points": [], "cost": 100000} for k in range(5)], main_roads_cost=500, areas=[A(0, cost=1000)]); cmd("plan all"); s = until(lambda s: s["plan"]["state"] == "paused")
+    ok("review 4: main roads cannot spend past the approved cost", s["plan"]["spent"] <= 1500 and "Continue approves" in s["plan"]["note"] and not any(x.startswith("road:x") for x in s["laid"].split(",")), s["plan"]); cmd("plan end")
+    cmd("plan roadsfail"); tool(g, "propose_plan", summary="r", main_roads=[{"points": []}], main_roads_cost=500, areas=[A(0, cost=500)]); cmd("plan all"); m = g.call("/chat/next")
+    e, r = tool(g, "build_grid", m["job"], id="mr", cost=9000000); ok("review 4: mending the main roads cannot spend past it either", e and "would be passed" in r and "mr" not in laid(), r); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end"); cmd("plan roadsok")
+    e, r = tool(g, "propose_plan", summary="r", areas=[{"outline": sq(0, 0), "purpose": "a", "brief": "b"}], nocost=True); ok("review 4: an area without an estimate is refused", e and "cost is needed" in r and cmd("show")["plan"] is None, r)
+    e, r = tool(g, "propose_plan", summary="r", main_roads=[{"points": []}], areas=[A(0)], nocost=True); ok("review 4: main roads without an estimate are refused", e and "main_roads_cost is needed" in r, r)
+    tool(g, "propose_plan", summary="r", areas=[A(0, cost=0)]); cmd("plan all"); m = g.call("/chat/next"); e, r = tool(g, "build_grid", m["job"], id="z0", cost=0); e2, r2 = tool(g, "build_grid", m["job"], id="z1", cost=1)
+    ok("review 4: an estimate of 0 allows what costs nothing, such as zoning, and nothing more", not e and e2 and "would be passed" in r2, (r, r2)); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end")
+    # 3: an area that was refused for cost, also in its mending, waits and Continue starts it again
+    cmd("plan checkfail"); tool(g, "propose_plan", summary="r", areas=[A(0, cost=500), A(1, cost=500)]); cmd("plan all"); ms = {m["area"]: m["job"] for m in nexts(2)}
+    tool(g, "build_grid", ms[1], id="o1", cost=900); g.event("jobend", job=ms[1], how="done"); m = g.call("/chat/next"); ok("review 3: a failed check waits for mending", m.get("helper") is False and m.get("area") == 1, m)
+    e, r = tool(g, "build_grid", m["job"], id="o3", cost=200); g.event("jobend", job=m["job"], how="done"); e2, r2 = tool(g, "build_grid", ms[2], id="o2", cost=10); g.event("jobend", job=ms[2], how="done")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("review 3: areas that ran out of money, also a mending, wait rather than count as done", e and e2 and [a["state"] for a in s["plan"]["areas"]] == ["waiting", "waiting"] and all("cost ran out" in a["note"] for a in s["plan"]["areas"]), s["plan"])
+    cmd("plan checkok"); cmd("plan all"); ms2 = nexts(2); ok("review 3: Continue mends area 1 again and starts area 2 again", sorted((m["area"], m["helper"]) for m in ms2) == [(1, False), (2, True)], ms2)
+    for m in ms2: g.event("jobend", job=m["job"], how="done")
+    until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    # 5: the Claude plan's limit pauses the plan at once
+    tool(g, "propose_plan", summary="r", areas=[A(0), A(1), A(2)]); cmd("plan all"); ms = nexts(3)
+    g.event("jobend", job=ms[0]["job"], how="error: You've hit your session limit · resets 5pm", limit=True); stops = nexts(2)
+    ok("review 5: the others are stopped at once", sorted(x.get("job") for x in stops) == sorted(m["job"] for m in ms[1:]) and all(x.get("type") == "stop" for x in stops), stops)
+    for m in ms[1:]: g.event("jobend", job=m["job"], how="stopped")
+    s = until(lambda s: s["plan"]["state"] == "paused"); ok("review 5: the plan pauses with the reason and the reset time, and the areas wait rather than need you", "usage limit" in s["plan"]["note"] and "resets 5pm" in s["plan"]["note"] and [a["state"] for a in s["plan"]["areas"]] == ["waiting"] * 3, s["plan"])
+    cmd("plan all"); ms = nexts(3); ok("review 5: Continue starts them again", sorted(m["area"] for m in ms) == [1, 2, 3], ms)
+    for m in ms: g.event("jobend", job=m["job"], how="done")
+    until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    ok("review 5: the app tells the plan's limit from a busy service", all(b.LIMIT.search(t) and not b.BUSY.search(t) for t in ("You've hit your session limit · resets 5pm", "You've hit your limit · resets 5pm", "You've hit your usage limit", "You're out of extra usage")) and b.BUSY.search("API Error: Repeated 529 Overloaded errors") and not b.LIMIT.search("API Error: Repeated 529 Overloaded errors"))
+    # 6: Build next with a busy service tries again
+    cmd("plan retry 0.3"); tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan next"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="error: 529 Overloaded", retry=True)
+    m2 = g.call("/chat/next"); s = cmd("show"); ok("review 6: Build next tries the area again after the wait, and the plan keeps running meanwhile", m2.get("area") == 1 and m2.get("job") != m["job"] and s["plan"]["state"] == "building", (m2, s["plan"]))
+    g.event("jobend", job=m2["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "paused"); ok("review 6: then it stops after that one area", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting"], s["plan"]); cmd("plan end"); cmd("plan retry 30")
+    # 7: the demolition list and the tools hold for mending jobs too; helpers keep the main roads
+    cmd("plan checkfail"); tool(g, "propose_plan", summary="r", areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next")
+    e1, r1 = tool(g, "bulldoze", m["job"], ids=["5:1"]); e2, r2 = tool(g, "paint", m["job"]); e3, r3 = tool(g, "replace_road", m["job"], ids=["5:1"])
+    ok("review 7: a mending job demolishes and changes only what the plan built or lists, with the building tools only", e1 and "demolition list" in r1 and e2 and "not for the jobs" in r2 and e3 and "demolition list" in r3, (r1, r2, r3)); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "paused"); cmd("plan end"); cmd("plan checkok")
+    cmd("plan realroads"); tool(g, "propose_plan", summary="r", main_roads=[{"what": "m1", "points": []}], main_roads_cost=100, areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next")
+    e, r = tool(g, "bulldoze", m["job"], ids=["road:m1"]); ok("review 7: helpers do not demolish the plan's main roads", e and "main roads" in r, r)
+    e, r = tool(g, "do_steps", m["job"], steps=[{"tool": "replace_road", "args": {"ids": ["5:1"], "prefab": "x"}}]); e2, r2 = tool(g, "do_steps", m["job"], steps=[{"tool": "replace_road", "args": {"ids": ["road:m1"], "prefab": "x"}}])
+    ok("review 7, its sibling: do_steps cannot carry a road change around the demolition list or the main roads", e and "demolition list" in r and e2 and "main roads" in r2, (r, r2)); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    # 8: a job id that does not run gets nothing, whatever the plan's state
+    tool(g, "propose_plan", summary="r", areas=[A(0, cost=5)]); cmd("plan all"); m = g.call("/chat/next"); J = m["job"]; cmd("stop"); g.call("/chat/next"); g.event("jobend", job=J, how="stopped"); until(lambda s: s["plan"]["state"] == "paused")
+    late = [tool(g, "paint", J), tool(g, "bulldoze", J, ids=["5:1"]), tool(g, "build_grid", J, id="late", cost=999999), tool(g, "get_city", J)]
+    ok("review 8: after Stop, the stopped job's id gets nothing", all(e and "has ended" in r for e, r in late) and "late" not in laid(), late); cmd("plan end")
+    # 11: mending waits for a place among the chosen number of helpers
+    cmd("helper 1"); cmd("plan checkslow"); tool(g, "propose_plan", summary="r", areas=[A(0), A(1), A(2)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); m2 = g.call("/chat/next"); time.sleep(3)
+    s = cmd("show"); ok("review 11: with 1 chosen, a mending waits while a helper runs", s["plan"]["running"] == 1 and s["plan"]["areas"][0]["note"] == "to be mended", s["plan"])
+    g.event("jobend", job=m2["job"], how="stopped"); m3 = g.call("/chat/next"); ok("review 11: then the mending goes first", m3.get("helper") is False and m3.get("area") == 1, m3)
+    cmd("stop"); g.call("/chat/next"); g.event("jobend", job=m3["job"], how="stopped"); until(lambda s: s["plan"]["state"] == "paused", 15); cmd("plan end"); cmd("plan checkok"); cmd("helper 3")
+    # 12 and 13: work left queued belongs to its job, and finishes before the area is checked
+    tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan all"); ms = {m["area"]: m["job"] for m in nexts(2)}
+    e, r = tool(g, "build_shape", ms[1], id="queued", cost=1, wait=1500); ok("review 12: a long build answers pending", not e and r.get("pending") is True, r)
+    e2, r2 = tool(g, "wait_for_work", ms[2], work_id=r.get("work_id")); ok("review 13: another helper cannot take its result", e2 and "No open work" in r2, r2)
+    g.event("jobend", job=ms[1], how="done"); time.sleep(0.3); ok("review 12: the area is checked only when it has finished", cmd("show")["plan"]["areas"][0]["state"] == "checking")
+    s = until(lambda s: s["plan"]["areas"][0]["state"] == "done"); ok("review 12: the queued build was made, and the area is done", "queued" in s["laid"], s["plan"])
+    g.event("jobend", job=ms[2], how="done"); until(lambda s: s["plan"]["state"] == "done"); cmd("plan end")
+    # 14, 15, 16
+    cmd("plan apitools"); ok("review 14: agents with an API key or a local model are not offered propose_plan", "propose_plan" not in cmd("show")["read"]["tools"])
+    tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan next"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); until(lambda s: s["plan"]["state"] == "paused")
+    e, r = tool(g, "propose_plan", summary="new", areas=[A(3)]); ok("review 15: a new plan does not replace a partly built one without the player", e and "End" in r and cmd("show")["plan"]["areas"][0]["state"] == "done", r); cmd("plan end")
+    e, r = tool(g, "propose_plan", summary="r", areas=[A(0, cost=2000000000), A(1, cost=2000000000)]); ok("review 16: huge estimates are refused, and the window still updates", e and "100000000" in r and cmd("show")["plan"] is None, r)
     cmd("plan roadsok"); cmd("plan parts")
     e, r = tool(g, "propose_plan", summary="p", areas=[{"parts": [3], "purpose": "shops", "brief": "a street"}, {"parts": [1, 2], "purpose": "homes", "brief": "a grid"}]); p = cmd("show")["plan"]
     ok("areas named by the selection's parts keep the parts' numbers; joined parts take the lowest", not e and [(a["n"], a["purpose"]) for a in p["areas"]] == [(3, "shops"), (1, "homes")], (r, p))
@@ -570,7 +656,7 @@ assert sys.stdin.read() == ""
         cmd("clear"); cmd("send three"); s = until(lambda s: not s["busy"]); ok("clear starts fresh", "|-|" in s["messages"][-1]["text"], s["messages"][-1]["text"])
         cmd("send planner"); until(lambda s: not s["busy"]); cmd("helper haiku"); cmd("plan city one"); cmd("plan roadsok")
         n0 = len([x for x in cmd("show")["messages"] if x["role"] == "agent"])
-        cmd("propose " + json.dumps({"summary": "s", "areas": [{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid"}, {"outline": [[600, 0], [900, 0], [900, 300]], "purpose": "shops", "brief": "a street"}]})); e = cmd("show")["plan"] is None; cmd("plan all")
+        cmd("propose " + json.dumps({"summary": "s", "areas": [{"outline": [[0, 0], [300, 0], [300, 300]], "purpose": "homes", "brief": "a grid", "cost": 10}, {"outline": [[600, 0], [900, 0], [900, 300]], "purpose": "shops", "brief": "a street", "cost": 10}]})); e = cmd("show")["plan"] is None; cmd("plan all")
         s = until(lambda s: (s.get("plan") or {}).get("state") == "done", 20); m = [x["text"] for x in s["messages"] if x["role"] == "agent"]
         a1, a2 = [json.loads((d / f"area{k}").read_text()) if (d / f"area{k}").exists() else [0, 0, 0] for k in (1, 2)]
         ok("bridge: two areas run at once, each in a fresh conversation with the helpers' model and Medium effort, and each call counts for its own area", not e and a1[0] == 1 and a2[0] == 2 and a1[1] < a2[2] and a2[1] < a1[2] and (d / "asked").read_text().split("\n")[-3:-1] == ["haiku", "haiku"] and json.loads((d / "toolsarg").read_text())[3] == "medium", (s.get("plan"), a1, a2, (d / "asked").read_text()[-40:]))
@@ -702,6 +788,28 @@ assert sys.stdin.read() == ""
        == ("build road (dry run): Small Road, 3 points, x 1.5", "a - failed: no room", "a - failed: Overlap", None, "move node (dry run): 123:1, x 10, z 20"))
     # tokens and plan limits as Claude Code 2.1.353 sends them (seen 2026-12-20 with claude -p --output-format stream-json --verbose)
     seen = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1798196400, "rateLimitType": "seven_day", "utilization": 0.92, "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False, "surpassedThreshold": 0.75, "unifiedWindows": {"five_hour": {"utilization": 0.76, "resetsAt": 1797810000, "status": "allowed"}, "seven_day": {"utilization": 0.92, "resetsAt": 1798196400, "status": "allowed_warning", "surpassedThreshold": 0.75}}, "usageScopes": {"others": {}}, "overageEnabled": False}}
+    gg = b.Game(1); calls = []
+    def flaky(path, body=None, **k):
+        calls.append(1)
+        if len(calls) == 1: raise TimeoutError()
+        return {}
+    gg.call = flaky; ok("review 9: the end of a helper's job is sent again after a network error", gg.event("jobend", job="j1", how="done") is True and len(calls) == 2, calls)
+    d10 = pathlib.Path(tempfile.mkdtemp()); fk = d10 / "claude"; fk.write_text(f"#!{sys.executable}\nimport os,time,sys\nopen(r'{d10}/pid','a').write(str(os.getpid())+'\\n')\nsys.stdin.readline()\ntime.sleep(25)\n"); fk.chmod(0o755)
+    code10 = f"""
+import importlib.util,sys,types,time
+spec=importlib.util.spec_from_file_location("b",{str(here.parent / "bridge/citymcp_bridge.py")!r}); b=importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+b.agents=lambda a:(sys.argv[1],None)
+class G:
+    session=None
+    def event(self,*a,**k): return True
+    def call(self,*a,**k): return {{}}
+a=b.Agent(G(),types.SimpleNamespace(model=None)); a.prompt("x",job_id="j123"); time.sleep(1.5); a.close()
+"""
+    subprocess.run([sys.executable, "-c", code10, str(fk)], capture_output=True, text=True, timeout=30); time.sleep(0.5)
+    try: pid10 = int((d10 / "pid").read_text().split()[0]); os.kill(pid10, 0); alive10 = True
+    except (OSError, ValueError, IndexError): alive10 = False
+    ok("review 10: a helper's Claude Code ends with the app", (d10 / "pid").exists() and not alive10)
+    if alive10: os.kill(pid10, 9)
     ok("plan limits: both windows", b.plan_limits(seen) == {"five_hour": {"used": 0.76, "resets": 1797810000}, "seven_day": {"used": 0.92, "resets": 1798196400}}, b.plan_limits(seen))
     ok("plan limits: an older event with one window", b.plan_limits({"rate_limit_info": {"rateLimitType": "five_hour", "utilization": 0.5, "resetsAt": 1797810000}}) == {"five_hour": {"used": 0.5, "resets": 1797810000}})
     ok("plan limits: missing or odd data gives none, so the bar hides", all(b.plan_limits(x) is None for x in (None, {}, {"rate_limit_info": {"status": "allowed"}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": "76%", "resetsAt": 1}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": float("nan"), "resetsAt": 1797810000}}}}, {"rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": True, "resetsAt": 1797810000}}}}, {"rate_limit_info": []})))

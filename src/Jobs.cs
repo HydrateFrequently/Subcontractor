@@ -14,7 +14,7 @@ namespace CityMcp
     /// </summary>
     public static class Jobs
     {
-        private sealed class Job { public string tool; public Task<object> task; public CancellationToken owner; public Stopwatch age = Stopwatch.StartNew(); }
+        private sealed class Job { public string tool; public Task<object> task; public CancellationToken owner; public object here; public Stopwatch age = Stopwatch.StartNew(); }
         private const int kMax = 50;
         private static readonly Dictionary<string, Job> s_Jobs = new Dictionary<string, Job>();
         private static int s_Next;
@@ -29,14 +29,14 @@ namespace CityMcp
         };
 
         /// <summary>Keeps running work under a new id. Null when there is too much of it.</summary>
-        public static object Keep(string tool, Task<object> task, CancellationToken owner)
+        public static object Keep(string tool, Task<object> task, CancellationToken owner, object here = null)
         {
             string id;
             lock (s_Jobs)
             {
                 foreach (var old in s_Jobs.Where(j => j.Value.task.IsCompleted && (j.Value.owner.IsCancellationRequested || j.Value.age.Elapsed.TotalMinutes > 30)).Select(j => j.Key).ToList()) s_Jobs.Remove(old);
                 if (s_Jobs.Count >= kMax) return null;
-                s_Jobs[id = "w" + ++s_Next] = new Job { tool = tool, task = task, owner = owner };
+                s_Jobs[id = "w" + ++s_Next] = new Job { tool = tool, task = task, owner = owner, here = here };
             }
             return Pending(id, tool);
         }
@@ -51,8 +51,8 @@ namespace CityMcp
         public static async Task<object> Result(string id, CancellationToken owner, Func<bool> gone)
         {
             Job j;
-            // Only the session that started it: its token is a new one after Stop, Disconnect or the end of a prompt.
-            lock (s_Jobs) if (id == null || !s_Jobs.TryGetValue(id, out j) || j.owner != owner) throw new ToolError("No open work has this id. Its result was already given, or it was stopped.");
+            // Only the session that started it: its token is a new one after Stop, Disconnect or the end of a prompt. And of a split build, only the job that started it.
+            lock (s_Jobs) if (id == null || !s_Jobs.TryGetValue(id, out j) || j.owner != owner || j.here != Work.Here) throw new ToolError("No open work has this id. Its result was already given, or it was stopped.");
             var t = Stopwatch.StartNew();
             while (!j.task.IsCompleted)
             {

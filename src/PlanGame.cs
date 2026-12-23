@@ -46,7 +46,7 @@ namespace CityMcp
             }).GetAwaiter().GetResult();
             Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
-            Plans.BuildRoads = BuildRoads;
+            Plans.BuildRoads = Plans.RoadsByTool;
         }
 
         /// <summary>A new city or save: a plan never goes on in another one.</summary>
@@ -102,23 +102,6 @@ namespace CityMcp
                 }
             }
             return null;
-        }
-
-        private static async Task<string> BuildRoads(JArray roads)
-        {
-            var tool = Mcp.Find("do_steps");
-            if (tool == null) return "do_steps is missing";
-            var args = new JObject { ["steps"] = new JArray(roads.Select(r => new JObject { ["tool"] = "build_road", ["args"] = r.DeepClone() })) };
-            try
-            {
-                Mcp.Known(tool, args);
-                Work.Token = CancellationToken.None;
-                var result = await tool.run(args);
-                var j = JObject.FromObject(result, JsonSerializer.Create(new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore }));
-                if ((bool?)j["ok"] == false) return string.Join("; ", (j["errors"] as JArray)?.Select(x => (string)x).Take(5) ?? new[] { "not built" }) + (j["steps_done"] != null ? $" (main roads built: {j["steps_done"]} of {roads.Count})" : "");
-                return null;
-            }
-            catch (ToolError e) { return e.Message; }
         }
 
         /// <summary>Roads joined, zoning present, buildings with power and water. Problem, "" to wait for the game to run, or null.</summary>

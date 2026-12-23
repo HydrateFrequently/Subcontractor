@@ -346,7 +346,7 @@ class Game:
 
     def event(self, kind, text="", **more):
         """True when the game has it."""
-        for _ in range(3 if kind in ("done", "error", "fee", "who", "agents") else 1):  # without these the window would stay busy
+        for _ in range(3 if kind in ("done", "error", "fee", "who", "agents", "jobend") else 1):  # without these the window would stay busy
             try:
                 self.call("/chat/event", {"type": kind, "text": text, **more})
                 return True
@@ -468,7 +468,9 @@ class Tell:
             return False
 
 
-BUSY = re.compile(r"overload|rate.?limit|usage limit|too many requests|\b(429|529)\b|capacity", re.I)  # the AI service is busy: the mod tries again later, with fewer at once
+BUSY = re.compile(r"overload|rate.?limit|too many requests|\b(429|529)\b|capacity", re.I)  # the AI service is busy: the mod tries again later, with fewer at once
+# The Claude plan's own limit, as Claude Code words it: waiting a little does not help, so the mod pauses the plan at once.
+LIMIT = re.compile(r"hit your (session |usage |weekly |opus |sonnet )?limit|session limit|usage limit|out of extra usage|limit reached|resets? (at |in )?\d", re.I)
 JOB_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
@@ -812,11 +814,16 @@ class Agent:
         if self.codex:
             self.codex.close()
         p = self.proc
+        with self.lock:
+            sides = [j.proc for j in self.open if j.proc]  # the helpers of a split build end with the app too
         end = time.monotonic() + 3
-        while p and self.proc is p and time.monotonic() < end:
+        while (p and self.proc is p or any(q.poll() is None for q in sides)) and time.monotonic() < end:
             time.sleep(0.05)
         if p and self.proc is p:
             self.kill(p, True)
+        for q in sides:
+            if q.poll() is None:
+                self.kill(q, True)
         self.home.cleanup()
 
     @staticmethod
@@ -945,7 +952,8 @@ class Agent:
             else:
                 err.seek(0)
                 why = why or err.read()[-500:].strip() or f"Claude Code ended with code {p.returncode}."
-                self.game.event("jobend", job=job.id, how="error: " + why, retry=bool(BUSY.search(why)))
+                limit = bool(LIMIT.search(why))
+                self.game.event("jobend", job=job.id, how="error: " + why, retry=not limit and bool(BUSY.search(why)), limit=limit)
 
     def bill(self, total):
         """A helper's own conversation: its whole total is new."""

@@ -43,6 +43,8 @@ namespace CityMcp
         /// <summary>For the job log: a prompt was sent, and it ended (how, reply).</summary>
         public static Action<JObject> Started;
         public static Action<string, string> Ended;
+        /// <summary>A job of a split build ended: its id and how.</summary>
+        public static Action<string, string> JobDone;
         /// <summary>What can be built now, see City.Catalog. Null when it is not known.</summary>
         public static Func<JObject> Catalog;
 
@@ -151,7 +153,7 @@ namespace CityMcp
                 if (rules != "") o["rules"] = rules;
                 Push(o);
             }
-            Started?.Invoke(new JObject { ["type"] = "prompt", ["text"] = shown, ["helper"] = !planner });
+            Started?.Invoke(new JObject { ["type"] = "prompt", ["text"] = shown, ["helper"] = !planner, ["job"] = job });
         }
 
         /// <summary>Tells the app to end one job's conversation.</summary>
@@ -373,7 +375,7 @@ namespace CityMcp
         public static void Event(JObject e, CancellationToken life)
         {
             string text = Json.Str(e["text"]) ?? "";
-            bool ended = false, jobRetry = false;
+            bool ended = false, jobRetry = false, jobLimit = false;
             string jobAction = null, jobEnd = null;
             string how = null, reply = null;
             lock (s_Lock)
@@ -399,7 +401,7 @@ namespace CityMcp
                         case "tokens": Usage.Tokens(e); break;
                         case "fee": Fee.Bill(e); break;
                         case "limits": Usage.Limits(e["windows"]); break;
-                        case "jobend": jobEnd = Json.Str(e["how"]) ?? "error"; jobRetry = e["retry"]?.Type == JTokenType.Boolean && (bool)e["retry"]; break;
+                        case "jobend": jobEnd = Json.Str(e["how"]) ?? "error"; jobRetry = e["retry"]?.Type == JTokenType.Boolean && (bool)e["retry"]; jobLimit = e["limit"]?.Type == JTokenType.Boolean && (bool)e["limit"]; break;
                     }
                     Changed();
                 }
@@ -433,7 +435,7 @@ namespace CityMcp
             {
                 if (jobAction != null) Plans.Action(jid, jobAction);
                 if (Json.Str(e["type"]) == "tokens") Plans.Tokens(jid, e); // outside the chat's lock: the plan's lock is never taken inside it
-                if (jobEnd != null) Plans.JobEnded(jid, jobEnd, jobRetry);
+                if (jobEnd != null) { JobDone?.Invoke(jid, jobEnd); Plans.JobEnded(jid, jobEnd, jobRetry, jobLimit); }
                 return;
             }
             try
