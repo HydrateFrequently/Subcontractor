@@ -114,7 +114,13 @@ namespace CityMcp
                 int legs = net.links.Sum(c => c.Select((x, i) => x == (object)n ? i == 0 || i == c.Count - 1 ? 1 : 2 : 0).Sum());
                 bool lacks = n.joins != null && legs < (n.joins == "highway_crosses" ? 3 : n.joins == "highway_ends" ? 2 : 1); // it can only be meant for a highway that is there
                 if (n.joins != null && n.joins.StartsWith("road") && legs == 0 && !n.existing) lacks = true;
-                if (!n.existing && !lacks) continue;
+                if (!n.existing && !lacks)
+                {
+                    // A new junction on a highway that is there would lay a second highway beside it (standard test, 2026-12-24: moved 465 m off it).
+                    if (n.joins != null && n.joins.StartsWith("highway") && Beside(n.at, kBeside) is string id)
+                        throw new ToolError($"Nothing was built. {n.name} lies on the highway that is there ({id}), and build_network would lay a second highway beside it. For an interchange on that highway use place_interchange with highway {id}, and then build_highway or build_network from its open ends. Or give {n.name} \"meets\": \"existing\" with at most two links through it.");
+                    continue;
+                }
                 if (legs == 1 && n.joins == null)
                 {
                     var m = OpenEnds.Near(n.at, kEnd).FirstOrDefault(x => x.pair);
@@ -382,8 +388,10 @@ namespace CityMcp
                 if (!planned) await Solve(k);
                 var replaced = await MainThreadSystem.City(() => Replaced(k));
                 var missing = NotBuilt(k);
+                var along = await MainThreadSystem.City(() => Alongside(k, replaced));
                 // A first call without dry_run builds only a whole network. With parts missing it is shown first: nobody has seen what is left out.
-                bool partly = !dry && held == null && missing.Count > 0;
+                // So is one with a stretch beside a highway that is there: a second highway next to it is seldom what was meant.
+                bool partly = !dry && held == null && (missing.Count > 0 || along.Count > 0);
                 if (dry || partly)
                 {
                     Remember(k);
@@ -391,7 +399,9 @@ namespace CityMcp
                     if (replaced.Count > 0) told["replaces_existing_highway_segments"] = new JArray(replaced.Take(30));
                     if (accept.Count > 0) told["accepted"] = new JArray(accept);
                     if (missing.Count > 0) told["not_built"] = new JArray(missing);
-                    told["next"] = (partly ? $"Nothing was built yet, because parts of what you asked for do not fit: {string.Join(", ", missing)}. This is the preview of the rest. Tell the player what is missing. " : "") + $"Look at the picture. build_network with only number {k.n}" + (replaced.Count > 0 ? " and replace_highway true" : "") + (offers.Count == 0 ? "" : $", or with number {k.n} and accept {JsonConvert.SerializeObject(offers)} for the offers you want, which shows it again first,") + " builds it." + (replaced.Count > 0 ? $" It rebuilds {replaced.Count} segments of a highway that is there now: if that highway was there before your work and the player did not ask for interchanges on it, ask the player first." : "");
+                    if (along.Count > 0) told["runs_beside_existing_highway"] = new JArray(along);
+                    told["next"] = (partly && missing.Count > 0 ? $"Nothing was built yet, because parts of what you asked for do not fit: {string.Join(", ", missing)}. This is the preview of the rest. Tell the player what is missing. " : partly ? "Nothing was built yet. " : "")
+                        + (along.Count > 0 ? $"{string.Join(", ", along.Select(x => (string)x["link"]))} run{(along.Count == 1 ? "s" : "")} beside a highway that is there and stays (runs_beside_existing_highway): that is a second highway next to it. If an interchange on that highway was meant, use place_interchange instead. " : "") + $"Look at the picture. build_network with only number {k.n}" + (replaced.Count > 0 ? " and replace_highway true" : "") + (offers.Count == 0 ? "" : $", or with number {k.n} and accept {JsonConvert.SerializeObject(offers)} for the offers you want, which shows it again first,") + " builds it." + (replaced.Count > 0 ? $" It rebuilds {replaced.Count} segments of a highway that is there now: if that highway was there before your work and the player did not ask for interchanges on it, ask the player first." : "");
                     var picture = await MapImage.Plan(NetPlan.Draw(k.net)); told["picture"] = picture.note; picture.note = told.ToString(Formatting.None); return picture;
                 }
                 if (replaced.Count > 0 && !Fmt.B(a, "replace_highway")) { Remember(k); throw new ToolError($"Nothing was built. This network rebuilds {replaced.Count} segments of a highway that is there now ({string.Join(", ", replaced.Take(6))}{(replaced.Count > 6 ? ", …" : "")}). If that highway was there before your work and the player did not ask for interchanges on it, ask the player first. Then call build_network with number {k.n} and replace_highway true."); }
@@ -441,6 +451,44 @@ namespace CityMcp
         private static List<string> NotBuilt(Kept k) => k.net.nodes.Where(n => (n.joins != null || n.existing) && n.chosen == null).Select(n => n.name).Concat(k.net.stretches.Where(s => s.plan == null).Select(s => s.Name)).Concat(k.net.left).Distinct().ToList();
 
         /// <summary>Ids of the highway segments in the city that the planned interchanges take out and build again.</summary>
+        private const float kBeside = 120f;
+
+        /// <summary>The id of a highway that is there within so many metres of a place, ramps left out, or null.</summary>
+        private static string Beside(float2 at, float within)
+        {
+            foreach (var e in OpenEnds.Highways(new Bounds2(at - within, at + within)))
+            {
+                var k = RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab); if (k.oneway && k.lanes == 1) continue;
+                if (MathUtils.Distance(EM.GetComponentData<Curve>(e).m_Bezier.xz, at, out float _) < within) return Fmt.Id(e);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Stretches of the plan that run beside a highway that is there and stays: within 80 m and in about its direction, for 150 m or more.
+        /// Main thread.
+        /// </summary>
+        private static List<JObject> Alongside(Kept k, ICollection<string> replaced)
+        {
+            var r = new List<JObject>();
+            foreach (var st in k.net.stretches)
+            {
+                if (st.out1 == null) continue;
+                var others = new Dictionary<string, Bezier4x3>();
+                foreach (var c in st.out1)
+                    foreach (var e in OpenEnds.Highways(MathUtils.Expand(MathUtils.Bounds(c.xz), 80f)))
+                    {
+                        string id = Fmt.Id(e); if (replaced.Contains(id) || others.ContainsKey(id)) continue;
+                        var kind = RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab); if (kind.oneway && kind.lanes == 1) continue;
+                        others[id] = EM.GetComponentData<Curve>(e).m_Bezier;
+                    }
+                var metres = NetPlan.Beside(st.out1, others, 80f);
+                float all = metres.Values.Sum();
+                if (all >= 150f) r.Add(new JObject { ["link"] = st.Name, ["length_m"] = Math.Round(all), ["existing_highway"] = new JArray(metres.OrderByDescending(x => x.Value).Take(4).Select(x => x.Key)) });
+            }
+            return r;
+        }
+
         private static List<string> Replaced(Kept k) => k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().SelectMany(f => f.gone).Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).Distinct().ToList();
 
         private static void Remember(Kept k) { lock (s_Kept) { if (k.n == 0) k.n = ++s_Next; s_Kept.Remove(k); s_Kept.Add(k); if (s_Kept.Count > 6) s_Kept.RemoveAt(0); } }

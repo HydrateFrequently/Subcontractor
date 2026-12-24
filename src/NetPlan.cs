@@ -14,6 +14,34 @@ namespace CityMcp
     /// </summary>
     internal static class NetPlan
     {
+        /// <summary>
+        /// How many metres of these curves run beside each of the other roads: within so many metres, in about the same or the opposite direction,
+        /// and not past the other road's end (a stretch that goes on from an open end is not beside it).
+        /// </summary>
+        public static Dictionary<string, float> Beside(IEnumerable<Bezier4x3> curves, IDictionary<string, Bezier4x3> others, float within)
+        {
+            var metres = new Dictionary<string, float>();
+            foreach (var c in curves)
+            {
+                float length = MathUtils.Length(c.xz); int n = math.max(1, (int)(length / 25f));
+                foreach (var o in others)
+                {
+                    var other = o.Value;
+                    if (!MathUtils.Intersect(MathUtils.Expand(MathUtils.Bounds(c.xz), within), MathUtils.Bounds(other.xz))) continue;
+                    for (int i = 0; i < n; i++)
+                    {
+                        float t = (i + 0.5f) / n; var p = MathUtils.Position(c, t).xz;
+                        if (MathUtils.Distance(other.xz, p, out float u) >= within) continue;
+                        var q = MathUtils.Position(other, u).xz;
+                        if (u <= 0.001f && math.dot(p - q, Layout.Tangent(other, 0f)) < 0f || u >= 0.999f && math.dot(p - q, Layout.Tangent(other, 1f)) > 0f) continue;
+                        if (math.abs(math.dot(Layout.Tangent(c, t), Layout.Tangent(other, u))) < 0.9f) continue;
+                        metres.TryGetValue(o.Key, out float m); metres[o.Key] = m + length / n;
+                    }
+                }
+            }
+            return metres;
+        }
+
         /// <summary>Bends on open stretches, and the tighter ones that are fine so near an interchange (R, 2026-12-24: "a compact class").</summary>
         public const float kFloor = 350f, kCompact = 250f, kNear = 300f;
         private const float kRamp = 30f, kEasy = 65f, kLarge = 900f, kFarLarger = 1.5f;

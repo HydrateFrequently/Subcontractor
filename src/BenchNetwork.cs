@@ -25,7 +25,9 @@ namespace CityMcp
         {
             // First, because it needs the most room.
             await Part("Network", default, NetworkTask, null, () => Spot(s_Sketch));
-            await Part("Interchanges to measure", new float2(1700f, 600f), MeasuredTask, c => new[] { new Bounds2(c + new float2(-1600f, -80f), c + new float2(1600f, 80f)) });
+            await Part("Interchanges to measure", new float2(1700f, 600f), c => MeasuredTask(c, true), c => new[] { new Bounds2(c + new float2(-1600f, -80f), c + new float2(1600f, 80f)) });
+            // On a highway of its own, level and near the ground, as a ready-made one is drawn: not after the diamond and its undo on the same highway.
+            await Part("SPUI on level land", new float2(1700f, 600f), c => MeasuredTask(c, false), c => new[] { new Bounds2(c + new float2(-1600f, -80f), c + new float2(1600f, 80f)) });
             await Part("Nearest fit", new float2(1000f, 800f), NearestTask);
         }
 
@@ -34,17 +36,20 @@ namespace CityMcp
         private static bool Has(string tool) => Mcp.Find(tool) != null;
 
         /// <summary>A diamond that the mod makes itself and a SPUI by its name, both on one straight highway.</summary>
-        private async Task MeasuredTask(float2 c)
+        private async Task MeasuredTask(float2 c, bool which)
         {
-            var main = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, -1600, 0, 1600, 0) });
-            if (!main.Ok) { m_Report.Skip("made.built", "An interchange made to measure is built", "the highway for it was not built: " + main.Told); return; }
+            var (main, at0) = await Start(c, x => new JObject { ["prefab"] = kHighway, ["points"] = Points(x, -1600, 0, 1600, 0) },
+                which ? (Func<Said, string>)null : x => x.Number("steepest_percent") > 1.5 || x.Number("highest_above_ground_m") > 4 || x.Number("deepest_below_ground_m") > 4 ? FormattableString.Invariant($"the highway would climb {x.Number("steepest_percent")} % and stand {x.Number("highest_above_ground_m")} m above and {x.Number("deepest_below_ground_m")} m below the ground") : null);
+            c = at0;
+            if (!main.Ok) { m_Report.Skip(which ? "made.built" : "spui.built", which ? "An interchange made to measure is built" : "The SPUI on a straight highway is built", "the highway for it was not built: " + main.Told); return; }
             await Settle();
-            foreach (bool made in new[] { true, false })
+            foreach (bool made in new[] { which })
             {
                 string id = made ? "made" : "spui", what = made ? "The diamond made to measure" : "The SPUI on a straight highway";
-                var at = c + new float2(made ? -800f : 800f, 0f);
+                var at = c;
                 var box = Around(at, 780f, 580f);
                 var before = await Roads(box, null);
+                int openBefore = await Main(() => Open(before));
                 string on = await Main(() => before.Where(s => City.EM.Exists(s.e)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, at)).Select(s => s.id).FirstOrDefault());
                 if (on == null) { m_Report.Skip(id + ".built", what + " is built", "no piece of the highway was found"); continue; }
                 var ask = new JObject { ["highway"] = on, ["joins"] = "road_crosses", ["exact_place"] = false };
@@ -68,16 +73,19 @@ namespace CityMcp
                 var undone = await Call("undo_last", new JObject());
                 await Settle();
                 var after = await Roads(box, null);
-                m_Report.Add(id + ".undo", "Undo of it puts the plain highway back", undone.Ok && after.Count(s => s.e != Entity.Null) == before.Count && math.abs(Length(after) - Length(before)) < 5f,
-                    undone.Ok ? FormattableString.Invariant($"{before.Count} pieces and {Length(before):0} m before, {after.Count} and {Length(after):0} m after") : undone.Told);
+                // The same length and no gap: the game may cut the highway that is built again at another place than before, so the number of
+                // pieces is only told (standard test, 2026-12-24: 52 pieces before, 53 after, 3278 m both).
+                int openAfter = await Main(() => Open(after));
+                m_Report.Add(id + ".undo", "Undo of it puts the plain highway back, as long and without a gap", undone.Ok && math.abs(Length(after) - Length(before)) < 5f && openAfter == openBefore,
+                    undone.Ok ? FormattableString.Invariant($"{before.Count} pieces, {Length(before):0} m and {openBefore} open ends before, {after.Count}, {Length(after):0} m and {openAfter} after") : undone.Told);
             }
         }
 
         /// <summary>A line that cannot be built as asked: the nearest one is built and the answer says so. Then a road on from an open end that is only named by its place.</summary>
         private async Task NearestTask(float2 c)
         {
+            var (stub, at0) = await Start(c, x => new JObject { ["prefab"] = kHighway, ["points"] = Points(x, -900, -500, -200, -500) }); c = at0;
             var box = Around(c, 1000f, 800f);
-            var stub = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, -900, -500, -200, -500) });
             if (!stub.Ok) { m_Report.Skip("fit.changed", "build_highway builds the nearest road that fits", "the highway for it was not built: " + stub.Told); return; }
             await Settle();
             await SurveyTask(c);
@@ -202,6 +210,7 @@ namespace CityMcp
                                 for (int k = 0; k < 4; k++)
                                 {
                                     var c = new float2(at, first + i * kStep);
+                                    if (m_Tried.Any(t => math.distance(t, c) < 1500f)) continue;
                                     float v = Judge(s, c, k, kEdge, over, out bool wet);
                                     if (v < least) { least = v; best = c; m_Turn = k; m_Wet = wet; }
                                 }
@@ -226,6 +235,14 @@ namespace CityMcp
             if (!over) free = free.Concat(lines.Select(l => new Bounds2(math.min(l[0], l[1]) - 200f, math.max(l[0], l[1]) + 200f)));
             foreach (var b in free)
                 using (var nets = City.Nets(b)) foreach (var e in nets) if (Courses.Alive(e) && City.EM.HasComponent<Game.Net.Edge>(e)) return float.MaxValue;
+            // The highway that is there first is one steady line between its ends: no place where it would stand more than 30 m above or below the
+            // ground, nor steeper than 4 % (standard test, 2026-12-24: 248 and 397 m above a valley, so the part was not run).
+            {
+                var o = s.old.Select(p => c + Turned(p, turn)).ToArray();
+                float ha = City.Ground(o[0]), hb = City.Ground(o[o.Length - 1]), along = math.distance(o[0], o[o.Length - 1]);
+                if (math.abs(hb - ha) > along * 0.04f) return float.MaxValue;
+                for (int k = 1; k < 40; k++) { var q = math.lerp(o[0], o[o.Length - 1], k / 40f); if (math.abs(City.Ground(q) - math.lerp(ha, hb, k / 40f)) > 30f) return float.MaxValue; }
+            }
             float score = 0f;
             foreach (var p in places)
             {
@@ -281,7 +298,7 @@ namespace CityMcp
             const string what = "The network";
             if (!Has("build_network")) { m_Report.Skip("network.preview", "Previewing a network builds nothing", "this build has no build_network"); return; }
             Func<string, float2> place = n => c + Turned(s_Sketch.at[n], m_Turn);
-            var old = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = new JArray(s_Sketch.old.Select(p => At(c + Turned(p, m_Turn))).ToArray<object>()) });
+            var (old, at0) = await Start(c, x => new JObject { ["prefab"] = kHighway, ["points"] = new JArray(s_Sketch.old.Select(p => At(x + Turned(p, m_Turn))).ToArray<object>()) }); c = at0;
             if (!old.Ok) { m_Report.Skip("network.preview", "Previewing a network builds nothing", "the existing highway for it was not built: " + old.Told); return; }
             await Settle();
             var box = Around(c, 2700f, 2700f);
@@ -331,7 +348,7 @@ namespace CityMcp
         {
             const string id = "agentnet", who = "The agent on a network";
             Func<string, float2> place = n => c + Turned(s_AgentSketch.at[n], m_Turn);
-            var old = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = new JArray(s_AgentSketch.old.Select(p => At(c + Turned(p, m_Turn))).ToArray<object>()) });
+            var (old, at0) = await Start(c, x => new JObject { ["prefab"] = kHighway, ["points"] = new JArray(s_AgentSketch.old.Select(p => At(x + Turned(p, m_Turn))).ToArray<object>()) }); c = at0;
             if (!old.Ok) { m_Report.Skip(id + ".done", who + " finishes by itself", "the existing highway for it was not built: " + old.Told); return; }
             await Settle();
             var box = Around(c, 2700f, 2700f);
@@ -375,6 +392,9 @@ namespace CityMcp
             }
             return r;
         }
+
+        /// <summary>Ends of these roads where nothing goes on. Main thread.</summary>
+        private static int Open(List<Seg> s) => s.Where(x => x.e != Entity.Null && City.EM.Exists(x.e)).SelectMany(x => new[] { x.from, x.to }).Distinct().Count(n => City.EM.Exists(n) && Courses.Ends(n).Count == 1);
 
         private static float Length(List<Seg> s) => s.Sum(x => MathUtils.Length(x.curve.xz));
         /// <summary>The same roads by their number and length: undo builds the replaced ones again, so their ids are new.</summary>

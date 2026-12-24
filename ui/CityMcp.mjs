@@ -3,7 +3,7 @@
  *
  * Id: CityMcp
  * Author: CityMcp
- * Version: 0.3.0
+ * Version: 0.5.0
  * Dependencies: 
  */
 const React = window.React;

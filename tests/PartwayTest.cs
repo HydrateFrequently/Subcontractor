@@ -39,4 +39,14 @@ static class W { static int bad; static void Ok(string n, bool c, object x=null)
   var j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,150)),75,true,2,1,true,1,12,8); Ok("too little highway is said",j.why!=null,j.why);
   j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,400)),150,true,2,1,true,1,12,8); Ok("near a node the extra lane begins at the node",j.why==null&&j.pieces[0].lanes==3&&j.pieces[0].first,j.extra);
   Ok("other places for a joint: the nearest first, both ways, in steps of 20 m",Partway.Shifts.Select(Math.Abs).Zip(Partway.Shifts.Select(Math.Abs).Skip(1),(x,y)=>x<=y).All(x=>x)&&Math.Abs(Partway.Shifts.Sum())<0.01f&&Partway.Shifts.Take(Partway.kAsk).Contains(-140f),Partway.Shifts.Length);
+  // The game's kinds of height (lift 4 m): +2 and +4 m up, -2, -4 and -12 m down.
+  Ok("kinds of height as the game counts them",Partway.HeightKind(1.9f,4)==0&&Partway.HeightKind(2f,4)==1&&Partway.HeightKind(4f,4)==2&&Partway.HeightKind(17f,4)==2&&Partway.HeightKind(-2f,4)==-1&&Partway.HeightKind(-4f,4)==-2&&Partway.HeightKind(-12f,4)==-3);
+  var flat=Line(new float3(0,100,0),new float3(1000,100,0));
+  Ok("a highway 1 m above flat land is not cut",Partway.Cut(flat,300,400,20,4,p=>99f)==null);
+  Ok("a highway 6 m above flat land is not cut",Partway.Cut(flat,300,400,20,4,p=>94f)==null);
+  var cutAt=Partway.Cut(flat,300,400,20,4,p=>p.x<350?99f:94f); Ok("land that falls away 5 m beside the joint cuts it, and says where",cutAt!=null&&cutAt.Contains("352,0"),cutAt);
+  Ok("so does it the other way along",Partway.Cut(flat,400,300,20,4,p=>p.x<350?99f:94f)!=null);
+  Ok("a cut beyond the stretch does not count",Partway.Cut(flat,300,400,20,4,p=>p.x<450?99f:94f)==null);
+  Ok("a bump narrower than the road does not count",Partway.Cut(flat,300,400,20,4,p=>p.x>348&&p.x<356?94f:99f)==null);
+  Ok("one side alone is enough",Partway.Cut(flat,300,400,20,4,p=>p.y>0&&p.x>350?94f:99f)!=null);
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad==0?0:1; } }

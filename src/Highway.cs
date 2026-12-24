@@ -44,6 +44,9 @@ namespace CityMcp
         private static List<Open> Ends(JObject a, string key, bool single, bool leaves)
         {
             var given = a[key] as JArray;
+            // [[x,z]], a list with one place in it, is the place.
+            if (given != null && given.Count == 1 && given[0] is JArray inner) given = inner;
+            if (given != null && given.Any(x => x is JArray)) throw new ToolError($"\"{key}\" is one place as [x,z], or node ids as [\"id\",\"id\"]: not several places.");
             var l = new List<Open>();
             if (given != null && given.Count == 2 && given.All(x => x.Type == JTokenType.Integer || x.Type == JTokenType.Float))
             {
@@ -97,6 +100,8 @@ namespace CityMcp
             public Open open;
         }
 
+        private static string Needs(Side x) => x.joint.why.StartsWith("the highway goes onto") ? "" : $" It needs about {Partway.kExtra + Partway.kBeside + 60f:0} m of highway without a junction.";
+
         private static Side Beside(string id, float t, float by, bool leaves, RoadKind ramp)
         {
             var e = City.Live(id);
@@ -142,6 +147,10 @@ namespace CityMcp
             side.joint = Partway.Make(strip, s - cut, leaves, kind.lanes, ramp.lanes, wide != null, hand, kind.width, ramp.width);
             if (side.joint.why != null && wide != null) { var plain = Partway.Make(strip, s - cut, leaves, kind.lanes, ramp.lanes, false, hand, kind.width, ramp.width); if (plain.why == null) { side.joint = plain; wide = null; } }
             if (side.joint.why != null) return side;
+            // Where ramp and highway are one surface, the game must not cut the highway for its height above the ground.
+            var limits = GameLimits.Of(prefab);
+            string split = Partway.Cut(strip, s - cut, s - cut + (leaves ? 1f : -1f) * Partway.kBeside, kind.width, limits.lift, City.Ground);
+            if (split != null) { side.joint.why = split; return side; }
             side.wide = wide?.name;
             var first = EM.GetComponentData<Edge>(use[0]).m_Start; var last = EM.GetComponentData<Edge>(use[use.Count - 1]).m_End;
             foreach (var p in side.joint.pieces)
@@ -198,8 +207,8 @@ namespace CityMcp
                 a["prefab"] = type;
                 var ramp = RoadKind.Of(City.Find(type, "road").entity);
                 if (!ramp.highway || !ramp.oneway) throw new ToolError($"\"{type}\" is not a one-way highway or ramp.");
-                if (leaveId != null) { leave = Beside(leaveId, math.saturate(Fmt.F(a, "leave_t", 0.5f)), byFrom, true, ramp); if (leave.open == null) throw new ToolError(kCannot + $"leave the highway there: {leave.joint.why}. It needs about {Partway.kExtra + Partway.kBeside + 60f:0} m of highway without a junction."); start.Add(leave.open); }
-                if (joinId != null) { join = Beside(joinId, math.saturate(Fmt.F(a, "join_t", 0.5f)), byTo, false, ramp); if (join.open == null) throw new ToolError(kCannot + $"join the highway there: {join.joint.why}. It needs about {Partway.kExtra + Partway.kBeside + 60f:0} m of highway without a junction."); end.Add(join.open); }
+                if (leaveId != null) { leave = Beside(leaveId, math.saturate(Fmt.F(a, "leave_t", 0.5f)), byFrom, true, ramp); if (leave.open == null) throw new ToolError(kCannot + $"leave the highway there: {leave.joint.why}.{Needs(leave)}"); start.Add(leave.open); }
+                if (joinId != null) { join = Beside(joinId, math.saturate(Fmt.F(a, "join_t", 0.5f)), byTo, false, ramp); if (join.open == null) throw new ToolError(kCannot + $"join the highway there: {join.joint.why}.{Needs(join)}"); end.Add(join.open); }
                 if (leave != null && join != null && leave.gone.Intersect(join.gone).Any()) throw new ToolError("The ramp leaves and joins the same stretch of highway. Move the two places further apart.");
             }
             string name = Fmt.S(a, "prefab") ?? start.Concat(end).FirstOrDefault()?.kind.name ?? throw new ToolError("Give \"prefab\": the highway type, or open ends to go on from.");

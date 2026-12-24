@@ -38,6 +38,32 @@ namespace CityMcp
         private readonly string m_Dir;
         private readonly CancellationToken m_Stop;
         private readonly List<Bounds2> m_Used = new List<Bounds2>();
+        /// <summary>How the running part finds another place, and the places it gave up because its first highway was refused there.</summary>
+        private Func<Task<float2?>> m_Next;
+        private readonly List<float2> m_Tried = new List<float2>();
+
+        /// <summary>
+        /// The highway that a part starts from. When the game refuses it, or bad says that it does not suit the part, the next place is tried, up to
+        /// four in all, instead of leaving the part out: where it is built is not the subject of the test (standard test, 2026-12-24: three parts
+        /// were not run because their highway would have stood 93 to 397 m above a valley). The answer of the last try and its place.
+        /// </summary>
+        private async Task<(Said said, float2 c)> Start(float2 c, Func<float2, JObject> args, Func<Said, string> bad = null)
+        {
+            var notes = new List<string>();
+            for (int i = 0; ; i++)
+            {
+                var said = await Call("build_highway", args(c));
+                string why = !said.Ok ? said.Told : bad?.Invoke(said);
+                if (why == null || i == 3) { if (notes.Count > 0) m_Report.look.Add(m_Part.name + ": other places were tried first: " + string.Join("; ", notes)); return (said, c); }
+                float2? next = m_Next == null ? null : await m_Next.Invoke().ContinueWith(t => t.Status == TaskStatus.RanToCompletion ? t.Result : null);
+                if (next == null) return (said, c);
+                if (said.Ok) { await Call("undo_last", new JObject()); await Settle(); }
+                notes.Add(FormattableString.Invariant($"{c.x:0},{c.y:0}: ") + Fmt.Cut(why, 120));
+                m_Tried.Add(c);
+                c = next.Value;
+                m_Part.place = FormattableString.Invariant($"{c.x:0},{c.y:0}");
+            }
+        }
         private BenchPart m_Part;
 
         public BenchTasks(BenchReport report, string dir, CancellationToken stop) { m_Report = report; m_Dir = dir; m_Stop = stop; }
@@ -136,7 +162,10 @@ namespace CityMcp
         private async Task RampTask(float2 c, bool hard)
         {
             var box = Around(c, 1050f, 480f);
-            var main = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, -1000, 300, 1000, 300) });
+            // The ordinary place: the highway near the ground all along, so that the game cuts it nowhere for its height (Partway.Cut).
+            var (main, at0) = await Start(c, x => new JObject { ["prefab"] = kHighway, ["points"] = Points(x, -1000, 300, 1000, 300) },
+                hard ? (Func<Said, string>)null : x => x.Number("highest_above_ground_m") > 3 || x.Number("deepest_below_ground_m") > 3 ? FormattableString.Invariant($"the highway would stand {x.Number("highest_above_ground_m")} m above and {x.Number("deepest_below_ground_m")} m below the ground") : null);
+            c = at0; box = Around(c, 1050f, 480f);
             if (!main.Ok) { m_Report.Skip(hard ? "ramp.hard" : "ramp.off", "A ramp leaves a highway partway", "the highway for it was not built: " + main.Told); return; }
             await Settle();
             float2 east = new float2(1f, 0f);
@@ -325,6 +354,7 @@ namespace CityMcp
             try
             {
                 float2 c;
+                m_Next = place ?? (async () => { try { return await Site(half, flat); } catch (ToolError) { return null; } });
                 if (place == null) c = await Site(half, flat);
                 else { var found = await place(); if (found == null) { m_Report.Skip(name + ".place", name, "no place for it was found on this map"); return; } c = found.Value; }
                 m_Part.place = FormattableString.Invariant($"{c.x:0},{c.y:0}");

@@ -43,6 +43,45 @@ namespace CityMcp
             }
         }
 
+        /// <summary>
+        /// The game's kind of height above the ground at one side of a road (CourseSplitSystem.GetElevationType): 0 near the ground, 1 from half
+        /// the elevation limit up, 2 from the whole limit up; -1, -2, -3 below it at half, one and three times the limit.
+        /// </summary>
+        public static int HeightKind(float above, float lift) =>
+            (above >= lift * 0.5f ? 1 : 0) + (above >= lift ? 1 : 0) + (above <= -lift * 0.5f ? -1 : 0) + (above <= -lift ? -1 : 0) + (above <= -lift * 3f ? -1 : 0);
+
+        /// <summary>
+        /// Null, or where the game would cut the highway between from and to because one of its sides changes its kind of height above the ground
+        /// there (CourseSplitSystem.CheckHeightRange, which also drops changes shorter than the road is wide). A joint with such a cut in the
+        /// stretch where ramp and highway are one surface is refused with InvalidShape (standard test, 2026-12-24: all 15 places on a highway
+        /// 0 to 17 m above the ground). ground: the height of the land at a point.
+        /// </summary>
+        public static string Cut(Strip strip, float from, float to, float width, float lift, Func<float2, float> ground)
+        {
+            if (lift <= 0f || ground == null) return null;
+            float lo = math.max(0f, math.min(from, to)), hi = math.min(strip.Length, math.max(from, to));
+            var kinds = new List<int2>(); var above = new List<float>(); var where = new List<float3>();
+            for (float x = lo; x <= hi + 0.01f; x += 4f)
+            {
+                float2 d; var p = strip.At(x, out d); float2 side = Layout.Right(d) * (width / 2f);
+                float l = p.y - ground(p.xz - side), r = p.y - ground(p.xz + side);
+                kinds.Add(new int2(HeightKind(l, lift), HeightKind(r, lift))); above.Add(math.min(l, r)); where.Add(p);
+            }
+            int keep = math.max(1, (int)math.ceil(width / 4f)); // a change that holds for less than the road's width does not count
+            var runs = new List<(int2 kind, int first, int count)>();
+            for (int i = 0; i < kinds.Count; i++)
+                if (runs.Count > 0 && runs[runs.Count - 1].kind.Equals(kinds[i])) { var r = runs[runs.Count - 1]; runs[runs.Count - 1] = (r.kind, r.first, r.count + 1); }
+                else runs.Add((kinds[i], i, 1));
+            for (int i = 1; i + 1 < runs.Count; i++)
+                if (runs[i].count < keep) { var r = runs[i - 1]; runs[i - 1] = (r.kind, r.first, r.count + runs[i].count); runs.RemoveAt(i); i--; if (i + 1 < runs.Count && runs[i + 1].kind.Equals(runs[i].kind)) { r = runs[i]; runs[i] = (r.kind, r.first, r.count + runs[i + 1].count); runs.RemoveAt(i + 1); } }
+            if (runs.Count > 1)
+            {
+                int at = runs[1].first;
+                return $"the highway goes onto a bridge or into a cutting there (at {where[at].x:0},{where[at].z:0}, {above[at]:0} m above the ground), and the game does not join a ramp at such a place";
+            }
+            return null;
+        }
+
         /// <summary>lanes: 0 for the ramp, otherwise how many. first and last: it begins or ends on the node where the replaced highway began or ended.</summary>
         public sealed class Piece { public Bezier4x3 curve; public float3 a, b; public int lanes; public bool first, last; }
 

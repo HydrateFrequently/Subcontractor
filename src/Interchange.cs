@@ -42,6 +42,19 @@ namespace CityMcp
         private const float kLarge = 900f, kFarLarger = 1.5f;
 
         /// <summary>An interchange laid on a highway, not built yet; or why it cannot lie there.</summary>
+        /// <summary>
+        /// A note when the game refused a ready-made one only at its centre, where its roads cross: then they do not pass over each other there,
+        /// as the asset was drawn on level land (standard test, 2026-12-24: a SPUI on a highway that climbs 4 %, refused at its centre three times).
+        /// </summary>
+        internal static string AtCentre(Placed f, List<string> errors)
+        {
+            if (f.design.made || errors == null || errors.Count == 0) return "";
+            var at = errors.Select(e => System.Text.RegularExpressions.Regex.Match(e, @" at (-?\d+),(-?\d+)")).ToList();
+            if (at.Any(m => !m.Success)) return "";
+            bool centre = at.All(m => math.distance(new float2(float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), float.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)), f.at) < 30f);
+            return centre ? " (at its centre, where its roads cross: a ready-made one is drawn for level land; try it where the highway runs level and near the ground, or prefab \"made\", which sets its own heights)" : "";
+        }
+
         internal sealed class Placed
         {
             public Design design;
@@ -432,7 +445,7 @@ namespace CityMcp
                                 op.entities = f.gone.ToList();
                             }
                         });
-                        if (!r.ok) { if (by == 0f || refused.Count < 3) refused.Add($"{f.design.name}: {string.Join(", ", (r.errors ?? new List<string>()).Take(3))}"); continue; }
+                        if (!r.ok) { if (by == 0f || refused.Count < 3) refused.Add($"{f.design.name}: {string.Join(", ", (r.errors ?? new List<string>()).Take(3))}{AtCentre(f, r.errors)}"); continue; }
                         var d = f.design; bool weaves = d.weave != null;
                         return new
                         {

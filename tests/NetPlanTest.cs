@@ -85,4 +85,12 @@ static class N { static int bad; static void Ok(string n, bool c, object x=null)
   s_Hand=-1f; n=New(flat,P(-3000,-3000),P(3000,3000)); { var w=Add(n,"W",P(-1800,0)); var x=Add(n,"X",P(0,0),"highway_crosses"); var e=Add(n,"E",P(1800,0)); var no=Add(n,"N",P(0,1800)); var s=Add(n,"S",P(0,-1800)); n.links.Add(new List<object>{w,x,e}); n.links.Add(new List<object>{no,x,s}); } Go("two highways that cross, traffic on the left",n);
   n=New(flat,P(-3000,-3000),P(3000,3000)); { var w=Add(n,"W",P(-1800,0)); var x=Add(n,"X",P(0,0),"highway_ends"); var e=Add(n,"E",P(1800,0)); var no=Add(n,"N",P(200,1800)); n.links.Add(new List<object>{w,x,e}); n.links.Add(new List<object>{no,x}); } Go("a highway that ends on another, traffic on the left",n); s_Hand=1f;
   if (s_Out!=null) s_Out.Close();
+  { // A stretch beside a highway that is there (standard test, 2026-12-24: a second highway was planned next to the old one).
+   Func<float,float,float,float,Bezier4x3> L=(x0,z0,x1,z1)=>new Bezier4x3(new float3(x0,0,z0),new float3(x0+(x1-x0)/3,0,z0+(z1-z0)/3),new float3(x0+(x1-x0)*2/3,0,z0+(z1-z0)*2/3),new float3(x1,0,z1));
+   var old=new Dictionary<string,Bezier4x3>{["old"]=L(0,0,1000,0)};
+   var m=NetPlan.Beside(new[]{L(0,40,1000,40)},old,80); Ok("a stretch 40 m beside a highway for 1000 m is found",m.TryGetValue("old",out float a1)&&a1>950,a1);
+   m=NetPlan.Beside(new[]{L(1000,40,0,40)},old,80); Ok("also against its direction",m.ContainsKey("old")&&m["old"]>950);
+   m=NetPlan.Beside(new[]{L(500,-600,500,600)},old,80); Ok("a stretch that crosses it is not beside it",!m.ContainsKey("old")||m["old"]<50,m.Values.Sum());
+   m=NetPlan.Beside(new[]{L(1000,0,2000,0),L(1000,20,2000,20)},old,80); Ok("one that goes on from its open end is not beside it",m.Values.Sum()<1,m.Values.Sum());
+   m=NetPlan.Beside(new[]{L(0,200,1000,200)},old,80); Ok("200 m away is not beside it",m.Count==0); }
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad; } }
