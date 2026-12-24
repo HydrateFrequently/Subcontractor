@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Line = System.Collections.Generic.KeyValuePair<RampSolver.V, double>;
+
+namespace RampSolver
+{
+    /// <summary>
+    /// A normal road crosses a highway. Each is worked out for one side of the highway, and once more for the other side with everything turned
+    /// round: on each side the road comes from outside, meets the ramps, and goes over the highway.
+    /// </summary>
+    internal static class Roads
+    {
+        private const double kPi = Math.PI;
+        private static readonly Knob
+            s_Reach = new Knob("reach", 230, 330, 520, "from the crossing to where the outer ramps leave and join the highway"),
+            s_Apart = new Knob("road_distance", 55, 75, 130, "from the crossing to where the ramps meet the road"),
+            s_Loop = new Knob("loop_radius", 50, 60, 85, "bend of the loops"),
+            s_Out = new Knob("loop_start", 34, 44, 90, "from the crossing to where the loops touch the road"),
+            s_Room = new Knob("around", 50, 72, 120, "from the loops to where the outer ramps meet the road");
+
+        public static IEnumerable<Recipe> All()
+        {
+            yield return New("Diamond", "four ramps to two junctions on the road", 60, 120, new[] { s_Reach, s_Apart }, (s, k) => Diamond(s, k, 0));
+            yield return New("Double roundabout", "a diamond with a roundabout at both junctions", 50, 130, new[] { s_Reach, new Knob("road_distance", 70, 80, 140, s_Apart.about), new Knob("ring_radius", 24, 32, 50, "radius of the roundabouts") }, (s, k) => Diamond(s, k, k("ring_radius")));
+            var half = New("Half diamond", "only the ramps on the side the first highway direction comes from", 60, 120, new[] { s_Reach, s_Apart }, (s, k) => Diamond(s, k, 0, true)); half.missing = 4; yield return half;
+            yield return New("Partial cloverleaf A", "loops onto the highway, before the bridge", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AA", true));
+            yield return New("Partial cloverleaf B", "loops off the highway, after the bridge", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "BB", true));
+            yield return New("Partial cloverleaf A, two ramps a side", "as A, without the outer ramps onto the highway", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AA", false));
+            yield return New("Folded diamond", "all ramps on one side of the road, for a river or a railway on the other", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "BA", false));
+            yield return New("Folded diamond, other side", "all ramps on the other side of the road", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AB", false));
+            yield return New("Single point", "all ramps meet the road in one large junction on the bridge", 70, 110, new[] { s_Reach, new Knob("beside", 30, 34, 44, "from the middle of the highway to the ramps beside it"), new Knob("turn_radius", 40, 48, 65, "bend of the left turns in the middle") }, Single);
+            yield return New("Diverging diamond", "the road swaps sides on the bridge, so left turns meet no traffic", 60, 120, new[] { s_Reach, new Knob("road_distance", 105, 115, 160, "from the crossing to where the road swaps sides"), new Knob("cross_angle", 40, 45, 60, "degrees between the two directions where they swap") }, Diverging);
+        }
+
+        private static Recipe New(string name, string about, double least, double most, Knob[] knobs, Func<Site, Func<string, double>, Built> build) => new Recipe { name = name, about = about, joins = "road", least = least, most = most, knobs = knobs, build = build };
+
+        /// <summary>One side of the highway: its carriageway there, and the road in the direction towards the highway.</summary>
+        internal sealed class Half
+        {
+            public Plan plan; public Track host, road; public int k;
+            /// <summary>From the carriageway's direction to the left, to the road's.</summary>
+            public double angle;
+            public double Heading { get { road.At(0, out double h); return h; } }
+            public V Right => V.Right(Heading);
+            /// <summary>Where the carriageway is beside a place on the road so far before the crossing.</summary>
+            public double Beside(double before) => -before / Math.Tan(angle);
+            public double Along(double station) { host.At(station, out double h); return h; }
+            public string Name(string what) => what + " " + host.name;
+        }
+
+        internal static Plan Begin(Site site, string type, out Half[] halves)
+        {
+            var plan = site.Begin(type); var H = site.Carriageways(site.a, plan, 0); double t = 2 * kPi - site.Angle; var road = site.road;
+            if (t > kPi) { road = Ends.Turned(road); t -= kPi; }
+            halves = new[] { new Half { plan = plan, host = H[0], road = road, angle = t, k = 0 }, new Half { plan = plan, host = H[1], road = Ends.Turned(road), angle = t, k = 1 } };
+            foreach (string w in new[] { H[0].name, H[1].name }) { plan.ways.Add(w + " to road"); plan.ways.Add("road to " + w); }
+            return plan;
+        }
+
+        internal static Track Lay(Plan plan, Site site, Track road, string name, double from, double to)
+        {
+            var t = road.Part(from, to); t.name = name; t.kind = Kind.Road; t.width = site.roadWidth; t.lanes = Math.Max(1, (int)((site.roadWidth - 4) / 3.5)); t.twoWay = true;
+            return plan.Add(t, 2);
+        }
+
+        internal static Track Ring(Plan plan, string name, V middle, double radius, double width, double rank)
+        {
+            int n = Math.Max(24, (int)(2 * kPi * radius / 5));
+            var t = Track.Through(name, Kind.Road, Enumerable.Range(0, n + 1).Select(i => middle + V.Along(2 * kPi * i / n) * radius).ToList(), 2 * kPi * radius / n);
+            t.radius = radius; t.width = width; t.lanes = 2; t.level = true;
+            return plan.Add(t, rank);
+        }
+
+        private static Line L(V at, double heading) => new Line(at, heading);
+
+        private static Built Diamond(Site site, Func<string, double> k, double ring, bool half = false)
+        {
+            var plan = Begin(site, half ? "Half diamond" : ring > 0 ? "Double roundabout" : "Diamond", out var halves); double far = k("reach"), j = k("road_distance"), l = plan.limits.ramp; string why;
+            var road = halves[0].road;
+            if (ring > 0)
+            {
+                Lay(plan, site, road, "road in", road.first, -j - ring); Lay(plan, site, road, "road", -j + ring, j - ring); Lay(plan, site, road, "road out", j + ring, road.Last);
+                foreach (var h in halves) { var at = h.road.At(-j, out _); Ring(plan, h.Name("ring"), at, ring, 10, 2); plan.Join(at, ring + 25, h.Name("ring"), "road", "road in", "road out", h.Name("off"), h.Name("on")); }
+            }
+            else Lay(plan, site, road, "road", road.first, road.Last);
+            foreach (var h in halves)
+            {
+                var c = h.road.At(-j, out _); double b = h.Beside(j), n = h.Along(b) + (h.angle - kPi / 2) * 0.3;
+                if (!half || h.k == 0) if (plan.Reach(h.Name("off"), h.host, b - far, true, new[] { L(c - V.Along(n) * ring, n) }, new[] { 220.0 }, l, 0.5, out why) == null) return why;
+                if (!half || h.k == 1) if (plan.Reach(h.Name("on"), h.host, b + far, false, new[] { L(c + V.Along(n) * ring, n) }, new[] { 220.0 }, l, 0.5, out why) == null) return why;
+                plan.Join(c, 40, "road", h.Name("off"), h.Name("on"));
+            }
+            return plan;
+        }
+
+        /// <summary>sides: for each side of the highway A (a loop onto it) or B (a loop off it). all: with both outer ramps on each side.</summary>
+        private static Built Leaf(Site site, Func<string, double> k, string sides, bool all)
+        {
+            var plan = Begin(site, all ? "Partial cloverleaf " + sides[0] : sides == "AA" ? "Partial cloverleaf A, two ramps a side" : "Folded diamond", out var halves); double r = k("loop_radius"), start = k("loop_start"), j = 2 * r + k("around"), l = plan.limits.ramp; string why;
+            Lay(plan, site, halves[0].road, "road", halves[0].road.first, halves[0].road.Last);
+            foreach (var h in halves)
+            {
+                bool a = sides[h.k] == 'A'; var c = h.road.At(-j, out _); double b = h.Beside(j), g = h.Along(b), n = g + (h.angle - kPi / 2) * 0.3, slant = 38 * kPi / 180, far = Math.Max(k("reach"), j * 1.2 + 190);
+                string off = h.Name("off"), on = h.Name("on"), loop = h.Name("loop");
+                if (a || all) if (plan.Reach(off, h.host, b - far, true, new[] { L(c - V.Along(n) * 150, g - slant), L(c, n) }, new[] { 150.0, 110 }, l, 0.5, out why) == null) return why;
+                if (!a || all) if (plan.Reach(on, h.host, b + far, false, new[] { L(c, n), L(c + V.Along(n) * 150, g + slant) }, new[] { 110.0, 150 }, l, 0.5, out why) == null) return why;
+                plan.Join(c, 40, "road", off, on);
+                // The loop: with the road for a bit, then to the right all the way round.
+                double side = site.roadWidth / 2 * (a ? -1 : 1); var p = h.road.Beside(-start, side, out double way); double s = h.Beside(start) + (a ? -200 : 200), there = h.Along(s) + (a ? 1 : -1) * plan.limits.stubAngle;
+                Track t;
+                if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { Round(there - way - kPi) }, 170, false);
+                else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { Round(way - there) }, -170, false);
+                if (t == null) return why;
+                plan.Join(p, 38, "road", loop);
+            }
+            return plan;
+        }
+
+        /// <summary>The same turn, but to the right by more than half a turn.</summary>
+        private static double Round(double turn) { turn = Track.Wrap(turn); return turn > 0 ? turn - 2 * kPi : turn; }
+
+        private static Built Single(Site site, Func<string, double> k)
+        {
+            var plan = Begin(site, "Single point", out var halves); double far = k("reach"), y = k("beside"), r = k("turn_radius"), l = Math.Min(plan.limits.ramp, 40); string why;
+            var road = Lay(plan, site, halves[0].road, "road", halves[0].road.first, halves[0].road.Last); road.width = Math.Max(24, site.roadWidth);
+            var all = new List<string> { "road" }; var centre = halves[0].road.At(0, out _);
+            foreach (var h in halves)
+            {
+                h.host.At(0, out double g); double way = h.Heading; V beside = centre + V.Right(g) * y, right = h.Right;
+                string a = h.Name("off left"), b = h.Name("on left"), c = h.Name("off right"), d = h.Name("on right");
+                var left = plan.Reach(a, h.host, -far, true, new[] { L(beside, g), L(centre + right * 5 + V.Along(way) * 70, way) }, new[] { 200, r }, l, 0.5, out why); if (left == null) return why;
+                var onto = plan.Reach(b, h.host, far, false, new[] { L(centre - right * 5 + V.Along(way) * 70, way + kPi), L(beside, g) }, new[] { r, 200 }, l, 0.5, out why); if (onto == null) return why;
+                // The two ramps of an exit are one two-lane ramp until close to the road.
+                if (plan.Reach(c, left, Near(left, beside - V.Along(g) * 105), true, new[] { L(centre - right * 8 - V.Along(way) * (y + 60), way + kPi) }, new[] { 28.0 }, 16, 0.5, out why, slide: 60) == null) return why;
+                if (plan.Reach(d, onto, Near(onto, beside + V.Along(g) * 105), false, new[] { L(centre + right * 8 - V.Along(way) * (y + 60), way) }, new[] { 28.0 }, 16, 0.5, out why, slide: 60) == null) return why;
+                plan.Join(centre - V.Along(way) * 70, 60, "road", c, d); all.Add(a); all.Add(b); all.Add(c); all.Add(d);
+            }
+            plan.Join(centre, 72, all.ToArray());
+            return plan;
+        }
+
+        /// <summary>How far along a track it comes nearest to a place.</summary>
+        private static double Near(Track t, V at) { int n = 0; for (int i = 1; i < t.Count; i++) if ((t.p[i] - at).Length < (t.p[n] - at).Length) n = i; return t.Station(n); }
+
+        private static Built Diverging(Site site, Func<string, double> k)
+        {
+            var plan = Begin(site, "Diverging diamond", out var halves); double far = Math.Max(k("reach"), 420), j = k("road_distance"), q = k("cross_angle") * kPi / 360, a = 9; string why;
+            foreach (var h in halves)
+            {
+                var from = h.road.Beside(h.road.first, a, out double h0); var to = h.road.Beside(h.road.Last, a, out double h1); V c0 = h.road.At(-j, out double g0), c1 = h.road.At(j, out double g1), mid = h.road.Beside(0, -a, out double gm);
+                var t = Path.Corners("road " + (h.k + 1), new[] { L(from, h0), L(c0, g0 + q), L(mid, gm), L(c1, g1 - q), L(to, h1) }, new[] { 50.0, 50, 50, 50 }, 30, out why);
+                if (t == null) return why;
+                t.kind = Kind.Road; t.width = 10; t.lanes = 2; plan.Add(t, 2);
+            }
+            // Both directions are one road at one height.
+            plan.Join(halves[0].road.At(0, out _), 3000, "road 1", "road 2");
+            foreach (var h in halves)
+            {
+                double way = h.Heading, b = h.Beside(j), g = h.Along(b); double slant = 32 * kPi / 180; V r = h.Right, outer = h.road.At(-j - 55, out _), inner = h.road.At(-j + 40, out _); V u = V.Along(way);
+                string or = h.Name("off right"), nr = h.Name("on right"), ol = h.Name("off left"), nl = h.Name("on left"); double l = 20; double n = way - kPi / 2;
+                var left = plan.Reach(ol, h.host, b - far, true, new[] { L(inner, n), L(h.road.Beside(-30, -a, out _), way) }, new[] { 200.0, 28 }, l, 0.5, out why); if (left == null) return why;
+                var onto = plan.Reach(nl, h.host, b + far, false, new[] { L(h.road.Beside(-30, a, out _), way + kPi), L(inner, n) }, new[] { 28.0, 200 }, l, 0.5, out why); if (onto == null) return why;
+                if (plan.Reach(or, left, 110, true, new[] { L(outer - V.Along(n) * 100, n - slant), L(outer, n), L(outer - r * a - u * 95, way + kPi) }, new[] { 150.0, 110, 28 }, l, 0.5, out why, slide: 120) == null) return why;
+                if (plan.Reach(nr, onto, onto.Last - 110, false, new[] { L(outer + r * a - u * 95, way), L(outer, n), L(outer + V.Along(n) * 100, n + slant) }, new[] { 28.0, 110, 150 }, l, 0.5, out why, slide: 120) == null) return why;
+                plan.Join(h.road.At(-j - 80, out _), 75, or, nr, "road 1", "road 2"); plan.Join(h.road.At(-j + 50, out _), 50, ol, nl, "road 1", "road 2");
+            }
+            return plan;
+        }
+    }
+}

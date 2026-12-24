@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace RampSolver
+{
+    /// <summary>What came out: plans from best to worst, and why the others were not possible, the most frequent reason first.</summary>
+    public sealed class Answer
+    {
+        public readonly List<Plan> plans = new List<Plan>();
+        public readonly Dictionary<string, int> refused = new Dictionary<string, int>();
+        public int tried;
+        public Plan Best => plans.FirstOrDefault();
+        public string Why => refused.Count == 0 ? null : refused.OrderByDescending(r => r.Value).First().Key;
+    }
+
+    public static class Solver
+    {
+        private static List<Recipe> s_All;
+        public static IReadOnlyList<Recipe> Recipes => s_All ?? (s_All = Crossings.All().Concat(Ends.All()).Concat(Roads.All()).Concat(Rings.All()).ToList());
+
+        /// <summary>Looks for the best values of one recipe. seen: each better plan as it is found, for a preview.</summary>
+        public static Answer Run(Site site, Recipe recipe, Action<Plan> seen = null)
+        {
+            var r = new Answer(); double angle = site.Angle * 180 / Math.PI;
+            // At an end the angle is the one between A+ and the way in; at a crossing either direction of the second road will do.
+            if (recipe.joins == "end") angle = 360 - angle;
+            angle %= 180;
+            if (angle < recipe.least - 0.01 || angle > recipe.most + 0.01) { r.refused[FormattableString.Invariant($"{recipe.name} takes angles from {recipe.least:0} to {recipe.most:0} degrees, and this is {angle:0}")] = 1; return r; }
+            var random = new Random(site.seed); double[] best = null; double least = 1e9; var first = new Dictionary<string, string>();
+            var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) : k).ToArray();
+            for (int n = 0; n < site.tries; n++)
+            {
+                // First the usual values, then anywhere, and in the end closer and closer around the best so far.
+                double near = best == null ? 1 : n < site.tries / 3 ? 1 : 0.35 * (1 - (double)n / site.tries) + 0.03;
+                var at = knobs.Select((k, i) => n == 0 ? k.usual : near >= 1 ? k.from + random.NextDouble() * (k.to - k.from) : Math.Max(k.from, Math.Min(k.to, best[i] + (random.NextDouble() - 0.5) * 2 * near * (k.to - k.from)))).ToArray();
+                Func<string, double> Get = name => at[Array.FindIndex(knobs, k => k.name == name)];
+                r.tried++;
+                var b = recipe.build(site, Get); string why = b.why ?? Judge(site, recipe, b.plan, best == null && n % 4 == 0 ? 1 : 0);
+                if (why != null) { string kind = Plain(why); if (!first.TryGetValue(kind, out string f)) first[kind] = f = why; r.refused.TryGetValue(f, out int c); r.refused[f] = c + 1; continue; }
+                for (int i = 0; i < knobs.Length; i++) b.plan.used[knobs[i].name] = Math.Round(at[i], 1);
+                if (b.plan.score < least) { least = b.plan.score; best = at; seen?.Invoke(b.plan); r.plans.Insert(0, b.plan); if (r.plans.Count > 5) r.plans.RemoveAt(5); }
+            }
+            return r;
+        }
+
+        /// <summary>Reasons that only differ in their numbers count as one; the numbers of the first are kept.</summary>
+        private static string Plain(string why) => System.Text.RegularExpressions.Regex.Replace(why, @"\d+(\.\d+)?", "#");
+
+        /// <summary>Checks a plan and gives it its score, or says what is wrong with it.</summary>
+        public static string Judge(Site site, Recipe recipe, Plan p, int flips)
+        {
+            double bends = 0, length = 0;
+            foreach (var t in p.Ramps) { bends += t.rough; length += t.Length; }
+            if (!recipe.weaves) { string w = Weaves(p); if (w != null) return w; }
+            string why = Levels.Solve(p, flips); if (why != null) return why;
+            why = Spans(p); if (why != null) return why;
+            double outside = 0;
+            if (site.inside != null)
+                foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) if (!Inside(site.inside, t.p[i])) outside += t.step;
+            if (site.mustStayInside && outside > 0) return FormattableString.Invariant($"{outside:0} m of ramps lie outside the given area");
+            var size = p.Size; double tight = p.Ramps.Min(t => t.radius), high = 0;
+            foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) high += (t.y[i] - p.Ground(t, i)) * t.step;
+            // How much further the ramps turn than from one road to the other: a ramp that swings out and back does not flow.
+            double extra = p.Ramps.Sum(t => t.radius < 50 ? 0 : t.turned - Math.Abs(t.heading[t.Count - 1] - t.heading[0]));
+            p.score = site.size * (Math.Max(size.x, size.z) / 150 + length / 2500 + outside / 100) + site.flow * (bends * 4e4 + 60 / tight + 0.5 * extra) + site.height * (p.Top / 15 + high / 40000);
+            return null;
+        }
+
+        /// <summary>On each side of a highway every exit has to come before every entry. Otherwise those who enter and those who leave cross.</summary>
+        private static string Weaves(Plan p)
+        {
+            foreach (var g in p.mouths.Where(m => m.host.kind == Kind.Main && m.side != Side.On).GroupBy(m => m.host.name + m.side))
+            {
+                var l = g.OrderBy(m => m.station).ToList();
+                for (int i = 1; i < l.Count; i++)
+                {
+                    double d = l[i].station - l[i - 1].station;
+                    if (l[i].leaves && !l[i - 1].leaves && d < p.limits.weave) return $"{l[i - 1].ramp.name} enters just before {l[i].ramp.name} leaves, so traffic weaves";
+                    // Between two exits, or two entries, there has to be room for the lane of the second.
+                    if (l[i].leaves == l[i - 1].leaves && d < 60) return $"{l[i - 1].ramp.name} and {l[i].ramp.name} are too close together on the highway";
+                }
+            }
+            return null;
+        }
+
+        /// <summary>A bridge needs a place for a pillar at least every so many metres, and none may stand on a road below.</summary>
+        private static string Spans(Plan p)
+        {
+            foreach (var g in p.meetings.Where(m => !m.same).GroupBy(m => m.Over))
+            {
+                var free = Enumerable.Repeat(true, g.Key.Count).ToArray();
+                foreach (var m in g)
+                {
+                    var up = m.Over; var low = m.Under; double near = low.width / 2 + p.limits.pillar; int a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - 1), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + 1);
+                    var il = m.aOver ? m.ib : m.ia; int from = Math.Max(0, il.Min() - 4), to = Math.Min(low.Count - 1, il.Max() + 4);
+                    for (int i = a; i <= b; i++) for (int j = from; j <= to; j++) if ((up.p[i] - low.p[j]).Length < near) { free[i] = false; break; }
+                }
+                for (int i = 0, run = 0; i < free.Length; i++)
+                {
+                    run = free[i] ? 0 : run + 1;
+                    if ((run + 1) * g.Key.step > p.limits.bridge) return $"{g.Key.name} has no place for a pillar over {Math.Round((run + 1) * g.Key.step)} m at {g.Key.p[i]}";
+                }
+            }
+            return null;
+        }
+
+        public static bool Inside(V[] outline, V q)
+        {
+            bool r = false;
+            for (int i = 0, j = outline.Length - 1; i < outline.Length; j = i++)
+                if (outline[i].z > q.z != outline[j].z > q.z && q.x < (outline[j].x - outline[i].x) * (q.z - outline[i].z) / (outline[j].z - outline[i].z) + outline[i].x) r = !r;
+            return r;
+        }
+    }
+}
