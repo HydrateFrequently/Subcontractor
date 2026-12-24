@@ -254,6 +254,7 @@ namespace CityMcp
             Undo.Clear();
             Highway.Forget();
             Network.Forget();
+            Older.Forget();
             Plans.CityChanged();
             PlanGame.Loaded();
             Reborn.Clear();
@@ -571,6 +572,7 @@ namespace CityMcp
                     if (trees.kept > 0) m_Result.trees_left_protected = trees.kept;
                 }
                 catch (Exception e) { Mod.log.Error(e, "trees on new roads"); }
+            if (!m_Op.dryRun) Older.Made(m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)));
             if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
             m_Zoned = 0;
         }
