@@ -24,7 +24,7 @@ namespace CityMcp
         /// <summary>The names to draw over the map: [["Point A", left %, top %, sent], ...]. The rings are drawn by MarkOverlaySystem.</summary>
         public readonly ValueBinding<string> marks = new ValueBinding<string>("cityMcp", "marks", "[]");
         /// <summary>The marked places, on the ground or on the water above it.</summary>
-        public static readonly List<(string name, float3 at, bool sent)> Now = new List<(string, float3, bool)>();
+        public static readonly List<(string name, float3 at, bool sent, bool wet)> Now = new List<(string, float3, bool, bool)>();
         private int m_Count;
         private float m_Next;
 
@@ -52,11 +52,12 @@ namespace CityMcp
             var ground = City.Sys<TerrainSystem>().GetHeightData();
             var water = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
             deps.Complete();
+            if (!ground.isCreated || !water.isCreated) return; // just after a city has loaded
             foreach (var m in all)
             {
                 var p = new float3(m.x, 0, m.z);
-                p.y = TerrainUtils.SampleHeight(ref ground, p) + math.max(0f, WaterUtils.SampleDepth(ref water, p));
-                Now.Add((m.name, p, m.sent));
+                p.y = WaterUtils.SampleHeight(ref water, ref ground, p, out float depth);
+                Now.Add((m.name, p, m.sent, depth >= 0.2f));
             }
         }
 
@@ -66,7 +67,7 @@ namespace CityMcp
             var cam = Now.Count > 0 ? Camera.main : null;
             if (cam == null) return "[]";
             var parts = new List<string>();
-            foreach (var (name, at, sent) in Now)
+            foreach (var (name, at, sent, _) in Now)
             {
                 var v = cam.WorldToViewportPoint(at);
                 if (v.z <= 0f || v.x < -0.05f || v.x > 1.05f || v.y < -0.05f || v.y > 1.05f) continue; // behind the camera, or off the screen
@@ -116,12 +117,15 @@ namespace CityMcp
             float3 eye = cam.transform.position;
             var buffer = m_Overlay.GetBuffer(out var deps);
             deps.Complete();
-            foreach (var (_, at, sent) in MapPoint.Now)
+            foreach (var (_, at, sent, wet) in MapPoint.Now)
             {
                 var color = sent ? new Color(1f, 0.8f, 0.2f, 0.95f) : new Color(0.35f, 0.8f, 1f, 0.95f);
                 float size = math.clamp(math.distance(eye, at) * 0.025f, 8f, 160f); // about as large on the screen from near and far
-                buffer.DrawCircle(color, new Color(0f, 0f, 0f, 0f), size * 0.12f, OverlayRenderSystem.StyleFlags.Projected, new float2(0f, 1f), at, size);
-                buffer.DrawCircle(color, at, size * 0.2f);
+                // As the game's own circles: over water flat at the height of its surface, on land laid onto the ground, so that a slope hides no part.
+                var style = wet ? (OverlayRenderSystem.StyleFlags)0 : OverlayRenderSystem.StyleFlags.Projected;
+                var north = new float2(0f, 1f);
+                buffer.DrawCircle(color, new Color(color.r, color.g, color.b, 0f), size * 0.12f, style, north, at, size);
+                buffer.DrawCircle(color, color, 0f, style, north, at, size * 0.2f);
             }
         }
     }
