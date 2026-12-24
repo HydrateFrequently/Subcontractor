@@ -98,7 +98,7 @@ namespace CityMcp
                     // A name that no save on disk has; Save refuses one that exists all the same. When anything fails, nothing is loaded.
                     string backup = await MainThreadSystem.City(() => SaveName.Free("Subcontractor backup " + DateTime.Now.ToString("yyyyMMdd-HHmmss"), Saves.ExistsNow));
                     await Saves.Save(backup);
-                    if (!await MainThreadSystem.City(() => Saves.ExistsNow(backup))) throw new ToolError($"The save \"{backup}\" is not on disk after saving, so the test city was not loaded.");
+                    if (!await MainThreadSystem.City(() => Saves.ExistsNow(backup))) throw new ToolError(FormattableString.Invariant($"The save \"{backup}\" is not on disk after saving, so the test city was not loaded."));
                     saved = backup;
                 }
                 if (stop.IsCancellationRequested) throw Work.Stopped;
@@ -134,7 +134,7 @@ namespace CityMcp
                 }
             }
             catch (Exception e) { Mod.log.Error(e, "standard test report"); said = "Standard test: " + report.Line() + ", but the report could not be written: " + e.Message; }
-            if (saved != null) said += $"\nYour city was saved first as \"{saved}\".";
+            if (saved != null) said += FormattableString.Invariant($"\nYour city was saved first as \"{saved}\".");
             Mod.log.Info(said);
             s_Last = said.Split('\n')[0];
             Mcp.Reserved = null;
@@ -166,7 +166,7 @@ namespace CityMcp
                 MapInfo map = null;
                 foreach (var m in AssetDatabase.global.GetAssets<MapMetadata>())
                     if (m.target != null && m.target.displayName == kMap) { map = m.target; map.metaData = m; break; }
-                if (map == null) throw new ToolError($"The game's map \"{kMap}\" was not found.");
+                if (map == null) throw new ToolError(FormattableString.Invariant($"The game's map \"{kMap}\" was not found."));
                 // The quick-save key saves under the name of the last save. In the test city it would replace the player's own save, so the name goes first.
                 var name = typeof(MenuUISystem).GetField("m_LastSaveNameBinding", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(City.Sys<MenuUISystem>()) as ValueBinding<string>;
                 if (name == null) throw new ToolError("This version of the game keeps the name for quick-save elsewhere, so the test does not start: a quick-save in the test city could replace your own save.");

@@ -23,6 +23,18 @@ namespace CityMcp
     /// <summary>The result of one run of the standard test, its text for the player, and what changed since the run before. No game types, so it can be tested outside the game.</summary>
     public sealed class BenchReport
     {
+        /// <summary>The ids in an answer's "created" list.</summary>
+        public static IEnumerable<string> Made(JObject answer)
+        {
+            var found = new List<string>();
+            foreach (var c in answer["content"] as JArray ?? new JArray())
+            {
+                try { if (JObject.Parse((string)c["text"] ?? "")["created"] is JArray ids) found.AddRange(ids.Select(x => (string)x)); }
+                catch (Newtonsoft.Json.JsonException) { }
+            }
+            return found;
+        }
+
         public const string Pass = "pass", Fail = "fail", NotRun = "not run";
         /// <summary>Goes up when the tasks change so much that older runs cannot be compared.</summary>
         public const int Version = 1;
@@ -81,24 +93,24 @@ namespace CityMcp
             foreach (var key in setup.Keys.Union(old.setup.Keys))
             {
                 setup.TryGetValue(key, out string now); old.setup.TryGetValue(key, out string was);
-                if (now != was) other.Add($"{key}: was {was ?? "not recorded"}, now {now ?? "not recorded"}");
+                if (now != was) other.Add(FormattableString.Invariant($"{key}: was {was ?? "not recorded"}, now {now ?? "not recorded"}"));
             }
             foreach (var c in checks)
             {
                 var o = old.checks.FirstOrDefault(x => x.id == c.id);
-                if (o == null) { other.Add($"New check: {c.name} ({c.status})"); continue; }
-                if (c.status != o.status) (c.status == Pass ? good : bad).Add($"{(c.status == Pass ? "Better" : c.status == Fail ? "WORSE" : "Not run now")}: {c.name} (was {o.status}, now {c.status})");
+                if (o == null) { other.Add(FormattableString.Invariant($"New check: {c.name} ({c.status})")); continue; }
+                if (c.status != o.status) (c.status == Pass ? good : bad).Add(FormattableString.Invariant($"{(c.status == Pass ? "Better" : c.status == Fail ? "WORSE" : "Not run now")}: {c.name} (was {o.status}, now {c.status})"));
                 if (c.value != null && o.value != null && c.unit == o.unit && Math.Abs(c.value.Value - o.value.Value) > Math.Max(0.05, Math.Abs(o.value.Value) * 0.01))
-                    other.Add($"{c.name}: was {N(o.value.Value)} {c.unit}, now {N(c.value.Value)} {c.unit}".Replace(" ,", ","));
+                    other.Add(FormattableString.Invariant($"{c.name}: was {N(o.value.Value)} {c.unit}, now {N(c.value.Value)} {c.unit}").Replace(" ,", ","));
             }
-            foreach (var o in old.checks) if (checks.All(c => c.id != o.id)) bad.Add($"Missing now: {o.name} (was {o.status})");
+            foreach (var o in old.checks) if (checks.All(c => c.id != o.id)) bad.Add(FormattableString.Invariant($"Missing now: {o.name} (was {o.status})"));
             foreach (var p in parts)
             {
                 var o = old.parts.FirstOrDefault(x => x.name == p.name);
                 if (o == null) continue;
                 // Small differences are only the computer being busy.
-                if (Math.Abs(p.ms - o.ms) > 2000 && (p.ms > o.ms * 1.5 || o.ms > p.ms * 1.5)) other.Add($"Time for {p.name}: was {Seconds(o.ms)}, now {Seconds(p.ms)}");
-                if (p.refusals != o.refusals) other.Add($"Refused calls in {p.name}: were {o.refusals}, now {p.refusals}");
+                if (Math.Abs(p.ms - o.ms) > 2000 && (p.ms > o.ms * 1.5 || o.ms > p.ms * 1.5)) other.Add(FormattableString.Invariant($"Time for {p.name}: was {Seconds(o.ms)}, now {Seconds(p.ms)}"));
+                if (p.refusals != o.refusals) other.Add(FormattableString.Invariant($"Refused calls in {p.name}: were {o.refusals}, now {p.refusals}"));
             }
             return bad.Concat(good).Concat(other).ToList();
         }
@@ -106,8 +118,8 @@ namespace CityMcp
         /// <summary>One line for the chat.</summary>
         public string Line()
         {
-            string s = $"{Count(Pass)} passed, {Count(Fail)} failed";
-            if (Count(NotRun) > 0) s += $", {Count(NotRun)} not run";
+            string s = FormattableString.Invariant($"{Count(Pass)} passed, {Count(Fail)} failed");
+            if (Count(NotRun) > 0) s += FormattableString.Invariant($", {Count(NotRun)} not run");
             return s + (finished ? "" : ". It did not finish: " + (problem ?? "unknown reason").TrimEnd('.'));
         }
 
@@ -136,7 +148,7 @@ namespace CityMcp
             Block(b, "LOOK AT THIS YOURSELF", look);
             Block(b, "PASSED", checks.Where(c => c.status == Pass).Select(One));
             Block(b, "SETUP", setup.Select(s => s.Key + ": " + s.Value));
-            Block(b, "TIME AND PLACES", parts.Select(p => $"{p.name}: {Seconds(p.ms)}, {p.calls} calls, {p.refusals} refused" + (p.place == null ? "" : ", at " + p.place)));
+            Block(b, "TIME AND PLACES", parts.Select(p => FormattableString.Invariant($"{p.name}: {Seconds(p.ms)}, {p.calls} calls, {p.refusals} refused") + (p.place == null ? "" : ", at " + p.place)));
             return b.ToString();
         }
     }

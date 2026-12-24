@@ -29,8 +29,8 @@ namespace CityMcp
             if (!main.Ok) { m_Report.Skip("agent.done", "The agent finishes by itself", "the highway for the task was not built: " + main.Told); return; }
             await Settle();
             var south = c + new float2(0f, -700f);
-            string prompt = $"A highway runs from west to east through {c.x:0},{c.y + 400f:0} (x,z). Build a new highway of the same type from {south.x:0},{south.y:0} north to it, and join the two with an interchange, so that traffic can go from each of them to the other in every direction. Leave the south end of the new highway open. Build nothing else.";
-            m_Report.setup["Agent and helpers"] = $"{kModel}, effort {kEffort}, no helpers";
+            string prompt = FormattableString.Invariant($"A highway runs from west to east through {c.x:0},{c.y + 400f:0} (x,z). Build a new highway of the same type from {south.x:0},{south.y:0} north to it, and join the two with an interchange, so that traffic can go from each of them to the other in every direction. Leave the south end of the new highway open. Build nothing else.");
+            m_Report.setup["Agent and helpers"] = FormattableString.Invariant($"{kModel}, effort {kEffort}, no helpers");
             string rules = Rules.Text();
             m_Report.setup["Own instructions"] = rules.Length == 0 ? "none" : rules.Length + " characters";
 
@@ -38,8 +38,17 @@ namespace CityMcp
             var mine = (config.appModel, config.appEffort, config.helpersOff, config.agent);
             var ended = new TaskCompletionSource<(string how, string reply)>(TaskCreationOptions.RunContinuationsAsynchronously);
             int calls = 0, refused = 0;
-            Action<string, JObject, JObject, long, string> count = (tool, args, answer, ms, job) => { Interlocked.Increment(ref calls); if (answer["isError"] != null) Interlocked.Increment(ref refused); };
+            // The interchange's own roads, from the answers of the tools that place one: they are measured as ramps, not as the agent's highway.
+            var stamped = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+            Action<string, JObject, JObject, long, string> count = (tool, args, answer, ms, job) =>
+            {
+                Interlocked.Increment(ref calls);
+                if (answer["isError"] != null) { Interlocked.Increment(ref refused); return; }
+                if (tool == "place_interchange") foreach (var id in BenchReport.Made(answer)) stamped[id] = true;
+            };
             Action<string, string> end = (how, reply) => ended.TrySetResult((how, reply));
+            var box = Around(c, 1190f, 880f);
+            var there = await Main(() => new HashSet<Entity>(Now(box, kHighway).Select(x => x.e)));
             int before = await Money();
             var watch = Stopwatch.StartNew();
             string limit = null;
@@ -62,8 +71,8 @@ namespace CityMcp
                 while (!ended.Task.IsCompleted)
                 {
                     await Task.WhenAny(ended.Task, Task.Delay(500));
-                    Bench.Status($"Agent: {Volatile.Read(ref calls)} tool calls, {watch.Elapsed.TotalMinutes:0.0} minutes");
-                    if (limit == null) limit = m_Stop.IsCancellationRequested ? "stopped" : Volatile.Read(ref calls) >= kCalls ? $"stopped after {kCalls} tool calls" : watch.Elapsed.TotalMinutes >= kMinutes ? $"stopped after {kMinutes} minutes" : null;
+                    Bench.Status(FormattableString.Invariant($"Agent: {Volatile.Read(ref calls)} tool calls, {watch.Elapsed.TotalMinutes:0.0} minutes"));
+                    if (limit == null) limit = m_Stop.IsCancellationRequested ? "stopped" : Volatile.Read(ref calls) >= kCalls ? FormattableString.Invariant($"stopped after {kCalls} tool calls") : watch.Elapsed.TotalMinutes >= kMinutes ? FormattableString.Invariant($"stopped after {kMinutes} minutes") : null;
                     else if (watch.Elapsed.TotalMinutes >= kMinutes + 2) break;
                     // From the limit on, the agent changes nothing more, also when Stop does not reach the app at once.
                     if (limit != null) Mcp.Reserved = "The standard test's limit was reached, so nothing more may be built now. Nothing was done. End your reply.";
@@ -87,23 +96,26 @@ namespace CityMcp
             var price = Models.All.First(m => m.line == kModel);
             // What was not read from the cache counts as written to it, which is what nearly all of it is.
             double usd = price.Cost(0, used.input - used.cached, used.cached, used.output);
-            m_Part.calls += calls; m_Part.refusals += refused;
+            m_Part.calls = calls; m_Part.refusals = refused; // the agent's own calls, as under Tool calls: the road for the task is the test's
             m_Report.Add("agent.done", "The agent finishes by itself", limit == null && said.how == "done", limit ?? said.how);
-            m_Report.Add("agent.time", "Time the agent took", true, $"{watch.Elapsed.TotalMinutes:0.0} minutes", watch.Elapsed.TotalSeconds, "seconds");
-            m_Report.Add("agent.calls", "Tool calls", true, $"{calls}, of which {refused} were refused", calls, "calls");
-            m_Report.Add("agent.cost", "Cost of the agent", true, $"about ${usd:0.00} at list price: {used.input:N0} tokens in, {used.cached:N0} of them from the cache, {used.output:N0} out", usd, "dollars");
+            m_Report.Add("agent.time", "Time the agent took", true, FormattableString.Invariant($"{watch.Elapsed.TotalMinutes:0.0} minutes"), watch.Elapsed.TotalSeconds, "seconds");
+            m_Report.Add("agent.calls", "Tool calls", true, FormattableString.Invariant($"{calls}, of which {refused} were refused"), calls, "calls");
+            m_Report.Add("agent.cost", "Cost of the agent", true, FormattableString.Invariant($"about ${usd:0.00} at list price: {used.input:N0} tokens in, {used.cached:N0} of them from the cache, {used.output:N0} out"), usd, "dollars");
             int paid = before - await Money();
-            m_Report.Add("agent.money", "The city pays for what the agent builds", paid > 0, $"{paid:N0}", paid, "money");
+            m_Report.Add("agent.money", "The city pays for what the agent builds", paid > 0, FormattableString.Invariant($"{paid:N0}"), paid, "money");
 
-            var box = Around(c, 1190f, 880f);
-            await Shape("agent", "The agent's highway", await Roads(box, kHighway));
+            var all = await Roads(box, null);
+            await Shape("agent", "The agent's highway", all.Where(x => !stamped.ContainsKey(x.id) && !there.Contains(x.e) && City.EM.Exists(x.e) && Highway(x.e)).ToList());
+            if (stamped.Count > 0) await Shape("agent.ramps", "The interchange's roads", all.Where(x => stamped.ContainsKey(x.id)).ToList(), kRampRadius, kRampSlope);
             var (near, reaches, back) = await Main(() => Joined(box, south, c.y + 400f));
-            m_Report.Add("agent.south", "The new highway starts where it was asked to", near <= 60f, near < float.MaxValue ? $"{near:0} m from there" : "there is no road there");
-            m_Report.Add("agent.ways", "Traffic can go from the new highway both ways, and from both ways to it", reaches == 2 && back == 2, $"from the south to {reaches} of 2 ends, from {back} of 2 ends to the south (by the direction of the roads; no cars were driven)");
+            m_Report.Add("agent.south", "The new highway starts where it was asked to", near <= 60f, near < float.MaxValue ? FormattableString.Invariant($"{near:0} m from there") : "there is no road there");
+            m_Report.Add("agent.ways", "Traffic can go from the new highway both ways, and from both ways to it", reaches == 2 && back == 2, FormattableString.Invariant($"from the south to {reaches} of 2 ends, from {back} of 2 ends to the south (by the direction of the roads; no cars were driven)"));
             await Picture("agent-interchange", c + new float2(0f, 400f), 700f, "The agent's interchange: does it look right?");
             await Picture("agent-all", c, 1400f, "The agent's whole work: is it what you would have built?");
             m_Report.look.Add("What the agent said at the end: " + Fmt.Cut((said.reply ?? "").Replace("\r", "").Replace("\n", " "), 1500));
         }
+
+        private bool Highway(Entity e) => City.PrefabOf(e) == kHighway;
 
         /// <summary>
         /// How far the nearest highway end is from the place in the south, how many of the main highway's two far ends a car from there can reach,

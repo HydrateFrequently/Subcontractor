@@ -1,6 +1,6 @@
 using System;
 using System.Linq;
-using CityMcp;
+using CityMcp; using Newtonsoft.Json.Linq;
 
 // The standard test's report: counting, reading back, and what it says about the run before.
 static class BenchTest
@@ -60,6 +60,13 @@ static class BenchTest
         bool stopped = false; try { SaveName.Free("x", n => true); } catch (ToolError) { stopped = true; }
         Ok("when every name is taken, nothing is saved: it stops", stopped);
         Console.WriteLine(bad == 0 ? "all ok" : bad + " bad");
+        var placed = JObject.Parse("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true,\\\"created\\\":[\\\"1:7\\\",\\\"2:7\\\"]}\"}]}");
+        Ok("the interchange's own roads are read from its answer", string.Join(",", BenchReport.Made(placed)) == "1:7,2:7");
+        Ok("  an answer without them, or not in JSON, gives none", !BenchReport.Made(JObject.Parse("{\"content\":[{\"type\":\"text\",\"text\":\"not built\"}]}")).Any() && !BenchReport.Made(new JObject()).Any());
+        var was = System.Threading.Thread.CurrentThread.CurrentCulture;
+        System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("sv-SE");
+        Ok("numbers in the report have a point, whatever the language", FormattableString.Invariant($"{6.6:0.0}% {0.09:0.00} {139229:N0}") == "6.6% 0.09 139,229");
+        System.Threading.Thread.CurrentThread.CurrentCulture = was;
         return bad == 0 ? 0 : 1;
     }
 }

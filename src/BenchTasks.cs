@@ -30,6 +30,7 @@ namespace CityMcp
     {
         private const string kHighway = "Highway Oneway - 2 lanes", kWide = "Highway Oneway - 3 lanes", kRamp = "Highway Oneway - 1 lane", kRoad = "Medium Road";
         private const int kMoney = 200000000;
+        private const float kRampRadius = 30f, kRampSlope = 6.5f; // the least ramp bend place_interchange accepts, and the guide's "about 6%" with the same leeway as the highway's 4%
         private const float kRadius = 350f, kMeasured = 315f; // the bend that is asked for, and the least that may be measured: the inner carriageway is a little tighter
 
         private readonly BenchReport m_Report;
@@ -62,12 +63,12 @@ namespace CityMcp
             var made = await Paid("highway", "The highway", "build_highway", args, dry.ok ? dry.Number("cost") : null);
             if (!made.ok) return;
             await Shape("highway", "The highway", await Roads(box, kHighway));
-            m_Report.Add("highway.heights", "The highway stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5, $"off by at most {made.Number("heights_off_by_at_most_m")} m");
+            m_Report.Add("highway.heights", "The highway stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m"));
             await Picture("highway", c + new float2(100f, -200f), 900f, "Highway: are the bend and the heights smooth?");
             var undone = await Call("undo_last", new JObject());
             await Settle();
             int left = (await Roads(box, kHighway)).Count - before.Count;
-            m_Report.Add("highway.undo", "Undo takes the whole highway away again", undone.Ok && left == 0, undone.Ok ? $"{left} pieces left" : undone.Told);
+            m_Report.Add("highway.undo", "Undo takes the whole highway away again", undone.Ok && left == 0, undone.Ok ? FormattableString.Invariant($"{left} pieces left") : undone.Told);
         }
 
         /// <summary>An interchange on a straight highway, the calculator's yes and no, and a road from the open ends.</summary>
@@ -83,9 +84,9 @@ namespace CityMcp
             var dry = await Call("place_interchange", With(ask, "dry_run", true));
             var placed = await Paid("interchange", "The interchange", "place_interchange", ask, dry.ok ? dry.Number("cost") : null);
             if (!placed.ok) return;
-            m_Report.Add("interchange.weave", "The interchange has every direction and does not weave", placed.data["weaves_over_m"] == null && placed.data["missing_directions"] == null, $"{placed.data["prefab"]}, weaves over: {placed.data["weaves_over_m"] ?? "nothing"}, missing directions: {placed.data["missing_directions"] ?? "none"}");
+            m_Report.Add("interchange.weave", "The interchange has every direction and does not weave", placed.data["weaves_over_m"] == null && placed.data["missing_directions"] == null, FormattableString.Invariant($"{placed.data["prefab"]}, weaves over: {placed.data["weaves_over_m"] ?? "nothing"}, missing directions: {placed.data["missing_directions"] ?? "none"}"));
             var open = (placed.data["ends"] as JArray ?? new JArray()).Where(e => (int?)e["roads"] == 1).Select(e => (string)e["id"]).ToList();
-            m_Report.Add("interchange.ends", "The interchange names its two open ends", open.Count == 2, $"{open.Count} open ends");
+            m_Report.Add("interchange.ends", "The interchange names its two open ends", open.Count == 2, FormattableString.Invariant($"{open.Count} open ends"));
             await Picture("interchange", middle, 700f, "Interchange: do the ramps look right, and does each get its own lane?");
             if (open.Count != 2) return;
 
@@ -113,13 +114,13 @@ namespace CityMcp
 
             var yes = await Call("road_calculator", new JObject { ["from_ends"] = ends, ["points"] = new JArray { At(far) } });
             var road = yes.ok ? yes.data["road"] as JObject : null;
-            m_Report.Add("calculator.yes", "The calculator finds the road that does fit", road?["number"] != null, yes.ok ? road != null ? $"{road["length_m"]} m, tightest bend {road["tightest_radius_m"]} m" : Fmt.Cut((string)yes.data["wrong"], 200) : yes.Told);
+            m_Report.Add("calculator.yes", "The calculator finds the road that does fit", road?["number"] != null, yes.ok ? road != null ? FormattableString.Invariant($"{road["length_m"]} m, tightest bend {road["tightest_radius_m"]} m") : Fmt.Cut((string)yes.data["wrong"], 200) : yes.Told);
             if (road?["number"] == null) return;
             var joined = await Paid("calculator.built", "The road the calculator promised", "build_highway", new JObject { ["number"] = road["number"] }, (double?)road["cost"]);
             if (!joined.ok) return;
             bool both = await Main(() => open.All(id => { var n = Fmt.Entity(id); return Courses.Alive(n) && Courses.Ends(n).Count == 2; }));
             m_Report.Add("calculator.joined", "It joins both open ends of the interchange", both, both ? null : "an end is still open");
-            m_Report.Add("calculator.bend", "Its bends are as wide as the calculator said", joined.Number("tightest_radius_m") >= kRadius && joined.Number("tightest_radius_m") >= (double?)road["tightest_radius_m"] - 1, $"{joined.Number("tightest_radius_m")} m", joined.Number("tightest_radius_m"), "m");
+            m_Report.Add("calculator.bend", "Its bends are as wide as the calculator said", joined.Number("tightest_radius_m") >= kRadius && joined.Number("tightest_radius_m") >= (double?)road["tightest_radius_m"] - 1, FormattableString.Invariant($"{joined.Number("tightest_radius_m")} m"), joined.Number("tightest_radius_m"), "m");
             await Picture("joined-road", at + away * 200f, 600f, "Road from the interchange: does it go on from the ramps without a kink?");
         }
 
@@ -149,14 +150,14 @@ namespace CityMcp
                 if (!made.ok) continue;
                 var (joint, ramp, through, lane) = await Main(() => Links(Now(box, kHighway), Now(box, kWide), Now(box, kRamp), leaves));
                 m_Report.Add(id + ".lane", what + " has a lane of its own on the highway", lane, lane ? null : "the highway has no extra lane at the joint");
-                m_Report.Add(id + ".links", what + " is connected for traffic, and the highway goes on", ramp > 0 && through >= 2, $"lanes linked with the ramp: {ramp}, lanes that go on along the highway: {through} (read from the game's lanes; no cars were driven)", ramp, "lanes");
+                m_Report.Add(id + ".links", what + " is connected for traffic, and the highway goes on", ramp > 0 && through >= 2, FormattableString.Invariant($"lanes linked with the ramp: {ramp}, lanes that go on along the highway: {through} (read from the game's lanes; no cars were driven)"), ramp, "lanes");
                 await Picture(leaves ? "ramp-off" : "ramp-on", joint.Equals(default(float2)) ? at : joint, 220f, (leaves ? "Ramp off" : "Ramp on") + ": does the extra lane run into the ramp without a kink or a gap?");
                 var undone = await Call("undo_last", new JObject());
                 await Settle();
                 var after = await Roads(box, kHighway);
                 float now = after.Sum(s => MathUtils.Length(s.curve.xz));
                 bool gone = (await Roads(box, kRamp)).Count == ramps && (await Roads(box, kWide)).Count == wides;
-                m_Report.Add(id + ".undo", "Undo of that ramp puts the old highway back", undone.Ok && gone && math.abs(now - length) < 5f, undone.Ok ? $"{length:0} m of highway before, {now:0} m after, {(gone ? "no" : "still a")} ramp or extra lane left" : undone.Told);
+                m_Report.Add(id + ".undo", "Undo of that ramp puts the old highway back", undone.Ok && gone && math.abs(now - length) < 5f, undone.Ok ? FormattableString.Invariant($"{length:0} m of highway before, {now:0} m after, {(gone ? "no" : "still a")} ramp or extra lane left") : undone.Told);
             }
         }
 
@@ -196,12 +197,12 @@ namespace CityMcp
                 var roads = await Roads(strip, kHighway);
                 int left = await Main(() => TreesOn(roads));
                 if (trees == 0) m_Report.Skip("clearing.trees", "No tree stands on the new highway", "no tree could be planted there");
-                else m_Report.Add("clearing.trees", "No tree stands on the new highway", left == 0, $"{trees} trees around it before, {left} on the road after, Anarchy {(m_Report.setup.TryGetValue("Anarchy", out string on) ? on : "unknown")}", left, "trees");
+                else m_Report.Add("clearing.trees", "No tree stands on the new highway", left == 0, FormattableString.Invariant($"{trees} trees around it before, {left} on the road after, Anarchy {(m_Report.setup.TryGetValue("Anarchy", out string on) ? on : "unknown")}"), left, "trees");
                 if (zoned.Count == 0) m_Report.Skip("clearing.zoned", "Zoned buildings in the way are gone", why);
                 else
                 {
                     int stay = await Main(() => zoned.Count(Courses.Alive));
-                    m_Report.Add("clearing.zoned", "Zoned buildings in the way are gone", stay == 0, $"{zoned.Count} stood in the way, {stay} still stand");
+                    m_Report.Add("clearing.zoned", "Zoned buildings in the way are gone", stay == 0, FormattableString.Invariant($"{zoned.Count} stood in the way, {stay} still stand"));
                 }
                 if (beside.Count == 0) m_Report.Skip("clearing.beside", "A placed building beside the highway stays", "it could not be placed");
                 else m_Report.Add("clearing.beside", "A placed building beside the highway stays", await Main(() => beside.All(Courses.Alive)), placed);
@@ -233,21 +234,21 @@ namespace CityMcp
             var box = Around(c, 340f, 60f);
             var before = (await Roads(box, kRoad)).OrderBy(s => s.a.x + s.b.x).ToList();
             double bumps = await Main(() => Bumps(before));
-            if (!(bumps > 1.5)) { m_Report.Skip("slope", "even_slope makes the road one even slope", $"the test road is already within {bumps:0.0} m of one slope"); return; }
+            if (!(bumps > 1.5)) { m_Report.Skip("slope", "even_slope makes the road one even slope", FormattableString.Invariant($"the test road is already within {bumps:0.0} m of one slope")); return; }
             int money = await Money();
             var even = await Call("even_slope", new JObject { ["ids"] = new JArray(before.Select(s => (object)s.id).ToArray()) });
             await Settle();
             var after = await Roads(box, kRoad);
             double left = await Main(() => Bumps(after));
-            m_Report.Add("slope", "even_slope makes the road one even slope", even.Ok && left <= 0.6, even.Ok ? $"up to {bumps:0.0} m off a straight slope before, {left:0.0} m after" : even.Told, left, "m");
+            m_Report.Add("slope", "even_slope makes the road one even slope", even.Ok && left <= 0.6, even.Ok ? FormattableString.Invariant($"up to {bumps:0.0} m off a straight slope before, {left:0.0} m after") : even.Told, left, "m");
             if (!even.Ok) return;
             int paid = money - await Money();
-            m_Report.Add("slope.free", "even_slope costs nothing, as it says", paid == 0, $"the city paid {paid}");
+            m_Report.Add("slope.free", "even_slope costs nothing, as it says", paid == 0, FormattableString.Invariant($"the city paid {paid}"));
             await Picture("even-slope", c, 350f, "Even slope: is the road one steady ramp?");
             var undone = await Call("undo_last", new JObject());
             await Settle();
             double again = await Main(() => Bumps(Now(box, kRoad)));
-            m_Report.Add("slope.undo", "Undo gives the road its old heights back", undone.Ok && math.abs(again - bumps) <= 0.5, undone.Ok ? $"{again:0.0} m off a straight slope again" : undone.Told);
+            m_Report.Add("slope.undo", "Undo gives the road its old heights back", undone.Ok && math.abs(again - bumps) <= 0.5, undone.Ok ? FormattableString.Invariant($"{again:0.0} m off a straight slope again") : undone.Told);
         }
 
         // ---- checks that several tasks share ----
@@ -262,20 +263,21 @@ namespace CityMcp
             m_Report.Add(id + ".built", what + " is built", r.Ok, r.Ok ? r.Warnings : r.Told);
             if (!r.Ok) { r.ok = false; return r; }
             double? cost = r.Number("cost");
-            m_Report.Add(id + ".price", what + " has a price, and the city pays it", cost > 0 && paid == cost, $"price {cost?.ToString("N0") ?? "none"}, paid {paid:N0}", cost, "money");
-            if (told != null) m_Report.Add(id + ".told", what + " costs what was said before", cost == told, $"said {told:N0}, then {cost:N0}");
+            m_Report.Add(id + ".price", what + " has a price, and the city pays it", cost > 0 && paid == cost, FormattableString.Invariant($"price {cost?.ToString("N0") ?? "none"}, paid {paid:N0}"), cost, "money");
+            if (told != null) m_Report.Add(id + ".told", what + " costs what was said before", cost == told, FormattableString.Invariant($"said {told:N0}, then {cost:N0}"));
             return r;
         }
 
         /// <summary>Bends, slopes and joints as they stand in the city, not as the tool reports them.</summary>
-        private async Task Shape(string id, string what, List<Seg> s)
+        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f)
         {
+            float askedBend = bend == kMeasured ? kRadius : bend, askedSlope = steep - 0.5f; // what was asked; a little more may be measured
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
             float radius = s.Min(x => x.radius), slope = s.Max(x => x.slope) * 100f;
             float kink = await Main(() => Kink(s));
-            m_Report.Add(id + ".bends", what + " has wide bends", radius >= kMeasured, $"tightest measured {math.min(radius, 9999f):0} m, asked for {kRadius:0} m", math.min(radius, 9999f), "m");
-            m_Report.Add(id + ".slope", what + " is not steep", slope <= 4.5f, $"steepest measured {slope:0.0}%, at most 4% was asked for", slope, "%");
-            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, $"largest turn at a joint {kink:0.0} degrees", kink, "degrees");
+            m_Report.Add(id + ".bends", what + " has wide bends", radius >= bend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, asked for {askedBend:0} m"), math.min(radius, 9999f), "m");
+            m_Report.Add(id + ".slope", what + " is not steep", slope <= steep, FormattableString.Invariant($"steepest measured {slope:0.0}%, at most {askedSlope:0.#}% was asked for"), slope, "%");
+            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
         }
 
         // ---- running ----
@@ -289,7 +291,7 @@ namespace CityMcp
             try
             {
                 var c = await Site(half);
-                m_Part.place = $"{c.x:0},{c.y:0}";
+                m_Part.place = FormattableString.Invariant($"{c.x:0},{c.y:0}");
                 await Main<object>(() => { City.EM.SetComponentData(City.CityEntity, new PlayerMoney(kMoney)); return null; }); // enough for everything, and the same in each run
                 await Settle();
                 await task(c);
@@ -377,9 +379,9 @@ namespace CityMcp
                 await Task.Delay(2500, m_Stop); // the details of a new view come in after a moment
                 // Only the map: a screenshot would hold the game's window too, with the chat in it.
                 File.WriteAllBytes(Path.Combine(m_Dir, name + "-map.jpg"), ((ImageResult)await MapImage.Draw(new JObject { ["x"] = at.x, ["z"] = at.y, ["radius"] = zoom, ["size"] = 768 })).jpeg);
-                m_Report.look.Add($"{look} ({name}-map.jpg, or in the city at {at.x:0},{at.y:0})");
+                m_Report.look.Add(FormattableString.Invariant($"{look} ({name}-map.jpg, or in the city at {at.x:0},{at.y:0})"));
             }
-            catch (Exception e) when (!m_Stop.IsCancellationRequested) { m_Report.look.Add($"{look} (no picture: {e.Message}; in the city at {at.x:0},{at.y:0})"); }
+            catch (Exception e) when (!m_Stop.IsCancellationRequested) { m_Report.look.Add(FormattableString.Invariant($"{look} (no picture: {e.Message}; in the city at {at.x:0},{at.y:0})")); }
             Bench.Status(m_Part.name);
         }
 
@@ -436,7 +438,7 @@ namespace CityMcp
             using (var nets = City.Nets(box))
                 foreach (var e in nets)
                 {
-                    if (!Courses.Alive(e) || !City.EM.HasComponent<Edge>(e) || !City.EM.HasComponent<Curve>(e) || City.EM.HasComponent<Owner>(e) || City.PrefabOf(e) != prefab) continue;
+                    if (!Courses.Alive(e) || !City.EM.HasComponent<Edge>(e) || !City.EM.HasComponent<Curve>(e) || City.EM.HasComponent<Owner>(e) || prefab != null && City.PrefabOf(e) != prefab) continue;
                     var c = City.EM.GetComponentData<Curve>(e).m_Bezier; var d = City.EM.GetComponentData<Edge>(e);
                     float length = math.max(1f, MathUtils.Length(c.xz));
                     r.Add(new Seg { e = e, id = Fmt.Id(e), from = d.m_Start, to = d.m_End, a = c.a, b = c.d, curve = c, radius = Layout.Radius(c), slope = math.abs(c.d.y - c.a.y) / length });
