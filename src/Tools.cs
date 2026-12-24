@@ -119,7 +119,7 @@ namespace CityMcp
             T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
             Mod.Diagnostics ? T("even_slope", true, "Give existing road segments one even slope: they must form one stretch, and its nodes in between go up or down onto the ramp from its first node to its last. The stretch is built again at those heights, so its segments get new ids; if it does not come out right it is put back. Not for a highway from build_highway or place_interchange: those have their heights. Not where buildings stand along it. Free.", "'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, each joined to the next'}," + Dry, "ids", Reshape.Slope) : null,
             T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
-            T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
+            T("bulldoze", true, "Demolish roads, buildings or objects by id. trees_on removes only the trees and bushes standing on those road segments.", "'ids':{'type':'array','items':{'type':'string'}},'trees_on':{'type':'array','items':{'type':'string'},'description':'road segment ids'}," + Dry, "", Bulldoze),
             T("set_district", true, "Make a district, change its outline or name, or remove it. Without id it makes a new one.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
             T("set_work_area", true, "Draw the work area of a farm, forestry, mine, oil field, landfill or similar building. get_entity shows its present outline and how far it may reach.", "'id':{'type':'string','description':'building or area id'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'}," + Dry, "id", Areas.SetWorkArea),
             T("set_line", true, "Make a transit line through existing stops, change its stops or settings, or remove it. Without id it makes a new one. The line runs as a loop through the list and back to the first stop, so for a two-way line list the stops of the way back too. It needs a depot of the same kind to get vehicles.", "'id':{'type':'string'},'prefab':{'type':'string','description':'from search_prefabs category line; only for a new line'},'stops':{'type':'array','items':{'type':'string'},'description':'stop or platform ids in order; query_area with include stops finds them'},'name':{'type':'string'},'color':{'type':'string','description':'#RRGGBB'},'vehicles':{'type':'integer'},'ticket_price':{'type':'number'},'schedule':{'type':'string','enum':['day','night','both']},'active':{'type':'boolean'},'remove':{'type':'boolean'}," + Dry, "", Lines.Set),
@@ -173,7 +173,8 @@ namespace CityMcp
                     residential = new { low = res.buildingDemand.x, medium = res.buildingDemand.y, high = res.buildingDemand.z },
                     commercial = com.buildingDemand, industrial = ind.industrialBuildingDemand, storage = ind.storageBuildingDemand, office = ind.officeBuildingDemand
                 },
-                protest = Crowd.Snapshot()
+                protest = Crowd.Snapshot(),
+                anarchy = AnarchySystem.On
             };
         }
 
@@ -1071,6 +1072,24 @@ namespace CityMcp
 
         private static async Task<object> Bulldoze(JObject a)
         {
+            if (a["trees_on"] is JArray on && on.Count > 0)
+            {
+                if (a["ids"] is JArray both && both.Count > 0) throw new ToolError("Give ids or trees_on, not both.");
+                var named = LaneTools.List(a, "trees_on", 500).Select(i => (string)i).ToList();
+                bool dry = Fmt.B(a, "dry_run");
+                var job = Work.Here as Plans.Job;
+                var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
+                return await Write(u =>
+                {
+                    var l = named.Select(City.Live).ToList();
+                    foreach (var e in l) if (!City.EM.HasComponent<Edge>(e)) throw new ToolError(Fmt.Id(e) + " is not a road segment.");
+                    if (dry) return (object)new { ok = true, dry_run = true, roads = l.Count };
+                    var n = Trees.OnRoads(City.EM, l, limit);
+                    Undo.Lost(u, "trees removed", n.removed);
+                    return new { ok = true, trees_removed = n.removed, trees_left_protected = n.kept > 0 ? n.kept : (int?)null, undo = n.removed > 0 ? "undo_last cannot plant them again" : null };
+                });
+            }
+            if (!(a["ids"] is JArray given) || given.Count == 0) throw new ToolError("Give ids, or trees_on.");
             var ids = Ids(a);
             int roads = 0;
             var r = await One(a, () =>

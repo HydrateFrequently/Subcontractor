@@ -56,7 +56,7 @@ Give every ramp its own lane. Ready-made interchanges have their ramps already.
 - Exit: make the last segment or two before it one lane wider (replace_road with the next wider highway type), at least about 110 m. The ramp leaves at the node where the highway goes back to its old width.
 - Entry, the same in reverse: the ramp joins at the node where the wider part begins, and the extra lane ends a segment or two further on.
 - End the extra lane of an entry before that of the next exit begins, or traffic weaves between them.
-- No very shallow angle between ramp and highway: the game draws such a join badly. Let the ramp turn away clearly, in a smooth curve.
+- No very shallow angle between ramp and highway: the game draws such a join badly. Let the ramp turn away clearly, in a smooth curve. Only when a build's answer says anarchy is on may it join flatter; you cannot switch Anarchy on yourself.
 
 ## How to build one
 For when place_interchange finds nothing, or there is no highway yet.

@@ -99,6 +99,10 @@ namespace CityMcp
         public int? steps_done;
         /// <summary>The player has Anarchy on, so overlaps were not checked.</summary>
         public bool? overlap_allowed;
+        /// <summary>The player's Anarchy switch was on for this build.</summary>
+        public bool? anarchy;
+        public int? trees_removed;
+        public int? trees_left_protected;
         public int cost;
         public List<string> created;
         /// <summary>In place of created, for a grid or a row.</summary>
@@ -432,7 +436,8 @@ namespace CityMcp
 
         private void Inspect()
         {
-            var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null };
+            var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null, anarchy = AnarchySystem.On == true ? true : (bool?)null };
+            if (r.anarchy == true && !m_Op.dryRun && Mod.Diagnostics) Mod.log.Info($"Build {m_Op.kind} with Anarchy on");
             m_Created.Clear();
             int made = 0;
             using (var entities = m_TempQuery.ToEntityArray(Allocator.Temp))
@@ -541,6 +546,14 @@ namespace CityMcp
                 int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
                 (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
             }
+            if (!m_Op.dryRun && m_Op.kind != OpKind.Bulldoze)
+                try
+                {
+                    var trees = Trees.OnRoads(EntityManager, m_Created);
+                    if (trees.removed > 0) { m_Result.trees_removed = trees.removed; Undo.Lost(m_Op.undo, "trees removed from the new roads", trees.removed); }
+                    if (trees.kept > 0) m_Result.trees_left_protected = trees.kept;
+                }
+                catch (Exception e) { Mod.log.Error(e, "trees on new roads"); }
             if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
             m_Zoned = 0;
         }

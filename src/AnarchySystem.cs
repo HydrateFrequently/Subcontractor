@@ -53,6 +53,17 @@ namespace CityMcp
 
         private static Type Bridge => AppDomain.CurrentDomain.GetAssemblies().LastOrDefault(a => a.GetName().Name == "Anarchy")?.GetType("Anarchy.Bridge.AnarchyBridge");
 
+        /// <summary>The player's Anarchy switch: null without the mod. It counts for the agent's builds too: overlaps go unchecked, and the game leaves trees standing on new roads.</summary>
+        public static bool? On
+        {
+            get
+            {
+                var m = Bridge?.GetMethod("GetAnarchyToggleState", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+                if (m == null || m.ReturnType != typeof(bool)) return null;
+                try { return (bool)m.Invoke(null, null); } catch { return null; }
+            }
+        }
+
         private static object Ask(string method, params object[] args)
         {
             var b = Bridge ?? throw new ToolError("This needs the Anarchy mod, which is not turned on. The player can add it in the game's mod list.");
