@@ -340,7 +340,7 @@ namespace CityMcp
         /// The road that fits and differs least from what was asked: checked by the game too when it can be built at once. Null when nothing
         /// realistic fits. In small portions, so that the game does not stand still.
         /// </summary>
-        private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j)
+        private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j, bool build)
         {
             // A ramp partway: first the same ramp a bit further along the highway.
             int sent = 0; var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -359,16 +359,20 @@ namespace CityMcp
                         });
                         if (moved == null) continue;
                         sent++;
-                        var said = await Send(moved, true);
+                        clock.Stop(); var said = await Send(moved, true); clock.Start();
                         if (said.ok) return (moved, null, said);
                         Differ(moved.plan, "a ramp partway, not checked by the rules, the game says " + string.Join("; ", said.errors ?? new List<string>()));
                         lock (s_Kept) s_Kept.Remove(moved);
                     }
             var others = await MainThreadSystem.City(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
+            // To build something, a road between the ends as they are comes before any with another end: that one could only be offered.
+            if (build) others = others.OrderBy(x => x.Moved).ToList();
             var gone = j.Sides.SelectMany(s => s.gone).Select(Fmt.Id).ToList();
             var refused = new List<(Fit.Plan plan, float2 at)>(); var doubted = new List<Fit.Plan>();
             int next = 0, asked = 0, ruled = 0, alike = 0, nowhere = 0;
-            while (next < others.Count && clock.Elapsed.TotalSeconds < kSeconds)
+            // Only the time of the calculation counts: the game's check also waits while the player is drawing something.
+            Func<Kept, Task<BuildResult>> check = async x => { clock.Stop(); try { return await Send(x, true); } finally { clock.Start(); } };
+            while (next < others.Count && asked < kAsked && clock.Elapsed.TotalSeconds < kSeconds)
             {
                 var found = await MainThreadSystem.City(() =>
                 {
@@ -389,7 +393,7 @@ namespace CityMcp
                 if (found == null) continue;
                 if (found.ask.Moved) return (null, found, null);
                 var k = await MainThreadSystem.City(() => Keep(j, found));
-                var r = await Send(k, true); asked++;
+                var r = await check(k); asked++;
                 if (r.ok) { Count("found"); return (k, null, r); }
                 lock (s_Kept) s_Kept.Remove(k);
                 Differ(found, "the rules allow it, the game says " + string.Join("; ", r.errors ?? new List<string>()));
@@ -403,7 +407,7 @@ namespace CityMcp
             {
                 if (clock.Elapsed.TotalSeconds > kSeconds + 2f) break;
                 var k = await MainThreadSystem.City(() => Keep(j, p));
-                var r = await Send(k, true); asked++;
+                var r = await check(k); asked++;
                 if (r.ok)
                 {
                     string why = await MainThreadSystem.City(() => string.Join("; ", GameLimits.Check(k.courses, j.land, gone).Select(b => $"{b.rule} at {b.at.x:0},{b.at.z:0} by {b.by:0.00} {b.other}")));
@@ -420,7 +424,7 @@ namespace CityMcp
 
         /// <summary>The whole search takes no longer than this. The rules are worked out in no time; it is the game's own check that needs frames.</summary>
         private const double kSeconds = 20.0;
-        private const int kDoubts = 3;
+        private const int kDoubts = 3, kAsked = 25;
 
         /// <summary>Where an error of the game is, from its text such as "OverlapExisting at 12,-34 (...)", or null.</summary>
         private static float2? Place(string error)
@@ -480,7 +484,7 @@ namespace CityMcp
         private static async Task<(Kept road, string error)> Instead(Job j, string wrong, bool ask)
         {
             Work.Progress("Looking for the nearest road that fits");
-            var s = await Solve(j);
+            var s = await Solve(j, !ask);
             if (s.road == null && s.moved == null) return (null, $"Nothing was built. {wrong} {Nothing(j)}");
             int gone = s.road == null ? 0 : Zoned(s.road.plan, s.said), before = Standing(j);
             string why = ask ? null : s.road == null ? "An end has to move for it, so nothing was built" : j.Sides.Any() ? "It changes an existing highway at another place than you gave, so nothing was built"
@@ -493,7 +497,7 @@ namespace CityMcp
         /// <summary>What to say when a road does not fit: one solution, or that there is none.</summary>
         private static async Task<object> Solution(Job j)
         {
-            var s = await Solve(j);
+            var s = await Solve(j, false);
             return s.road == null && s.moved == null ? null : Short(s.road, s.road?.plan ?? s.moved, s.said);
         }
 
@@ -557,7 +561,8 @@ namespace CityMcp
             if (!dry && kept.job.Sides.Any() && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. This ramp replaces {kept.job.Sides.Sum(s => s.gone.Count)} segments of the highway with new ones that have an extra lane. If the highway was there before your work, ask the player first. Then call build_highway with number {kept.n} and replace_highway true.");
             if (!dry) await Saves.BeforeWrite();
             var r = await Send(kept, dry);
-            if (!r.ok && wrong == null && !asked)
+            // Only for what is wrong with the line: another one costs as much, and lies in the same area.
+            if (!r.ok && wrong == null && !asked && (r.errors ?? new List<string>()).Any(e => Place(e) != null) && !r.errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal)))
             {
                 // Our calculation passed and the game refused: another road can still fit.
                 string refused = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)) + ".";

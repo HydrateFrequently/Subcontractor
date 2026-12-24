@@ -460,7 +460,7 @@ namespace CityMcp
                             || m_Op.kind == OpKind.Area && EntityManager.HasComponent<Game.Areas.Area>(entities[i]) || EntityManager.HasComponent<Game.Routes.Route>(entities[i])))
                     {
                         made++;
-                        if (m_Created.Count < 100) m_Created.Add(entities[i]);
+                        if (m_Created.Count < (m_Op.kind == OpKind.Courses ? 5000 : 100)) m_Created.Add(entities[i]);
                     }
                 }
             }
@@ -544,7 +544,7 @@ namespace CityMcp
             foreach (var e in m_Created)
                 if (EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e))
                 {
-                    if (!m_Op.brief) (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
+                    if (!m_Op.brief && (m_Result.created?.Count ?? 0) < 100) (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
                     if (!m_Op.brief && EntityManager.HasComponent<Edge>(e))
                     {
                         var ed = EntityManager.GetComponentData<Edge>(e);

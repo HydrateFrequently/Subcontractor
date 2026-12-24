@@ -97,6 +97,7 @@ namespace CityMcp
                     return new { ok = true, removed = Blueprint.Prefix + name };
                 }
                 if (!Fmt.B(a, "replace") && Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase))) throw new ToolError($"There is a blueprint \"{name}\" already. Choose another name, or give replace true if the player wants to overwrite it.");
+                if (Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.json").Length >= Blueprint.MaxFiles && !Directory.GetFiles(Folder, "*.json").Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase))) throw new ToolError($"There are {Blueprint.MaxFiles} blueprints already. Ask the player which one can go.");
                 var b = Take(name, Edges(a));
                 string why = b.Straighten(Kind);
                 if (why != null) throw new ToolError($"Not saved: {why}. Give every road of one interchange, with a bit of the highway at both ends and of the other road, and nothing else.");

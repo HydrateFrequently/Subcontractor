@@ -56,7 +56,7 @@ namespace CityMcp
         {
             m_Op = op;
             if (op.kind == OpKind.Move) m_From = EM.GetComponentData<Transform>(op.target);
-            if (op.kind == OpKind.Courses && op.entities != null && op.entities.Count > 0) m_Replaced = op.entities.Select(Courses.Of).ToList();
+            if (op.kind == OpKind.Courses && op.entities != null && op.entities.Count > 0) m_Replaced = op.entities.Where(EM.HasComponent<Edge>).Select(Courses.Of).ToList(); // the others are zoned buildings, which stay gone
             if (op.kind == OpKind.Reshape)
             {
                 m_NodesBefore = op.moves.Keys.ToDictionary(n => n, n => (EM.GetComponentData<Node>(n).m_Position, Ends(n)));

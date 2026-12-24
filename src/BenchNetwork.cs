@@ -84,8 +84,8 @@ namespace CityMcp
 
             var before = new HashSet<string>((await Roads(box, kHighway)).Select(s => s.id));
             var end = c + new float2(-200f, -500f);
-            // From the open end to the east, and at once far to the side: a bend of about 200 m would be needed.
-            var tight = new JObject { ["from_ends"] = At(end), ["points"] = new JArray { At(c + new float2(20f, -240f)) } };
+            // From the open end to the east and round a corner that is too sharp: a wider way round fits without moving the end.
+            var tight = new JObject { ["from_ends"] = At(end), ["points"] = new JArray { At(c + new float2(300f, -440f)), At(c + new float2(300f, -40f)) } };
             var near = await Call("build_highway", tight);
             await Settle();
             if (!near.Ok && near.text != null && near.text.Contains("\"from_ends\""))

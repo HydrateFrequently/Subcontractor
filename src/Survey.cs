@@ -70,6 +70,7 @@ namespace CityMcp
             var s = await MainThreadSystem.City(() => Begin(a));
             // Pure arithmetic, so the game need not wait for it.
             await Task.Run(() => { s.land = SurveyMap.Land(s.grid, kPieces, kCorners, out s.of); s.gaps = SurveyMap.Gaps(s.grid, s.land, s.of, kGap); });
+            foreach (string joins in s_Joins) await MainThreadSystem.City(() => Sizes(joins).Count); // the first look at them takes a while: not all in one frame
             return await MainThreadSystem.City(() => Tell(s));
         }
 
@@ -113,6 +114,9 @@ namespace CityMcp
 
         private static JArray P(float2 p) => new JArray(Math.Round(p.x), Math.Round(p.y));
 
+        private static readonly string[] s_Joins = { "highway_crosses", "highway_ends", "road_crosses" };
+        private static JArray Sizes(string joins) => new JArray(Interchange.Designs(joins, null, null, 3000f, true, out _).Where(d => d.weave == null).OrderBy(d => d.size).Take(2).Select(d => $"{d.title ?? d.name} {d.size:0}"));
+
         private static JObject Tell(Site s)
         {
             var box = new Bounds2(s.lo, s.hi); float2 middle = (s.lo + s.hi) / 2f;
@@ -125,8 +129,7 @@ namespace CityMcp
             var things = InTheWay(box, out int zoned);
             // The smallest ready-made ones that do not weave: how much room a junction takes.
             var sizes = new JObject();
-            foreach (string joins in new[] { "highway_crosses", "highway_ends", "road_crosses" })
-                sizes[joins] = new JArray(Interchange.Designs(joins, null, null, 3000f, true, out _).Where(d => d.weave == null).OrderBy(d => d.size).Take(2).Select(d => $"{d.title ?? d.name} {d.size:0}"));
+            foreach (string joins in s_Joins) sizes[joins] = Sizes(joins);
             // Shorter lists and rougher outlines until it is short enough.
             JObject o = null;
             for (int k = 0; k < 4; k++)
@@ -255,7 +258,7 @@ namespace CityMcp
             using (var all = City.Objects(box))
                 foreach (var e in all)
                 {
-                    if (!Courses.Alive(e) || !EM.HasComponent<Game.Buildings.Building>(e) || EM.HasComponent<Owner>(e)) continue;
+                    if (!EM.HasComponent<Game.Buildings.Building>(e) || !Courses.Alive(e) || EM.HasComponent<Owner>(e)) continue;
                     var prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab;
                     if (!EM.HasComponent<BuildingData>(prefab)) continue;
                     if (EM.HasComponent<SpawnableBuildingData>(prefab) && !EM.HasComponent<SignatureBuildingData>(prefab)) { zoned++; continue; }

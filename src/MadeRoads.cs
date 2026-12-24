@@ -38,9 +38,9 @@ namespace CityMcp
             if (!fast && road.oneway) { why = $"\"{road.name}\" is one-way. The road that crosses must be two-way."; return none; }
             if (!fast && road.highway) { why = $"\"{road.name}\" is a highway. Give a normal two-way road, or say highway_crosses or highway_ends."; return none; }
             gap = math.max(math.round(gap * 2f) / 2f, highway.width);
-            string key = string.Join("|", joins, highway.name, gap, road.name, ramp.name, left, over, math.round(angle));
-            if (s_Known.TryGetValue(key, out var known) && known.All(d => Interchange.Roads(d).All(x => City.EM.Exists(x.prefab)))) return known;
             var wide = Highway.Wider(highway, highway.lanes + 1);
+            string key = string.Join("|", joins, highway.name, gap, road.name, ramp.name, wide?.name, left, over, math.round(angle));
+            if (s_Known.TryGetValue(key, out var known) && known.All(d => Interchange.Roads(d).All(x => City.EM.Exists(x.prefab)))) return known;
             var low = over ? highway : road; var high = over ? road : highway;
             var spec = new Made.Spec
             {
@@ -63,7 +63,8 @@ namespace CityMcp
                 d.roads = roads;
                 r.Add(d);
             }
-            if (r.Count > 0) why = null;
+            if (r.Count == 0) return r;
+            why = null;
             if (s_Known.Count > 60) s_Known.Clear();
             return s_Known[key] = r;
         }

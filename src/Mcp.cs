@@ -174,7 +174,7 @@ namespace CityMcp
             bool kept = false;
             var tell = tool.blocking ? new Work.Teller { heard = Chat.Doing } : null;
             // The app of the chat, an API key in the game and a client that gets progress all wait as long as it takes. Of others nobody knows.
-            int longest = who == null || who.bench || notes != null || who.chat && Agents.Kind == "app" && !Agents.Codex ? Jobs.Long : Math.Min(Jobs.Long, Jobs.Safe);
+            int longest = who == null || who.bench || notes != null || who.chat && Agents.Kind == "app" && !Agents.Codex ? Jobs.Long : Math.Min(Jobs.Long, Agents.Codex ? Jobs.Patience : Jobs.Safe); // Codex gives up after a minute
             try
             {
                 Work.Token = cancel.Token;

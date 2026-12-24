@@ -226,13 +226,14 @@ namespace CityMcp
             var nodes = new HashSet<Entity>();
             using (var near = City.Nets(new Bounds2(lo - 800f, hi + 800f)))
                 foreach (var e in near) if (IsRoad(e)) { var d = EM.GetComponentData<Edge>(e); nodes.Add(d.m_Start); nodes.Add(d.m_End); }
+            var kinds = new Dictionary<Entity, RoadKind>(); Func<Entity, bool> oneway = e => { var p = EM.GetComponentData<PrefabRef>(e).m_Prefab; if (!kinds.TryGetValue(p, out var k)) kinds[p] = k = RoadKind.Of(p); return k.oneway; };
             foreach (var n in nodes)
             {
                 var here = Courses.Ends(n).Where(IsRoad).ToList();
                 foreach (var a in here)
                 {
-                    if (Kind(a).oneway && EM.GetComponentData<Edge>(a).m_End != n) continue;
-                    foreach (var b in here) if (a != b && (!Kind(b).oneway || EM.GetComponentData<Edge>(b).m_Start == n)) r.Add(new Ways.Link<Entity>(a, b));
+                    if (oneway(a) && EM.GetComponentData<Edge>(a).m_End != n) continue;
+                    foreach (var b in here) if (a != b && (!oneway(b) || EM.GetComponentData<Edge>(b).m_Start == n)) r.Add(new Ways.Link<Entity>(a, b));
                 }
             }
             return r;

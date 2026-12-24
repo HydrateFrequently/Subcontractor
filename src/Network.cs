@@ -28,7 +28,7 @@ namespace CityMcp
         private const int kAsk = 4, kDrop = 3;
         private static readonly float[] s_Near = { 0f, 150f, -150f, 300f, -300f, 450f, -450f, 600f, -600f }, s_Far = { 800f, -800f, 1000f, -1000f, 1250f, -1250f, 1500f, -1500f };
 
-        private sealed class Kept { public int n; public NetPlan.Net net; public RoadKind kind; public string crossing; public BuildResult said; public int asked; }
+        private sealed class Kept { public int n; public NetPlan.Net net; public RoadKind kind; public BuildResult said; public int asked; }
         private static readonly List<Kept> s_Kept = new List<Kept>();
         private static int s_Next;
 
@@ -66,7 +66,7 @@ namespace CityMcp
                 var n = add(p.Name, placed ? Survey.Place(o["at"]) : Survey.MapPlace(p.Name) ?? default);
                 n.joins = junction; n.existing = meets != null; if (o["toward"] is JToken to && to.Type != JTokenType.Null) n.toward = Survey.Place(to);
                 n.named = Text(o, "type") != null || Text(o, "prefab") != null; wish[n] = o;
-                if (o["on"] is JArray two) { if (two.Count != 2) throw new ToolError($"Node {p.Name}: \"on\" is the two nodes that it lies between."); if (junction == null) n.joins = "road_crosses"; on.Add((n, (string)two[0], (string)two[1], placed)); }
+                if (o["on"] is JArray two) { if (two.Count != 2) throw new ToolError($"Node {p.Name}: \"on\" is the two nodes that it lies between."); if (junction == null) n.joins = "road_crosses"; on.Add((n, (string)two[0], (string)two[1], placed || Survey.MapPlace(p.Name) != null)); }
             }
             foreach (var l in links)
             {
@@ -82,11 +82,14 @@ namespace CityMcp
                 if (chain.Count < 2) throw new ToolError("A link needs two different places.");
                 net.links.Add(chain);
             }
-            // Junctions partway: into the link between their two nodes, those already put there in between.
-            foreach (var x in on)
+            // Junctions partway: into the link between their two nodes, those already put there in between. One between others that are partway comes after them.
+            for (int tries = on.Count * on.Count; on.Count > 0; tries--)
             {
+                var x = on[0]; on.RemoveAt(0);
                 if (!by.TryGetValue(x.a ?? "", out var from) || !by.TryGetValue(x.b ?? "", out var to)) throw new ToolError($"Node {x.n.name}: \"on\" names a node that is not there.");
-                var chain = net.links.FirstOrDefault(c => c.Contains(from) && c.Contains(to)) ?? throw new ToolError($"Node {x.n.name}: no link goes from {from.name} to {to.name}.");
+                var chain = net.links.FirstOrDefault(c => c.Contains(from) && c.Contains(to));
+                if (chain == null && tries > 0 && on.Count > 0) { on.Add(x); continue; }
+                if (chain == null) throw new ToolError($"Node {x.n.name}: no link goes from {from.name} to {to.name}.");
                 int i = chain.IndexOf(from), k = chain.IndexOf(to); if (i > k) (i, k) = (k, i);
                 float2 At(int q) => chain[q] is NetPlan.Node m ? m.at : (float2)chain[q];
                 if (!x.placed) x.n.at = (At(i) + At(k)) / 2f;
@@ -216,15 +219,15 @@ namespace CityMcp
                 });
                 if (!n.existing) { await MainThreadSystem.City(() => { foreach (var d in n.designs) foreach (var r in Interchange.Roads(d)) GameLimits.Of(r.prefab); return true; }); continue; }
                 var toward = n.toward ?? (n.legs.Count == 1 ? n.at + n.legs[0].dir * 500f : (float2?)null);
-                await Stand(n, s_Near, toward, max, crossing, n.standing);
-                if (n.standing.Count == 0) await Stand(n, s_Far, toward, max, crossing, n.further);
+                await Stand(n, s_Near, toward, max, crossing, prefab, n.standing);
+                if (n.standing.Count == 0) await Stand(n, s_Far, toward, max, crossing, prefab, n.further);
             }
             var limits = new Dictionary<Design, GameRules.Limits[]>();
             await MainThreadSystem.City(() => { foreach (var d in net.nodes.Where(n => n.designs != null).SelectMany(n => n.designs).Distinct()) limits[d] = Interchange.Roads(d).Select(r => GameLimits.Of(r.prefab)).ToArray(); return true; });
             net.limits = (d, i) => limits[d][i];
         }
 
-        private static async Task Stand(NetPlan.Node n, float[] shifts, float2? toward, float max, string crossing, List<NetPlan.Standing> to)
+        private static async Task Stand(NetPlan.Node n, float[] shifts, float2? toward, float max, string crossing, string prefab, List<NetPlan.Standing> to)
         {
             string id = null; float t = 0f;
             foreach (float by in shifts)
@@ -239,6 +242,7 @@ namespace CityMcp
                     var m = Mainline.Find(id, t); if (by != 0f) m = m.Shifted(by); if (m == null) return false;
                     foreach (var f in Interchange.On(m, n.joins, toward, n.designs, n.named, true, max, crossing))
                     {
+                        if (MadeRoads.Is(prefab) && !MadeRoads.Any(prefab) && !f.design.name.Equals(prefab, StringComparison.OrdinalIgnoreCase)) continue;
                         if (f.why != null) { if (n.problem == null) n.problem = $"{f.design.name}: {f.why}"; continue; }
                         string stop = Interchange.Blocked(f); if (stop != null) { n.problem = $"{f.design.name}: {stop}"; continue; }
                         var x = new NetPlan.Standing { design = f.design, through = f.through, pose = f.pose, at = f.at, score = NetPlan.Rank(f.rank) + f.score, moved = math.abs(by), game = f, replaces = f.gone.Select(Fmt.Id).ToList() };
@@ -300,23 +304,33 @@ namespace CityMcp
         /// </summary>
         private static async Task Solve(Kept k)
         {
-            var net = k.net; net.say = Work.Progress;
+            var net = k.net; net.say = Work.Progress; var token = Work.Token; net.stop = () => token.IsCancellationRequested;
+            bool again = false; // an interchange was left out: the highway goes on without it, which is a new plan
             for (int go = 0; ; go++)
             {
-                bool drop = go >= kAsk;
-                if (!drop) { await Task.Run(() => NetPlan.Run(net)); if (Mod.Diagnostics) Mod.log.Info("build_network: " + net.log); net.log = ""; }
+                bool drop = go >= kAsk - 1;
+                if (go < kAsk || again) { await Task.Run(() => NetPlan.Run(net)); if (Mod.Diagnostics) Mod.log.Info("build_network: " + net.log); net.log = ""; Work.Check(); }
+                if (net.stretches.All(s => s.plan == null) && net.nodes.All(n => n.chosen == null))
+                {
+                    var offers = NetPlan.Offers(net); if (offers.Count == 0) throw new ToolError("Nothing was built: no part of this network fits. " + Problems(net));
+                    Remember(k);
+                    throw new ToolError($"Nothing was built: no part of this network fits as it was asked for. {Problems(net)}. Offers: {string.Join("; ", net.nodes.Where(n => n.chosen == null && n.offer != null).Select(n => n.name + ": " + n.offer).Concat(net.stretches.Where(s => s.offer != null).Select(s => s.Name + ": " + s.offer)))}. To take them, call build_network with number {k.n} and accept {JsonConvert.SerializeObject(offers)}.");
+                }
                 Work.Progress(go == 0 ? "Asking the game about the whole network" : $"Asking the game again, {go + 1}");
                 var r = (await Send(k, true)).said; k.asked++;
                 if (r.ok) { k.said = r; return; }
                 var errors = r.errors ?? new List<string>();
                 if (Mod.Diagnostics) Mod.log.Info("build_network: the game says " + string.Join("; ", errors));
                 var at = errors.Select(e => s_At.Match(e)).Where(m => m.Success).Select(m => (kind: m.Groups[1].Value, at: new float2(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture)))).ToList();
-                var hit = new HashSet<string>();
+                // The city's money is not about any piece.
+                if (errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal))) throw new ToolError($"Nothing was built. The network costs {r.cost} and the city has not enough money for it. Tell the player, or build a part of it.");
+                var hit = new HashSet<string>(); again = false;
                 foreach (var x in at)
                 {
                     // One piece once for each answer, whatever number of icons the game puts on it.
                     string name = drop ? NetPlan.Drop(net, x.at, $"the game refuses it: {x.kind} at {x.at.x:0},{x.at.y:0}") : await Task.Run(() => NetPlan.Refuse(net, x.at));
                     if (name != null) hit.Add(name);
+                    if (drop && go < kAsk + kDrop - 1 && net.nodes.Any(n => n.failed && n.name == name)) again = true;
                 }
                 if (hit.Count == 0 || go >= kAsk + kDrop) throw new ToolError("Nothing was built. The game refuses the network: " + string.Join("; ", errors.Take(6)));
             }
@@ -344,16 +358,22 @@ namespace CityMcp
                 Work.Progress("Reading the land"); await Land(k.net); await Types(k);
             }
             if (!dry) await Saves.BeforeWrite();
-            if (!planned) await Solve(k);
+            if (!planned)
+            {
+                // A plan that was only half worked out again is not to be built by its number.
+                lock (s_Kept) s_Kept.Remove(k);
+                await Solve(k);
+            }
             if (dry)
             {
-                lock (s_Kept) { if (k.n == 0) k.n = ++s_Next; s_Kept.Remove(k); s_Kept.Add(k); if (s_Kept.Count > 6) s_Kept.RemoveAt(0); }
+                Remember(k);
                 var told = Answer(k, false); var offers = NetPlan.Offers(k.net);
                 told["next"] = $"Look at the picture. build_network with only number {k.n}" + (offers.Count == 0 ? "" : $", and accept {JsonConvert.SerializeObject(offers)} for the offers you want,") + " builds it.";
-                var picture = await MapImage.Plan(NetPlan.Draw(k.net)); picture.note = told.ToString(Formatting.None); return picture;
+                var picture = await MapImage.Plan(NetPlan.Draw(k.net)); told["picture"] = picture.note; picture.note = told.ToString(Formatting.None); return picture;
             }
             Work.Progress("Building the network");
             var (r, courses) = await Send(k, false);
+            if (!r.ok) lock (s_Kept) s_Kept.Remove(k);
             if (!r.ok) throw new ToolError("Nothing was built. The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(6)) + (planned ? ". Call build_network with the sketch again: the city changed since the preview." : ""));
             k.said = r; lock (s_Kept) s_Kept.Remove(k);
             var o = Answer(k, true);
@@ -367,6 +387,8 @@ namespace CityMcp
             o["next"] = "It is built, joined and level: do not check it piece by piece. Tell the player what is left open or left out. One undo_last takes all of it back.";
             return o;
         }
+
+        private static void Remember(Kept k) { lock (s_Kept) { if (k.n == 0) k.n = ++s_Next; s_Kept.Remove(k); s_Kept.Add(k); if (s_Kept.Count > 6) s_Kept.RemoveAt(0); } }
 
         private static JObject Answer(Kept k, bool built)
         {
