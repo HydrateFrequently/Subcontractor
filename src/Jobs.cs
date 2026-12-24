@@ -24,7 +24,7 @@ namespace CityMcp
         public static readonly Tool Wait = new Tool
         {
             name = "wait_for_work", writes = false,
-            description = "Wait for building work that answered with pending. Returns its normal result, or pending again. Call it until every work_id is finished: work that is still open when you end your answer is cancelled.",
+            description = "Wait for building work that answered with pending. Returns its normal result, or pending again. Call it until every work_id is finished: work still open when you end your answer is cancelled.",
             schema = JObject.Parse("{\"type\":\"object\",\"properties\":{\"work_id\":{\"type\":\"string\"}},\"required\":[\"work_id\"]}")
         };
 

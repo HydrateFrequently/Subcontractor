@@ -129,9 +129,9 @@ namespace CityMcp
             return Give(job);
         }
 
-        private const string HighwayHint = "A highway or a ramp, also one that leaves or joins a highway partway, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points.",
-            InterchangeHint = "On an existing highway, place_interchange is better than placing by hand: it looks along the highway for a good spot, turns and joins it.",
-            NoHighwayHint = " Where there is no highway yet, ask road_calculator whether a highway fits between its ends and the next ones before you place more.";
+        private const string HighwayHint = "Highways and ramps, also ones that leave or join a highway partway, are better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points.",
+            InterchangeHint = "On an existing highway, place_interchange is better than placing by hand: it finds a good spot along the highway, turns and joins it.",
+            NoHighwayHint = " Where there is no highway yet, ask road_calculator whether one fits between its ends and the next ones before you place more.";
         private static readonly Regex s_Highway = new Regex(@"\bhighway\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>
