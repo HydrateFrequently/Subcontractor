@@ -317,7 +317,7 @@ function benchRow(row, b, sure, setSure) {
   const run = () => { setSure(""); trigger(G, "bench", sure); };
   const city = b.in_city ? "Saves your city under a new name, then leaves it and loads a test city. " : "Loads a new test city. What is open now is not saved. ";
   if (b.running) return row("Standard test", b.status || "Running", act("Stop", () => trigger(G, "bench", "stop")));
-  if (sure) return row("Standard test", city + (sure === "agent" ? "Starts a new chat with Sonnet, for about $0.10 of your Claude plan, more if it needs many tries. It stops by itself after 60 tool calls or 15 minutes. " : "") + "Start?", act("Start", run), act("Cancel", () => setSure("")));
+  if (sure) return row("Standard test", city + (sure === "agent" ? "Starts a new chat with Sonnet, for about $0.10 of your Claude plan, more if it needs many tries. It stops by itself after 60 tool calls or 15 minutes. " : "") + "Don't build anything yourself while it runs. Start?", act("Start", run), act("Cancel", () => setSure("")));
   return row("Standard test", b.last || "Tries the building tools in a test city, without AI. Takes some minutes.", act("Run", () => setSure("run")), b.agent ? act("With agent", () => setSure("agent")) : null);
 }
 

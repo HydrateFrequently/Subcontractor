@@ -46,7 +46,9 @@ namespace CityMcp
             await Part("Highway", new float2(1000f, 700f), HighwayTask);
             await Part("Interchange", new float2(1200f, 900f), InterchangeTask);
             await Part("Ramps partway", new float2(1100f, 500f), RampTask);
-            await Part("Clearing the way", new float2(1000f, 800f), ClearingTask);
+            // Flat along both lines, so that the highway stays near the ground and really touches the zoned buildings (the first run stood 93 m up a hill).
+            await Part("Clearing the way", new float2(1000f, 800f), ClearingTask, c => new[] { new Bounds2(c + new float2(-950f, 390f), c + new float2(950f, 510f)), new Bounds2(c + new float2(-950f, -410f), c + new float2(950f, -290f)) });
+            await Part("High bridge", new float2(700f, 150f), BridgeTask, null, Valley);
             await Part("Even slope", new float2(450f, 250f), SlopeTask);
         }
 
@@ -149,7 +151,11 @@ namespace CityMcp
                 var made = await Paid(id, what, "build_highway", new JObject { ["number"] = road["number"], ["replace_highway"] = true }, (double?)road["cost"]);
                 if (!made.ok) continue;
                 var (joint, ramp, through, lane) = await Main(() => Links(Now(box, kHighway), Now(box, kWide), Now(box, kRamp), leaves));
-                m_Report.Add(id + ".lane", what + " has a lane of its own on the highway", lane, lane ? null : "the highway has no extra lane at the joint");
+                var asked = (MathUtils.Position(on.curve, 0.5f)).xz; // leave_t and join_t were not given: the middle of that piece
+                float moved = joint.Equals(default(float2)) ? float.MaxValue : math.distance(joint, asked);
+                m_Report.Add(id + ".place", what + " meets the highway where it was asked to", moved <= 40f, moved == float.MaxValue ? "no joint was found" : FormattableString.Invariant($"{moved:0} m from the place asked for ({asked.x:0},{asked.y:0}), at {joint.x:0},{joint.y:0}"), moved == float.MaxValue ? (double?)null : moved, "m");
+                string extra = await Main(() => ExtraLane(Now(box, kWide), Now(box, kHighway), joint));
+                m_Report.Add(id + ".lane", what + " has a lane of its own on the highway", lane, (lane ? "" : "the highway has no extra lane at the joint. ") + extra);
                 m_Report.Add(id + ".links", what + " is connected for traffic, and the highway goes on", ramp > 0 && through >= 2, FormattableString.Invariant($"lanes linked with the ramp: {ramp}, lanes that go on along the highway: {through} (read from the game's lanes; no cars were driven)"), ramp, "lanes");
                 await Picture(leaves ? "ramp-off" : "ramp-on", joint.Equals(default(float2)) ? at : joint, 220f, (leaves ? "Ramp off" : "Ramp on") + ": does the extra lane run into the ramp without a kink or a gap?");
                 var undone = await Call("undo_last", new JObject());
@@ -209,7 +215,8 @@ namespace CityMcp
                     var wrong = under.Where(u => BenchReport.ZonedWrong(u.stands, u.touches, u.warned)).ToList();
                     m_Report.Add("clearing.zoned", "Zoned buildings that the highway touches are gone, and ones it passes over stay", wrong.Count == 0, string.Join("; ", under.Select(u => u.text)));
                     int gone = under.Count(u => !u.stands);
-                    int said = made.data["zoned_buildings_demolished"]?.Type == JTokenType.Integer ? (int)made.data["zoned_buildings_demolished"] : 0;
+                    var told = System.Text.RegularExpressions.Regex.Match(string.Join(" ", made.data["warnings"] as JArray ?? new JArray()), @"demolishes (\d+) zoned building");
+                    int said = told.Success ? int.Parse(told.Groups[1].Value) : 0;
                     m_Report.Add("clearing.count", "The build says how many zoned buildings it demolished, as many as are gone", said == gone, FormattableString.Invariant($"it said {said}, gone {gone}"), said, "buildings");
                 }
                 if (beside.Count == 0) m_Report.Skip("clearing.beside", "A placed building beside the highway stays", "it could not be placed");
@@ -290,7 +297,7 @@ namespace CityMcp
 
         // ---- running ----
 
-        private async Task Part(string name, float2 half, Func<float2, Task> task)
+        private async Task Part(string name, float2 half, Func<float2, Task> task, Func<float2, Bounds2[]> flat = null, Func<Task<float2?>> place = null)
         {
             if (m_Stop.IsCancellationRequested) throw Work.Stopped;
             Bench.Status(name);
@@ -298,7 +305,9 @@ namespace CityMcp
             m_Report.parts.Add(m_Part = new BenchPart { name = name });
             try
             {
-                var c = await Site(half);
+                float2 c;
+                if (place == null) c = await Site(half, flat);
+                else { var found = await place(); if (found == null) { m_Report.Skip(name + ".place", name, "no place for it was found on this map"); return; } c = found.Value; }
                 m_Part.place = FormattableString.Invariant($"{c.x:0},{c.y:0}");
                 await Main<object>(() => { City.EM.SetComponentData(City.CityEntity, new PlayerMoney(kMoney)); return null; }); // enough for everything, and the same in each run
                 await Settle();
@@ -398,7 +407,7 @@ namespace CityMcp
         /// <summary>
         /// The empty, dry and flat place nearest to the middle of the map; when no place is flat, the flattest one. The same on every run, as the map is.
         /// </summary>
-        private async Task<float2> Site(float2 half)
+        private async Task<float2> Site(float2 half, Func<float2, Bounds2[]> flat = null)
         {
             const float kReach = 5400f, kStep = 300f, kFlat = 25f;
             var all = new List<float2>();
@@ -408,7 +417,8 @@ namespace CityMcp
             {
                 var box = Around(c, half.x + 100f, half.y + 100f);
                 if (m_Used.Any(u => MathUtils.Intersect(u, box))) continue;
-                float range = await Main(() => Range(box));
+                float range = await Main(() => flat == null ? Range(box) : flat(c).Max(Range));
+                if (flat != null && range < float.MaxValue && await Main(() => Range(box)) == float.MaxValue) continue; // still dry everywhere
                 if (range < least) { least = range; best = c; }
                 if (least <= kFlat) break;
             }
@@ -473,6 +483,67 @@ namespace CityMcp
             var p = s.SelectMany(x => Enumerable.Range(0, 5).Select(i => MathUtils.Position(x.curve, i / 4f))).OrderBy(q => q.x).ToList();
             var a = p[0]; var b = p[p.Count - 1];
             return p.Max(q => math.abs(q.y - math.lerp(a.y, b.y, (q.x - a.x) / math.max(1f, b.x - a.x))));
+        }
+
+        /// <summary>A deep valley between two places at about the same height: a highway at 4% straight across would stand far above its floor.</summary>
+        private async Task<float2?> Valley()
+        {
+            const float kReach = 5400f, kStep = 300f, kHalf = 600f;
+            float2? best = null; float deepest = kDeep;
+            for (float x = -kReach + kHalf; x <= kReach - kHalf; x += kStep)
+            {
+                float2? row = await Main(() =>
+                {
+                    float2? r = null; float d = deepest;
+                    for (float z = -kReach; z <= kReach; z += kStep)
+                    {
+                        var c = new float2(x, z);
+                        if (m_Used.Any(u => math.all(c >= u.min & c <= u.max))) continue;
+                        float a = City.Ground(c - new float2(kHalf, 0f)), b = City.Ground(c + new float2(kHalf, 0f));
+                        if (math.abs(a - b) > 20f) continue;
+                        float low = float.MaxValue; bool wet = false;
+                        for (float t = -kHalf; t <= kHalf; t += 50f) { var q = c + new float2(t, 0f); if (City.WaterDepth(q) > 0.1f) wet = true; low = math.min(low, City.Ground(q)); }
+                        if (!wet && math.min(a, b) - low > d) { d = math.min(a, b) - low; r = c; }
+                    }
+                    if (r != null) deepest = d;
+                    return r;
+                });
+                if (row != null) best = row;
+            }
+            return best;
+        }
+
+        private const float kDeep = 70f;
+
+        /// <summary>A highway across a deep valley: kept under 40 m or taken another way, and allowed higher with max_height_m. Builds nothing.</summary>
+        private async Task BridgeTask(float2 c)
+        {
+            var line = new JObject { ["prefab"] = kHighway, ["points"] = new JArray { At(c - new float2(600f, 0f)), At(c + new float2(600f, 0f)) }, ["may_move"] = "none" };
+            float depth = await Main(() => math.min(City.Ground(c - new float2(600f, 0f)), City.Ground(c + new float2(600f, 0f))) - Enumerable.Range(0, 25).Min(i => City.Ground(c + new float2(-600f + 50f * i, 0f))));
+            var low = await Call("road_calculator", line);
+            var road = low.ok ? low.data["road"] as JObject : null;
+            var other = low.ok ? low.data["solution"] as JObject : null;
+            double? high = (double?)road?["highest_above_ground_m"] ?? (double?)other?["highest_above_ground_m"];
+            bool kept = low.ok && (road == null || high <= 40) && (other == null || high <= 40);
+            m_Report.Add("bridge.limit", "A highway across a deep valley stays under 40 m, or is refused or taken another way", kept,
+                low.ok ? FormattableString.Invariant($"valley {depth:0} m deep; ") + (road != null ? FormattableString.Invariant($"it fits, highest {high} m above the ground") : Fmt.Cut((string)low.data["wrong"] ?? "", 200) + (other != null ? FormattableString.Invariant($"; offered instead: {(string)other["change"] ?? "another way"}, highest {high} m") : "")) : low.Told);
+            var tall = With(line, "max_height_m", math.ceil(depth + 30f));
+            var allowed = await Call("road_calculator", tall);
+            var built = allowed.ok ? allowed.data["road"] as JObject : null;
+            double? up = (double?)built?["highest_above_ground_m"];
+            m_Report.Add("bridge.allowed", "With max_height_m the high bridge is allowed", built != null && up > 40,
+                allowed.ok ? (built != null ? FormattableString.Invariant($"it fits, highest {up} m above the ground") : Fmt.Cut((string)allowed.data["wrong"] ?? "it does not fit", 200)) : allowed.Told);
+        }
+
+        /// <summary>What the game's own roads say about the extra lane: where the wider pieces run and where the lane count changes.</summary>
+        private static string ExtraLane(List<Seg> wide, List<Seg> normal, float2 joint)
+        {
+            if (wide.Count == 0) return "lane data: no wider piece";
+            float length = wide.Sum(w => MathUtils.Length(w.curve.xz));
+            var ends = wide.SelectMany(w => new[] { w.from, w.to }).GroupBy(n => n).Where(g => g.Count() == 1).Select(g => g.Key).ToList();
+            var changes = ends.Where(n => normal.Any(x => x.from == n || x.to == n)).Select(n => City.EM.GetComponentData<Node>(n).m_Position.xz).ToList();
+            string at = changes.Count == 0 ? "nowhere next to a normal piece" : string.Join(" and ", changes.Select(q => FormattableString.Invariant($"{q.x:0},{q.y:0} ({math.distance(q, joint):0} m from the joint)")));
+            return FormattableString.Invariant($"lane data: the 3-lane pieces are {length:0} m long, {wide.Count} pieces; the lane count changes at the junction at {at}. The map draws each piece at its own width, so a step there in the picture is the drawing.");
         }
 
         /// <summary>
