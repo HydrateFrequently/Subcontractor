@@ -194,7 +194,7 @@ namespace CityMcp
         public static Func<string> OfficeWhy = () => "";
 
         /// <summary>Tools that a helper gets. The planner's tool propose_plan and undo are not among them.</summary>
-        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway", "road_calculator",
+        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "survey_site", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway", "road_calculator",
             "place_building", "add_upgrade", "set_zoning", "set_road_service", "replace_road", "bulldoze", "do_steps", "wait_for_work", "find_problems", "get_lanes" };
 
         // ---- who may take part ----
@@ -815,7 +815,7 @@ namespace CityMcp
             "Build what the brief asks and check that your roads join: the mod checks it too. End your reply in one or two lines.]\n";
         internal static string PieceText => "[You build one piece of a bigger highway plan: an interchange or a stretch. Only this piece is yours. Earlier pieces are built and checked, later ones are not built yet: leave the ends for them open. " +
             "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. It finds a good spot by itself. If it is refused, follow its reason. " +
-            "A stretch: one call of build_highway, not as a dry run, with its few points and the open ends it starts and ends at (both carriageways). The mod makes the bends, the heights and straight parts for later interchanges; do not work them out. " +
+            "A stretch: one call of build_highway, not as a dry run, with its few points. Start it at the open ends that are there, given as [x,z] or ids, and end it at a free place unless the brief joins it to something that stands. Give interchanges_at only for junctions the brief names. If your line does not fit, the mod builds the nearest one: read changed. The mod makes the bends, the heights and straight parts for later interchanges; do not work them out. " +
             "Avoid weaving where you can. Every road that crosses the highway goes over or under it. The mod checks that no highway ends stop short of each other and no traffic runs head-on. " +
             "Look around no more than you need. End your reply in one line.]\n";
         internal const string MendText = "Build each now with build_road, around what is in the way, joined to the roads that are there. The mod checks them, and no area starts before they exist. " +

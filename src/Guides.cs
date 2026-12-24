@@ -129,9 +129,9 @@ namespace CityMcp
             return Give(job);
         }
 
-        private const string HighwayHint = "For highways and ramps, also partway on a highway, road_calculator and build_highway are better: they work out wide bends and exact heights, and say what fits when nothing does. build_road follows the ground between its points.",
+        private const string HighwayHint = "For highways and ramps the highway tools are better: build_network for several places or junctions in one call, build_highway for one road, also a ramp partway on a highway. They work out wide bends and exact heights, and build the nearest line that fits. road_calculator only gives a price or a check first. build_road follows the ground between its points.",
             InterchangeHint = "On an existing highway, place_interchange is better than placing by hand: it finds a good spot along the highway, turns and joins it.",
-            NoHighwayHint = " Where there is no highway yet, ask road_calculator whether one fits between its ends and the next ones before you place more.";
+            NoHighwayHint = " Where there is no highway yet, build the through highway first, with interchanges_at for its junctions, or the whole network with build_network; roads between interchanges that stand already often do not fit.";
         private static readonly Regex s_Highway = new Regex(@"\bhighway\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>

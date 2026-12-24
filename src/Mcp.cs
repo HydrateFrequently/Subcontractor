@@ -30,7 +30,9 @@ namespace CityMcp
         private static readonly string[] Versions = { "2025-11-25", "2025-06-18", "2025-03-26" };
         internal static Tool Find(string name) => s_Tools.TryGetValue(name ?? "", out var t) ? t : null;
 
-        private static readonly Dictionary<string, Tool> s_Tools = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToDictionary(t => t.name);
+        /// <summary>In one order for the whole session: another order would make the agent's service read all of them again at full price.</summary>
+        private static readonly Tool[] s_List = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToArray();
+        private static readonly Dictionary<string, Tool> s_Tools = s_List.ToDictionary(t => t.name);
 
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
         public static Action<string, JObject, JObject, long, string> Called; // tool, args, answer, ms, the job of a split build or null
@@ -46,9 +48,9 @@ namespace CityMcp
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. \"Point A 120, -340\" in a prompt is a spot the player clicked: x, z. " +
             "Entity ids look like \"123:4\" and can go stale after building: query again. " +
             "Look at the area with query_area first. Find names of things to build with search_prefabs, once per kind of thing, and keep them. " +
-            "An interchange on an existing highway: one call of place_interchange, not worked out by hand. " +
-            "Highways and ramps: ask road_calculator whether a road fits, also where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " +
-            "For a suburb, a district or other big build with several purposes over hundreds of metres, and for highway work with more than one interchange or stretch, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
+            "A highway network or any highway with a junction: survey_site when places are unclear, then one build_network with named places and which joins which; look at its picture, then build by its number. Never work out bends, heights or ramp places; no propose_plan for highway-only work. " +
+            "One highway or ramp: build_highway builds the nearest line that fits. One interchange on an existing highway: place_interchange. " +
+            "For a suburb, a district or other big build with several purposes over hundreds of metres, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
             "Each build checks itself (a road that fails half way is removed) and one undo_last takes back the whole call. When the player wants something undone, use that, not demolition. Use dry_run only for a price the player asks about, to compare interchange types, or before what undo cannot bring back, such as terraforming. Undo cannot bring back demolished roads either: before you bulldoze roads older than your work, ask the player, unless their message asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step rereads the whole chat, so do much per step: make independent look-ups together, give get_entity several ids, build several roads or buildings in one call with more, or roads, zoning and buildings with do_steps. " +
             "A failed build returns the game's own error names. In a list of ids, the ones that worked stay. One zone cell is 8 m. Building costs the city money. " +
@@ -87,7 +89,7 @@ namespace CityMcp
                 case "tools/list":
                     return Ok(id, new JObject
                     {
-                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (t.name != "get_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
+                        ["tools"] = new JArray(s_List.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (t.name != "get_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
                         {
                             ["name"] = t.name,
                             ["description"] = t.description,
@@ -113,10 +115,10 @@ namespace CityMcp
         }
 
         /// <summary>Name and description of each tool, for the player to read.</summary>
-        internal static IEnumerable<KeyValuePair<string, string>> Described() => s_Tools.Values.Select(t => new KeyValuePair<string, string>(t.name, t.description));
+        internal static IEnumerable<KeyValuePair<string, string>> Described() => s_List.Select(t => new KeyValuePair<string, string>(t.name, t.description));
 
         /// <summary>The tools in the form of the Claude API.</summary>
-        internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
+        internal static JArray ApiTools() => new JArray(s_List.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
 
         /// <summary>Runs a tool by name and reports it to the job log.</summary>
         internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null, Action<string> notes = null)
@@ -150,10 +152,11 @@ namespace CityMcp
         /// <summary>Also looks inside lists: a point with a misspelt elevation must not become a surface road.</summary>
         private static void Fits(string name, JObject p, JToken v)
         {
-            string type = Json.Str(p["type"]);
+            // Several types: a place can be [x,z] or a name.
+            var types = p["type"] is JArray some ? some.Select(x => Json.Str(x)).ToArray() : new[] { Json.Str(p["type"]) };
             var t = v.Type;
-            bool fits = (type == "boolean" ? t == JTokenType.Boolean : type == "array" ? t == JTokenType.Array : type == "object" ? t == JTokenType.Object : t != JTokenType.Array && t != JTokenType.Object && t != JTokenType.Boolean && t != JTokenType.Null);
-            if (!fits) throw new ToolError($"\"{name}\" must be {(type == "boolean" ? "true or false" : type == "array" ? "a list" : type == "object" ? "an object" : "a " + type)}. Nothing was done.");
+            Func<string, bool> fits = type => type == "boolean" ? t == JTokenType.Boolean : type == "array" ? t == JTokenType.Array : type == "object" ? t == JTokenType.Object : t != JTokenType.Array && t != JTokenType.Object && t != JTokenType.Boolean && t != JTokenType.Null;
+            if (!types.Any(fits)) throw new ToolError($"\"{name}\" must be {string.Join(" or ", types.Select(type => type == "boolean" ? "true or false" : type == "array" ? "a list" : type == "object" ? "an object" : "a " + type))}. Nothing was done.");
             if (v is JArray list && p["items"] is JObject item) foreach (var x in list) Fits("an item of " + name, item, x);
             if (v is JObject o && p["properties"] is JObject known)
                 foreach (var x in o.Properties())
