@@ -468,7 +468,7 @@ namespace CityMcp
                     }
                 }
             }
-            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps.");
+            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps. Otherwise tell the player why and ask: do not piece one together by hand.");
         }
     }
 }
