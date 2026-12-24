@@ -418,6 +418,9 @@ namespace CityMcp
                         if (previews >= most || tried >= (by == 0f ? kTries : kFurther)) break;
                         string stop = await MainThreadSystem.City(() => Blocked(f));
                         if (stop != null) { if (by == 0f) refused.Add($"{f.design.name}: {stop}"); continue; }
+                        // A job of a plan rebuilds only highway that its plan built or lists for demolition.
+                        string notOurs = Plans.Replaces(Work.Here, await MainThreadSystem.City(() => f.gone.Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).ToList()), "This interchange");
+                        if (notOurs != null) throw new ToolError(notOurs);
                         tried++; previews++;
                         var r = await Tools.Build(new BuildOp
                         {

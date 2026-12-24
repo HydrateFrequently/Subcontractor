@@ -75,6 +75,9 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - While a big build runs, other connected programs can only look until it ends or you press **Stop**.
 - 1 to 4 helpers at once; each one uses your Claude plan's limits.
 
+## Blueprints
+`save_blueprint` writes one small JSON file per interchange to `ModsData/CityMcp/blueprints`, with the road types and shapes only, nothing about the city or its place. The name may hold only letters, digits, spaces and `- _ ( )`, so it cannot lead to another folder. A replaced or removed blueprint is moved to `blueprints/removed`, never deleted. Files there are read as untrusted: size, number of roads and every value are checked. Plan helpers cannot use it.
+
 ## Standing instructions
 The `.md` files in `ModsData/CityMcp/instructions` go to the agent, and so to Anthropic, as your own instructions. The window can only write plain `.md` files directly in that folder or in the loaded city's folder below it: a name with a path is refused.
 Programs and mods of your own user can change these files too. The window lists all of them, so look there when the agent does something odd. They give the agent no more tools: it can still only change the city. Read a file from someone else before you put it there.

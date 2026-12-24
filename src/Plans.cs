@@ -1166,7 +1166,7 @@ namespace CityMcp
         /// worked out the ramp. In a job of a plan, the same rule as for replace_road: only what this plan built or lists for demolition,
         /// and helpers keep the main roads. Null when allowed, and outside a plan, where the tool's own question to the player counts.
         /// </summary>
-        public static string Replaces(object job, IEnumerable<string> ids)
+        public static string Replaces(object job, IEnumerable<string> ids, string what = "This ramp")
         {
             if (!(job is Job j) || j.plan == null) return null;
             var p = j.plan;
@@ -1174,7 +1174,7 @@ namespace CityMcp
             {
                 var before = ids.Where(id => !p.made.Contains(id) && !p.demolish.Contains(id)).ToList();
                 if (before.Count > 0)
-                    return $"Nothing was built. This ramp would rebuild {before.Count} highway segment{(before.Count == 1 ? "" : "s")} that {(before.Count == 1 ? "was" : "were")} there before this plan and {(before.Count == 1 ? "is" : "are")} not on its demolition list ({string.Join(", ", before.Take(6))}{(before.Count > 6 ? ", …" : "")}). replace_highway does not change that: jobs of the plan change only roads this plan built. Let the ramp leave or join a segment this plan built, or end your reply and say so.";
+                    return $"Nothing was built. {what} would rebuild {before.Count} highway segment{(before.Count == 1 ? "" : "s")} that {(before.Count == 1 ? "was" : "were")} there before this plan and {(before.Count == 1 ? "is" : "are")} not on its demolition list ({string.Join(", ", before.Take(6))}{(before.Count > 6 ? ", …" : "")}). replace_highway does not change that: jobs of the plan change only roads this plan built. Let the ramp leave or join a segment this plan built, or end your reply and say so.";
                 if (j.area != null)
                 {
                     var main = ids.Where(id => p.roadIds.Contains(id) && !p.demolish.Contains(id)).ToList();

@@ -151,7 +151,7 @@ namespace CityMcp
             string file = FileName(b.name) ?? throw new ArgumentException("name"), path = Path.Combine(folder, file), part = path + ".new";
             Directory.CreateDirectory(folder);
             File.WriteAllText(part, b.Write(), new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
+            if (File.Exists(path)) Aside(folder, path);
             File.Move(part, path);
         }
 
@@ -179,8 +179,18 @@ namespace CityMcp
         {
             string file = FileName(name);
             if (file == null || !File.Exists(Path.Combine(folder, file))) return false;
-            File.Delete(Path.Combine(folder, file));
+            Aside(folder, Path.Combine(folder, file));
             return true;
+        }
+
+        /// <summary>A blueprint that is removed or replaced goes to the folder "removed" beside it, never deleted: it may be the player's own.</summary>
+        private static void Aside(string folder, string path)
+        {
+            string away = Path.Combine(folder, "removed");
+            Directory.CreateDirectory(away);
+            string to = Path.Combine(away, Path.GetFileNameWithoutExtension(path) + " " + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+            for (int i = 2; File.Exists(to); i++) to = Path.Combine(away, Path.GetFileNameWithoutExtension(path) + " " + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + i + ".json");
+            File.Move(path, to);
         }
     }
 }

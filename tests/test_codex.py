@@ -108,7 +108,7 @@ try:
     line = "gpt-6-luna"; cmd("model " + line); s, m = ask("model"); ok("the chosen model answers in the same conversation", m["text"] == "model " + line and "Testville" in json.dumps(seen[-1]) and "Luna" in s["model"]["used"], (m, s["model"]))
     cmd("prefabs " + json.dumps({"roads": ["Small Road|Two-Lane Road|10|"]})); k = len(seen); firsts = lambda: sum("all that can be built now" in str(q["input"][-1]) for q in seen[k:])
     for x in [m["line"] for m in s["model"]["list"][1:]]:
-        cmd("model " + x); ask("model"); names = offered(seen[-1]); ok(f"only city tools with {x}", len(names) == 27 and "get_city" in names, names)
+        cmd("model " + x); ask("model"); names = offered(seen[-1]); ok(f"only city tools with {x}", len(names) == 28 and "get_city" in names, names)
     cmd("model "); s, m = ask("model"); ok("Default is Codex's own choice again", m["text"] == "model gpt-6.2-sol", m)
     ok("the list of what can be built comes once, and again when Codex shortened the conversation", firsts() == 2, firsts()); cmd("prefabs none")
     n0 = cmd("send slow")["steps"]; until(lambda s: s["steps"] > n0); t0 = time.time(); cmd("stop"); s = until(lambda s: not s["busy"]); ok("Stop ends a tool and the prompt", time.time() - t0 < 4 and s["messages"][-1]["text"] == "Stopped.", (time.time() - t0, s["messages"][-1]))
@@ -142,7 +142,7 @@ try:
     ok("the conversations of both are listed, newest first", [(t["title"], t["folder"], t["codex"]) for t in l] == [("Plan the MANDARIN harbour", "my city", True), ("from Claude", "y", False)], l); xid = l[0]["id"]
     cmd("clear"); cmd("agent " + xid); a = cmd("show")["agent"]; ok("choosing one of Codex also chooses Codex", a["codex"] and a["now"] == xid and a["name"] == l[0]["title"], a)
     s, m = ask("remember"); q = seen[-1]; t = json.dumps(q); ok("a copy knows what was said", m["role"] == "agent" and "Plan the MANDARIN harbour" in t and "said Plan the" in t and "You are now a copy" in t, (m, t[-3000:]))
-    ok("  but has only the city tools and our instructions", len(offered(q)) == 27 and "get_city" in offered(q) and "PINEAPPLE" not in t and "MANGO" not in t and "You are the city agent" in t, offered(q))
+    ok("  but has only the city tools and our instructions", len(offered(q)) == 28 and "get_city" in offered(q) and "PINEAPPLE" not in t and "MANGO" not in t and "You are the city agent" in t, offered(q))
     s, m = ask("further"); t = json.dumps(seen[-1]); ok("the copy goes on", sum("You are now a copy" in str(i) for i in seen[-1]["input"] if i.get("role") == "user") == 1 and t.count("Plan the MANDARIN") == 2, t[-3000:])
     ok("the original stays as it was", before and before == {p: p.read_bytes() for p in (home / "sessions").rglob("*.jsonl")})
     cmd("agent codex"); s, m = ask("fresh"); t = json.dumps(seen[-1]); ok("a new agent does not know it", s["agent"]["now"] == "" and "MANDARIN" not in t and "Earlier in this chat" in t, t[-2000:])

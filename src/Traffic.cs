@@ -107,6 +107,8 @@ namespace CityMcp
             {
                 var r = new List<Asked>();
                 var queue = City.Sys<PathfindQueueSystem>();
+                try
+                {
                 for (int i = 0; i < ends.Count; i++)
                     for (int k = 0; k < ends.Count; k++)
                     {
@@ -127,6 +129,13 @@ namespace CityMcp
                         queue.Enqueue(action, e, default, uint.MaxValue, MainThreadSystem.Instance);
                         r.Add(new Asked { request = e, from = i, to = k });
                     }
+                }
+                catch
+                {
+                    // None of the requests made so far may stay in the city, nor go into a save.
+                    foreach (var q in r) if (q.request != Entity.Null && EM.Exists(q.request)) EM.DestroyEntity(q.request);
+                    throw;
+                }
                 return r;
             });
             bool done = false;
