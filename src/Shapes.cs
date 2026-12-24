@@ -95,6 +95,10 @@ namespace CityMcp
             if (shape != "spiral") { rise = 0f; turns = 1f; }
             int roads = 0;
             Entity entity = Entity.Null;
+            // One shape at a time, from here until it is built: all calls share one stamp, and a second one would change it under the first.
+            await s_One.WaitAsync(Work.Token);
+            try
+            {
             await MainThreadSystem.City<object>(() =>
             {
                 var found = City.Find(Fmt.Req(a, "prefab"), "road", "track", "path");
@@ -140,6 +144,10 @@ namespace CityMcp
                 points = new[] { new ControlPoint { m_Position = p3, m_HitPosition = p3, m_Rotation = quaternion.RotateY(math.radians(Fmt.Deg(a, "rotation", 0f))), m_ElementIndex = new int2(-1, -1) } }
             });
             return r;
+            }
+            finally { s_One.Release(); }
         }
+
+        private static readonly System.Threading.SemaphoreSlim s_One = new System.Threading.SemaphoreSlim(1, 1);
     }
 }

@@ -45,7 +45,8 @@ namespace CityMcp
             });
 
             var all = await Roads(box, null);
-            await Shape("agent", "The agent's highway", all.Where(x => !stamped.ContainsKey(x.id) && !there.Contains(x.e) && City.EM.Exists(x.e) && Highway(x.e)).ToList());
+            var highway = await Main(() => all.Where(x => !stamped.ContainsKey(x.id) && !there.Contains(x.e) && City.EM.Exists(x.e) && Highway(x.e)).ToList()); // the game is read on its own thread only
+            await Shape("agent", "The agent's highway", highway);
             if (stamped.Count > 0) await Shape("agent.ramps", "The interchange's roads", all.Where(x => stamped.ContainsKey(x.id)).ToList(), kRampRadius, kRampSlope, (float?)ownSteep);
             var (near, reaches, back) = await Main(() => Joined(box, south, c.y + 400f));
             m_Report.Add("agent.south", "The new highway starts where it was asked to", near <= 60f, near < float.MaxValue ? FormattableString.Invariant($"{near:0} m from there") : "there is no road there");

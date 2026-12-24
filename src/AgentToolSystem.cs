@@ -460,7 +460,7 @@ namespace CityMcp
                             || m_Op.kind == OpKind.Area && EntityManager.HasComponent<Game.Areas.Area>(entities[i]) || EntityManager.HasComponent<Game.Routes.Route>(entities[i])))
                     {
                         made++;
-                        if (m_Created.Count < (m_Op.kind == OpKind.Courses ? 5000 : 100)) m_Created.Add(entities[i]);
+                        if (m_Created.Count < 5000) m_Created.Add(entities[i]); // all of them: the plan and the trees on new roads go by this list, and the answer has its own limit
                     }
                 }
             }

@@ -83,7 +83,13 @@ def harden():
     if os.name == "posix":
         import resource
         # 1 and not 0: Linux still hands a crash to the system's crash logger at 0, and that writes the environment to the journal.
-        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+        # Where the hard limit is 0 already it cannot be raised to 1: then it stays, and the app still starts.
+        hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+        want = 1 if hard == resource.RLIM_INFINITY else min(1, hard)
+        try:
+            resource.setrlimit(resource.RLIMIT_CORE, (want, want))
+        except (ValueError, OSError):
+            pass
     if sys.platform == "linux":
         import ctypes
         ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
@@ -486,8 +492,8 @@ def forward(game, msg, job=None):
     the helper never sees it: the mod gives that job's limits to calls that carry it, and refuses late calls of a job that has ended."""
     if type(msg) is not dict:
         return None
-    if job and "params" not in msg and "method" in msg:
-        msg = dict(msg, params={})  # tools/list may come without params: the helper must still get only its own tools
+    if job and type(msg.get("params")) is not dict and "method" in msg:
+        msg = dict(msg, params={})  # tools/list may come without params, or with some that are no object: the helper's call must still carry its job
     if type(msg.get("params")) is dict:
         meta = msg["params"].get("_meta")
         meta = {k: v for k, v in meta.items() if not str(k).startswith("subcontractor/")} if type(meta) is dict else {}  # never one of Claude's own

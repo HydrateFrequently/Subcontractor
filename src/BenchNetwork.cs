@@ -45,7 +45,7 @@ namespace CityMcp
                 var at = c + new float2(made ? -800f : 800f, 0f);
                 var box = Around(at, 780f, 580f);
                 var before = await Roads(box, null);
-                string on = before.Where(s => City.EM.Exists(s.e)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, at)).Select(s => s.id).FirstOrDefault();
+                string on = await Main(() => before.Where(s => City.EM.Exists(s.e)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, at)).Select(s => s.id).FirstOrDefault());
                 if (on == null) { m_Report.Skip(id + ".built", what + " is built", "no piece of the highway was found"); continue; }
                 var ask = new JObject { ["highway"] = on, ["joins"] = "road_crosses", ["exact_place"] = false };
                 if (made) ask["prefab"] = "made"; else ask["type"] = "SPUI";

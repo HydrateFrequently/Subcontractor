@@ -78,7 +78,9 @@ namespace CityMcp
         internal static async Task<Reach> Check(List<Ways.End<Entity>> ends)
         {
             var r = new Reach { ends = ends.Count };
-            r.gaps = r.byRoads = await MainThreadSystem.City(() => Ways.Missing(Links(ends), ends));
+            // Only reading the roads needs the game. Comparing every end with every other can take seconds in a large city, so it runs beside the game.
+            var links = await MainThreadSystem.City(() => Links(ends));
+            r.gaps = r.byRoads = await Task.Run(() => Ways.Missing(links, ends));
             r.pairs = ends.Sum(a => a.enters ? ends.Count(b => b != a && b.leaves) : 0);
             if (r.pairs > 0 && ends.Count <= kEnds)
             {

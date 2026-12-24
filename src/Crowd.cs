@@ -174,7 +174,7 @@ namespace CityMcp
             List<object> places;
             lock (s_Now) places = s_Now.Select(kv => (object)new { place = kv.Key, wanted = on ? size : 0, standing = kv.Value.standing }).ToList();
             string ends = busy ? "while the agent works, then a game hour after its last work (at least 5 real minutes)"
-                : after ? Ends(HourFrames - (frame - s_LastBusy), AfterSeconds - (now - s_LastBusyReal))
+                : after ? Ends((long)HourFrames - (long)(frame - s_LastBusy), AfterSeconds - (now - s_LastBusyReal))
                 : "not on";
             return new
             {

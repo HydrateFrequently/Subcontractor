@@ -130,6 +130,8 @@ namespace CityMcp
                 if (across > kMaxAcross + kSpare) return $"Area {i + 1} is {across:0} m across; split it (at most {kMaxAcross:0} m).";
                 if (Shape.Triangles(p) == null) return $"The outline of area {i + 1} crosses itself.";
                 if (sel != null) foreach (var q in p) if (!Shape.Within(sel, q, 1f)) return $"Area {i + 1} reaches outside the player's selected area at {q.x:0},{q.y:0}, and Stay inside is on.";
+                // Its edges too: with a selection that has a notch, all corners can be inside while an edge cuts across the notch.
+                if (sel != null) for (int e1 = 0, e0 = p.Count - 1; e1 < p.Count; e0 = e1++) { var leaves = Shape.Leaves(sel, p[e0], p[e1], 1f); if (leaves != null) return $"Area {i + 1} reaches outside the player's selected area at {leaves.Value.x:0},{leaves.Value.y:0}, and Stay inside is on."; }
                 for (int j = 0; j < all.Count; j++)
                 {
                     if (j == i) continue;

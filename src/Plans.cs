@@ -482,7 +482,7 @@ namespace CityMcp
                     p.approved = Total(p);
                     Interlocked.Increment(ref Contract.Signed); // the whole plan is one contract
                 }
-                else if (p.over) { int more = More(p); p.approved = p.spent + more; p.over = false; Chat.Note($"Approved {more} more: up to {p.approved} in city money for this plan.", "cost"); }
+                else if (p.over) { int more = More(p); p.approved = Math.Max(p.approved, p.spent) + more; /* never less than was approved before */ p.over = false; Chat.Note($"Approved {more} more: up to {p.approved} in city money for this plan.", "cost"); }
                 // Areas that waited for the player go again.
                 foreach (var a in p.areas) if (a.state == "stopped") { a.state = "waiting"; a.retries = 0; a.note = null; a.emptyAgain = false; }
                 foreach (var a in p.areas) if (a.state == "waiting") a.retries = 0;
@@ -963,7 +963,7 @@ namespace CityMcp
             if (!j.costRefused)
             {
                 try { problem = Verify == null ? null : await Verify(a, made); }
-                catch (Exception e) { problem = null; Mod.log.Warn("plan check: " + e.Message); }
+                catch (Exception e) { problem = "the mod's check of this area failed: " + e.Message; Mod.log.Warn("plan check: " + e.Message); } // not passed: nobody looked
                 if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: area {a.n} check: {(problem == null ? "passed" : problem == "" ? "waits for the game to run" : problem)}");
             }
             lock (s_Lock)

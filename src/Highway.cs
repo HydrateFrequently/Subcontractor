@@ -104,6 +104,8 @@ namespace CityMcp
             var prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab; var kind = RoadKind.Of(prefab);
             if (!kind.highway || !kind.oneway) throw new ToolError($"{id} is a {kind.name}. A ramp leaves or joins partway only on one carriageway of a highway with separate carriageways.");
             if (EM.HasComponent<Game.Common.Owner>(e)) throw new ToolError($"{id} is part of a building.");
+            // The pieces of the ramp are told from those of the highway by 0 lanes: a highway that reads as 0 would be rebuilt as ramp.
+            if (kind.lanes < 1 || ramp.lanes < 1) throw new ToolError($"The lanes of {(kind.lanes < 1 ? kind.name : ramp.name)} could not be read, so no ramp can part from it here.");
             // The segments around it, along the traffic, as far as needed; a junction or another road type ends it.
             float ahead = by + (leaves ? Partway.kBeside + 40f : Partway.kExtra + 40f), back = -by + (leaves ? Partway.kExtra + 40f : Partway.kBeside + 40f);
             float length = MathUtils.Length(EM.GetComponentData<Curve>(e).m_Bezier.xz);
@@ -398,7 +400,7 @@ namespace CityMcp
                 lock (s_Kept) s_Kept.Remove(k);
                 Differ(found, "the rules allow it, the game says " + string.Join("; ", r.errors ?? new List<string>()));
                 int before = refused.Count;
-                foreach (string e in r.errors ?? new List<string>()) if (Place(e) is float2 at) refused.Add((found, at));
+                foreach (string e in r.errors ?? new List<string>()) if (!e.StartsWith("Outside", StringComparison.Ordinal) && !e.StartsWith("NotEnoughMoney", StringComparison.Ordinal) && Place(e) is float2 at) refused.Add((found, at));
                 // An error without a place is not about this line (the area of the job, its money), so another line gets the same.
                 if (refused.Count == before && ++nowhere >= kDoubts) break;
             }
@@ -562,7 +564,7 @@ namespace CityMcp
             if (!dry) await Saves.BeforeWrite();
             var r = await Send(kept, dry);
             // Only for what is wrong with the line: another one costs as much, and lies in the same area.
-            if (!r.ok && wrong == null && !asked && (r.errors ?? new List<string>()).Any(e => Place(e) != null) && !r.errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal)))
+            if (!r.ok && wrong == null && !asked && (r.errors ?? new List<string>()).Any(e => Place(e) != null) && !r.errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal) || e.StartsWith("Outside", StringComparison.Ordinal)))
             {
                 // Our calculation passed and the game refused: another road can still fit.
                 string refused = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)) + ".";

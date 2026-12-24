@@ -66,6 +66,7 @@ namespace CityMcp
             bool alone = s == null || s.shape == "picked";
             s = s == null ? new Selection { shape = "picked" } : s.Copy();
             if (!s.picked.Remove(e)) { if (s.picked.Count >= 50) return; s.picked.Add(e); }
+            s.picked.RemoveAll(x => !em.Exists(x)); // replaced or demolished since it was picked
             if (alone)
             {
                 if (s.picked.Count == 0) { Set(null); return; }
