@@ -30,6 +30,27 @@ namespace CityMcp
         public static bool ZonedWrong(bool stands, bool touches, bool warned) => stands && (touches || warned);
 
         /// <summary>The ids in an answer's "created" list.</summary>
+        /// <summary>How far the calculator moved a ramp's joint along the highway, from its "change" ("the ramp joins the highway 200 m further along"), or 0.</summary>
+        public static float Shift(string change)
+        {
+            var m = change == null ? null : System.Text.RegularExpressions.Regex.Match(change, @"the highway (\d+) m (further along|earlier)");
+            return m == null || !m.Success ? 0f : float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) * (m.Groups[2].Value == "earlier" ? -1f : 1f);
+        }
+
+        /// <summary>steepest_ramp_percent of a place_interchange answer, or null.</summary>
+        public static double? Steepest(JObject answer)
+        {
+            try
+            {
+                var text = (string)answer?["content"]?[0]?["text"];
+                var o = text == null ? null : JObject.Parse(text);
+                if (o == null || (bool?)o["dry_run"] == true) return null; // a preview may show another type than the one built
+                var t = o["steepest_ramp_percent"];
+                return t != null && (t.Type == JTokenType.Float || t.Type == JTokenType.Integer) ? (double)t : (double?)null;
+            }
+            catch (Newtonsoft.Json.JsonException) { return null; }
+        }
+
         public static IEnumerable<string> Made(JObject answer)
         {
             var found = new List<string>();

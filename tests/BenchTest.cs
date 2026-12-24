@@ -68,6 +68,9 @@ static class BenchTest
         Ok("numbers in the report have a point, whatever the language", FormattableString.Invariant($"{6.6:0.0}% {0.09:0.00} {139229:N0}") == "6.6% 0.09 139,229");
         System.Threading.Thread.CurrentThread.CurrentCulture = was;
         Ok("zoned: one the road touches must be gone, one under a raised road with room may stay", BenchReport.ZonedWrong(true, true, false) && BenchReport.ZonedWrong(true, false, true) && !BenchReport.ZonedWrong(true, false, false) && !BenchReport.ZonedWrong(false, true, true));
+        Ok("the calculator's move of a joint is read: further along, earlier, none", BenchReport.Shift("the ramp joins the highway 200 m further along") == 200f && BenchReport.Shift("the ramp leaves the highway 40 m earlier") == -40f && BenchReport.Shift(null) == 0f && BenchReport.Shift("by way of 1,2") == 0f);
+        Func<string, JObject> answer = t => new JObject { ["content"] = new JArray { new JObject { ["type"] = "text", ["text"] = t } } };
+        Ok("an interchange's own steepest ramp is read from its answer, not from a preview", BenchReport.Steepest(answer("{\"ok\":true,\"steepest_ramp_percent\":10.2}")) == 10.2 && BenchReport.Steepest(answer("{\"ok\":true,\"dry_run\":true,\"steepest_ramp_percent\":7}")) == null && BenchReport.Steepest(answer("not json")) == null);
         return bad == 0 ? 0 : 1;
     }
 }

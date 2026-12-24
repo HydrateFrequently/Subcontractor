@@ -37,7 +37,7 @@ namespace CityMcp
         private const float kHighway = 350f, kRamp = 30f, kEasy = 65f;
         private static readonly float[] s_Joins = { 60f, 100f, 150f, 220f, 300f };
 
-        private sealed class Ready { public PrefabInfo info; public Layout layout; public List<(Entity prefab, CompositionFlags upgrades)> roads; public float? weave; public int missing; public float size; }
+        private sealed class Ready { public PrefabInfo info; public Layout layout; public List<(Entity prefab, CompositionFlags upgrades)> roads; public float? weave; public int missing; public float size; public bool ring; }
 
         private sealed class Fit
         {
@@ -48,6 +48,35 @@ namespace CityMcp
             public float score;
             public bool spare; // it has an arm that nothing was asked for
             public string why;
+        }
+
+        /// <summary>The steepest of the layout's own roads as they would be placed, as a fraction: the type's own design, not the ground's.</summary>
+        private static float Steepest(Fit f)
+        {
+            float most = 0f;
+            for (int i = 0; i < f.ready.layout.pieces.Count && i < f.courses.Count; i++) most = math.max(most, Slope(f.courses[i].curve));
+            return most;
+        }
+
+        internal static float Slope(Bezier4x3 c)
+        {
+            float most = 0f;
+            var last = MathUtils.Position(c, 0f);
+            for (int k = 1; k <= 16; k++)
+            {
+                var p = MathUtils.Position(c, k / 16f);
+                float run = math.distance(p.xz, last.xz);
+                if (run > 0.5f) most = math.max(most, math.abs(p.y - last.y) / run);
+                last = p;
+            }
+            return most;
+        }
+
+        /// <summary>The next two that would fit here, one line each, so that the agent can choose before anything is built. Not previewed yet.</summary>
+        private static string[] Others(List<Fit> fits, Fit chosen)
+        {
+            var r = fits.Where(o => o != chosen).Take(2).Select(o => FormattableString.Invariant($"{o.ready.info.name} ({o.ready.size:0} m): {(o.ready.weave != null ? $"weaves over {o.ready.weave:0} m" : "no weaving")}{(o.ready.ring ? ", roundabout" : "")}, steepest ramp {Steepest(o) * 100f:0.0}%")).ToArray();
+            return r.Length == 0 ? null : r;
         }
 
         /// <summary>The roads of a ready-made layout as the game would build them in this city.</summary>
@@ -72,7 +101,7 @@ namespace CityMcp
             var l = new Layout(pieces);
             float2 lo = l.nodes[0].xz, hi = lo;
             foreach (var p in l.nodes) { lo = math.min(lo, p.xz); hi = math.max(hi, p.xz); }
-            return new Ready { info = info, layout = l, roads = roads, weave = l.Weave(), missing = l.Missing().Count, size = math.cmax(hi - lo) };
+            return new Ready { info = info, layout = l, roads = roads, weave = l.Weave(), missing = l.Missing().Count, ring = l.pieces.Any(p => p.ring), size = math.cmax(hi - lo) };
         }
 
         /// <summary>One interchange on the highway one way round, or a fit with the reason why not.</summary>
@@ -234,8 +263,9 @@ namespace CityMcp
                     if (no.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", no.OrderBy(f => f.ready.size).Select(f => $"{f.ready.info.name} ({f.ready.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. Tell the player rather than squeezing one in.");
                     throw new ToolError((lockedOnes > 0 ? $"The {lockedOnes} ready-made interchanges for this are not unlocked yet in this city." : "The game and the player's downloads have no ready-made interchange for this" + (type != null ? $" with \"{type}\" in its name" : "") + $" and a highway {(m.twin != null ? "with two carriageways" : "of one two-way road")}.") + " Build it by hand, or use a bridge without ramps.");
                 }
-                // No weaving comes first, unless the player asked for a type.
-                return all.OrderBy(f => !named && f.ready.weave != null ? 1 : 0).ThenBy(f => f.score).ToList();
+                // No weaving comes first, unless the player asked for a type. A roundabout in it counts as no weaving (traffic crosses there by design),
+                // but agents undid such picks as weaving, at the full price: so it comes after a type without one.
+                return all.OrderBy(f => !named && f.ready.weave != null ? 1 : 0).ThenBy(f => !named && f.ready.ring ? 1 : 0).ThenBy(f => f.score).ToList();
             };
 
             if (!dry) await Saves.BeforeWrite();
@@ -273,9 +303,10 @@ namespace CityMcp
                     return new
                     {
                         ok = true, dry_run = dry ? true : (bool?)null, prefab = f.ready.info.name, untrusted_title = title == null ? null : Fmt.Untrusted(title), size_m = Math.Round(f.ready.size), r.cost,
-                        weaves_over_m = f.ready.weave != null ? Math.Round(f.ready.weave.Value) : (double?)null, missing_directions = f.ready.missing > 0 ? f.ready.missing : (int?)null,
+                        weaves_over_m = f.ready.weave != null ? Math.Round(f.ready.weave.Value) : (double?)null, roundabout = f.ready.ring ? true : (bool?)null, steepest_ramp_percent = Math.Round(Steepest(f) * 100f, 1),
+                        others = Others(fits, f), missing_directions = f.ready.missing > 0 ? f.ready.missing : (int?)null,
                         moved_along_the_highway_m = by == 0f ? (float?)null : math.abs(by), replaced_segments = f.gone.Count, ends = r.ends, created = r.created, warnings = r.warnings,
-                        note = (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ") + (weaves && !asked ? "Every type without weaving was refused here, so this one weaves: tell the player. " : "") + (f.spare ? "It has one more open arm than was asked for. " : "") + "Ends with roads 1 are open: build the other road from them, by id.",
+                        note = (dry ? "Nothing was built. To take one of the others, call again with its prefab. " : "") + (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ") + (weaves && !asked ? "Every type without weaving was refused here, so this one weaves: tell the player. " : "") + (f.spare ? "It has one more open arm than was asked for. " : "") + "Ends with roads 1 are open: build the other road from them, by id.",
                         refused = refused.Count > 0 ? refused.Take(5).ToArray() : null
                     };
                 }

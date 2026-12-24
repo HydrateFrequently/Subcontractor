@@ -40,11 +40,12 @@ namespace CityMcp
             int calls = 0, refused = 0;
             // The interchange's own roads, from the answers of the tools that place one: they are measured as ramps, not as the agent's highway.
             var stamped = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+            double? ownSteep = null; // the steepest ramp of the last interchange type placed, by its own design
             Action<string, JObject, JObject, long, string> count = (tool, args, answer, ms, job) =>
             {
                 Interlocked.Increment(ref calls);
                 if (answer["isError"] != null) { Interlocked.Increment(ref refused); return; }
-                if (tool == "place_interchange") foreach (var id in BenchReport.Made(answer)) stamped[id] = true;
+                if (tool == "place_interchange") { foreach (var id in BenchReport.Made(answer)) stamped[id] = true; var own = BenchReport.Steepest(answer); if (own != null) ownSteep = own; }
             };
             Action<string, string> end = (how, reply) => ended.TrySetResult((how, reply));
             var box = Around(c, 1190f, 880f);
@@ -106,7 +107,7 @@ namespace CityMcp
 
             var all = await Roads(box, null);
             await Shape("agent", "The agent's highway", all.Where(x => !stamped.ContainsKey(x.id) && !there.Contains(x.e) && City.EM.Exists(x.e) && Highway(x.e)).ToList());
-            if (stamped.Count > 0) await Shape("agent.ramps", "The interchange's roads", all.Where(x => stamped.ContainsKey(x.id)).ToList(), kRampRadius, kRampSlope);
+            if (stamped.Count > 0) await Shape("agent.ramps", "The interchange's roads", all.Where(x => stamped.ContainsKey(x.id)).ToList(), kRampRadius, kRampSlope, (float?)ownSteep);
             var (near, reaches, back) = await Main(() => Joined(box, south, c.y + 400f));
             m_Report.Add("agent.south", "The new highway starts where it was asked to", near <= 60f, near < float.MaxValue ? FormattableString.Invariant($"{near:0} m from there") : "there is no road there");
             m_Report.Add("agent.ways", "Traffic can go from the new highway both ways, and from both ways to it", reaches == 2 && back == 2, FormattableString.Invariant($"from the south to {reaches} of 2 ends, from {back} of 2 ends to the south (by the direction of the roads; no cars were driven)"));

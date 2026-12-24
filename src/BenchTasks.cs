@@ -30,6 +30,7 @@ namespace CityMcp
     {
         private const string kHighway = "Highway Oneway - 2 lanes", kWide = "Highway Oneway - 3 lanes", kRamp = "Highway Oneway - 1 lane", kRoad = "Medium Road";
         private const int kMoney = 200000000;
+        private const float kSteepLook = 8f;
         private const float kRampRadius = 30f, kRampSlope = 6.5f; // the least ramp bend place_interchange accepts, and the guide's "about 6%" with the same leeway as the highway's 4%
         private const float kRadius = 350f, kMeasured = 315f; // the bend that is asked for, and the least that may be measured: the inner carriageway is a little tighter
 
@@ -45,11 +46,15 @@ namespace CityMcp
         {
             await Part("Highway", new float2(1000f, 700f), HighwayTask);
             await Part("Interchange", new float2(1200f, 900f), InterchangeTask);
-            await Part("Ramps partway", new float2(1100f, 500f), RampTask);
+            // Where the ramps stood before 0.5.0: the spot near the middle, where a cutting can make the game refuse the joint asked for. The calculator
+            // then offers the nearest place that works, so the check is that the joint is where it announced.
+            await Part("Ramps at a hard place", new float2(1100f, 500f), c => RampTask(c, true));
             // Flat along both lines, so that the highway stays near the ground and really touches the zoned buildings (the first run stood 93 m up a hill).
             await Part("Clearing the way", new float2(1000f, 800f), ClearingTask, c => new[] { new Bounds2(c + new float2(-950f, 390f), c + new float2(950f, 510f)), new Bounds2(c + new float2(-950f, -410f), c + new float2(950f, -290f)) });
             await Part("High bridge", new float2(700f, 150f), BridgeTask, null, Valley);
             await Part("Even slope", new float2(450f, 250f), SlopeTask);
+            // Last, so that the places of the parts before stay as they were. Flat along the highway, so that it has no cuttings: the joint asked for must be accepted.
+            await Part("Ramps partway", new float2(1100f, 500f), c => RampTask(c, false), c => new[] { new Bounds2(c + new float2(-1000f, 240f), c + new float2(1000f, 360f)) });
         }
 
         // ---- the tasks ----
@@ -127,16 +132,16 @@ namespace CityMcp
         }
 
         /// <summary>A ramp that leaves a highway partway and one that joins it, with a lane more on the highway there.</summary>
-        private async Task RampTask(float2 c)
+        private async Task RampTask(float2 c, bool hard)
         {
             var box = Around(c, 1050f, 480f);
             var main = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, -1000, 300, 1000, 300) });
-            if (!main.Ok) { m_Report.Skip("ramp.off", "A ramp leaves a highway partway", "the highway for it was not built: " + main.Told); return; }
+            if (!main.Ok) { m_Report.Skip(hard ? "ramp.hard" : "ramp.off", "A ramp leaves a highway partway", "the highway for it was not built: " + main.Told); return; }
             await Settle();
             float2 east = new float2(1f, 0f);
             foreach (bool leaves in new[] { true, false })
             {
-                string id = leaves ? "ramp.off" : "ramp.on", what = leaves ? "The ramp that leaves the highway partway" : "The ramp that joins the highway partway";
+                string id = (hard ? "ramp.hard." : "ramp.") + (leaves ? "off" : "on"), what = (leaves ? "The ramp that leaves the highway partway" : "The ramp that joins the highway partway") + (hard ? ", at a hard place," : "");
                 var before = await Roads(box, kHighway);
                 int ramps = (await Roads(box, kRamp)).Count, wides = (await Roads(box, kWide)).Count;
                 float length = before.Sum(s => MathUtils.Length(s.curve.xz));
@@ -153,7 +158,13 @@ namespace CityMcp
                 var (joint, ramp, through, lane) = await Main(() => Links(Now(box, kHighway), Now(box, kWide), Now(box, kRamp), leaves));
                 var asked = (MathUtils.Position(on.curve, 0.5f)).xz; // leave_t and join_t were not given: the middle of that piece
                 float moved = joint.Equals(default(float2)) ? float.MaxValue : math.distance(joint, asked);
-                m_Report.Add(id + ".place", what + " meets the highway where it was asked to", moved <= 40f, moved == float.MaxValue ? "no joint was found" : FormattableString.Invariant($"{moved:0} m from the place asked for ({asked.x:0},{asked.y:0}), at {joint.x:0},{joint.y:0}"), moved == float.MaxValue ? (double?)null : moved, "m");
+                // At a hard place the calculator may move the joint along the highway and say so ("200 m further along"): then it must be there.
+                float shift = BenchReport.Shift((string)road["change"]), off = shift == 0f ? moved : math.abs(moved - math.abs(shift));
+                string took = FormattableString.Invariant($"; the calculator took {plan.ms} ms");
+                if (!hard || shift == 0f)
+                    m_Report.Add(id + ".place", what + " meets the highway where it was asked to", moved <= 40f, moved == float.MaxValue ? "no joint was found" : FormattableString.Invariant($"{moved:0} m from the place asked for ({asked.x:0},{asked.y:0}), at {joint.x:0},{joint.y:0}") + took, moved == float.MaxValue ? (double?)null : moved, "m");
+                else
+                    m_Report.Add(id + ".place", what + " meets the highway where the calculator said it would", moved != float.MaxValue && off <= 40f, moved == float.MaxValue ? "no joint was found" : FormattableString.Invariant($"it said {(string)road["change"]}; the joint is {moved:0} m from the place asked for ({asked.x:0},{asked.y:0}), at {joint.x:0},{joint.y:0}, {off:0} m from where it said") + took, moved == float.MaxValue ? (double?)null : off, "m");
                 string extra = await Main(() => ExtraLane(Now(box, kWide), Now(box, kHighway), joint));
                 m_Report.Add(id + ".lane", what + " has a lane of its own on the highway", lane, (lane ? "" : "the highway has no extra lane at the joint. ") + extra);
                 m_Report.Add(id + ".links", what + " is connected for traffic, and the highway goes on", ramp > 0 && through >= 2, FormattableString.Invariant($"lanes linked with the ramp: {ramp}, lanes that go on along the highway: {through} (read from the game's lanes; no cars were driven)"), ramp, "lanes");
@@ -284,14 +295,21 @@ namespace CityMcp
         }
 
         /// <summary>Bends, slopes and joints as they stand in the city, not as the tool reports them.</summary>
-        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f)
+        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f, float? own = null)
         {
             float askedBend = bend == kMeasured ? kRadius : bend, askedSlope = steep - 0.5f; // what was asked; a little more may be measured
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
             float radius = s.Min(x => x.radius), slope = s.Max(x => x.slope) * 100f;
             float kink = await Main(() => Kink(s));
             m_Report.Add(id + ".bends", what + " has wide bends", radius >= bend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, asked for {askedBend:0} m"), math.min(radius, 9999f), "m");
-            m_Report.Add(id + ".slope", what + " is not steep", slope <= steep, FormattableString.Invariant($"steepest measured {slope:0.0}%, at most {askedSlope:0.#}% was asked for"), slope, "%");
+            if (own == null) m_Report.Add(id + ".slope", what + " is not steep", slope <= steep, FormattableString.Invariant($"steepest measured {slope:0.0}%, at most {askedSlope:0.#}% was asked for"), slope, "%");
+            else
+            {
+                // A ready-made interchange is held to its own design: steeper than that means the game bent it onto the ground. Over 8% is for the player to judge.
+                float allowed = math.max(steep, own.Value + 0.5f);
+                m_Report.Add(id + ".slope", what + " is no steeper than its type's own design", slope <= allowed, FormattableString.Invariant($"steepest measured {slope:0.0}%, the type's own design {own.Value:0.0}%"), slope, "%");
+                if (slope > kSteepLook) m_Report.look.Add(FormattableString.Invariant($"{what}: steepest {slope:0.0}%, more than {kSteepLook:0}% (its type's own design {own.Value:0.0}%). Is that acceptable?"));
+            }
             m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
         }
 
@@ -328,6 +346,8 @@ namespace CityMcp
         {
             /// <summary>ok: it answered with data, and did not refuse. Ok: and it says that it worked.</summary>
             public bool ok; public JObject data; public string text;
+            /// <summary>How long the call took, waits for pending work included.</summary>
+            public long ms;
             public bool Ok => ok && (bool?)data["ok"] != false;
             public string Told => Fmt.Cut(ok && data["errors"] is JArray e && e.Count > 0 ? string.Join("; ", e.Take(4)) : text ?? "", 300);
             public string Warnings => ok && data["warnings"] is JArray w && w.Count > 0 ? Fmt.Cut(string.Join("; ", w.Take(3)), 300) : null;
@@ -352,6 +372,7 @@ namespace CityMcp
                     var said = new Said { ok = r["isError"] == null, text = (string)r["content"]?[0]?["text"] };
                     if (said.ok) try { said.data = Json.Parse(said.text); } catch (JsonException) { said.ok = false; }
                     if (said.ok && (bool?)said.data["pending"] == true) { name = "wait_for_work"; a = new JObject { ["work_id"] = said.data["work_id"] }; continue; }
+                    said.ms = watch.ElapsedMilliseconds;
                     m_Part.calls++;
                     if (!said.ok) m_Part.refusals++;
                     try { File.AppendAllText(Path.Combine(m_Dir, "calls.jsonl"), new JObject { ["part"] = m_Part.name, ["tool"] = tool, ["args"] = args, ["ms"] = watch.ElapsedMilliseconds, ["error"] = !said.ok, ["result"] = Fmt.Cut(said.text ?? "", 8000) }.ToString(Formatting.None) + "\n"); }
