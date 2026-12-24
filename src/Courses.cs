@@ -19,8 +19,12 @@ namespace CityMcp
     {
         public Entity prefab;
         public Bezier4x3 curve;
-        /// <summary>Existing nodes that it ends on, or Null. Roads of one step join where their ends are at the same place.</summary>
+        /// <summary>Existing nodes that it ends on, or Null. Roads of one step join where their nodes are at the same place.</summary>
         public Entity from, to;
+        /// <summary>Where its nodes are, when the road ends beside them: lanes that run straight on where a road parts or gets a lane more.</summary>
+        public float3? nodeA, nodeB;
+        public float3 A => nodeA ?? curve.a;
+        public float3 B => nodeB ?? curve.d;
         public CompositionFlags upgrades;
         /// <summary>null: the heights of the curve count exactly. Otherwise metres above the ground at both ends, and the road follows the
         /// ground between them as the player's own do.</summary>
@@ -52,8 +56,8 @@ namespace CityMcp
                 cb.AddComponent(def, new NetCourse
                 {
                     m_Curve = c.curve, m_Length = MathUtils.Length(c.curve), m_FixedIndex = -1,
-                    m_StartPosition = new CoursePos { m_Entity = c.from, m_Position = c.curve.a, m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(c.curve)), m_Elevation = c.elevation?.x ?? limit, m_CourseDelta = 0f, m_ParentMesh = -1, m_Flags = CoursePosFlags.IsFirst },
-                    m_EndPosition = new CoursePos { m_Entity = c.to, m_Position = c.curve.d, m_Rotation = NetUtils.GetNodeRotation(MathUtils.EndTangent(c.curve)), m_Elevation = c.elevation?.y ?? -limit, m_CourseDelta = 1f, m_ParentMesh = -1, m_Flags = CoursePosFlags.IsLast }
+                    m_StartPosition = new CoursePos { m_Entity = c.from, m_Position = c.A, m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(c.curve)), m_Elevation = c.elevation?.x ?? limit, m_CourseDelta = 0f, m_ParentMesh = -1, m_Flags = CoursePosFlags.IsFirst },
+                    m_EndPosition = new CoursePos { m_Entity = c.to, m_Position = c.B, m_Rotation = NetUtils.GetNodeRotation(MathUtils.EndTangent(c.curve)), m_Elevation = c.elevation?.y ?? -limit, m_CourseDelta = 1f, m_ParentMesh = -1, m_Flags = CoursePosFlags.IsLast }
                 });
                 if (c.upgrades != default(CompositionFlags)) cb.AddComponent(def, new Upgraded { m_Flags = c.upgrades });
             }
@@ -108,11 +112,11 @@ namespace CityMcp
             {
                 float off = 0f; int lost = 0;
                 foreach (var c in built)
-                    foreach (var p in new[] { c.curve.a, c.curve.d })
+                    foreach (var p in new[] { c.A, c.B })
                     {
                         var n = NodeAt(p, 18f);
                         var at = n == Entity.Null ? default : EM.GetComponentData<Node>(n).m_Position;
-                        if (n == Entity.Null || math.distance(at.xz, p.xz) > 3f) { lost++; continue; }
+                        if (n == Entity.Null || math.distance(at.xz, p.xz) > (c.nodeA != null || c.nodeB != null ? 8f : 3f)) { lost++; continue; }
                         off = math.max(off, math.abs(at.y - p.y));
                         if (Mod.Diagnostics) Mod.log.Info($"height at {p.x:0},{p.z:0} ({Fmt.Id(n)}): asked {p.y:0.00}, now {at.y:0.00}");
                     }
@@ -125,6 +129,7 @@ namespace CityMcp
         {
             prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab, curve = EM.GetComponentData<Curve>(e).m_Bezier,
             upgrades = EM.HasComponent<Upgraded>(e) ? EM.GetComponentData<Upgraded>(e).m_Flags : default,
+            nodeA = EM.GetComponentData<Node>(EM.GetComponentData<Edge>(e).m_Start).m_Position, nodeB = EM.GetComponentData<Node>(EM.GetComponentData<Edge>(e).m_End).m_Position,
             elevation = new float2(Above(EM.GetComponentData<Edge>(e).m_Start), Above(EM.GetComponentData<Edge>(e).m_End))
         };
 
@@ -134,7 +139,7 @@ namespace CityMcp
         public static BuildOp Again(List<Course> old) => new BuildOp
         {
             kind = OpKind.Courses, brief = true, free = true,
-            prepare = op => op.courses = old.Select(c => new Course { prefab = c.prefab, curve = c.curve, upgrades = c.upgrades, elevation = c.elevation, from = NodeAt(c.curve.a), to = NodeAt(c.curve.d) }).ToList()
+            prepare = op => op.courses = old.Select(c => new Course { prefab = c.prefab, curve = c.curve, upgrades = c.upgrades, elevation = c.elevation, nodeA = c.nodeA, nodeB = c.nodeB, from = NodeAt(c.A, 2.5f), to = NodeAt(c.B, 2.5f) }).ToList()
         };
     }
 
@@ -182,6 +187,7 @@ namespace CityMcp
                             }
                 }
             }
+            if (k.lanes == 0 && k.highway) { var m = System.Text.RegularExpressions.Regex.Match(k.name ?? "", @"(\d+) lane"); if (m.Success) k.lanes = int.Parse(m.Groups[1].Value); }
             s_Known[prefab] = k;
             return k;
         }

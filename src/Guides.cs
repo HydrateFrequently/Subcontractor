@@ -132,7 +132,7 @@ namespace CityMcp
             }
             if (tool != "build_road" && tool != "place_building") return null;
             string name = Json.Str(args["prefab"]) ?? "", text =
-                tool == "build_road" ? !calculator || !s_Highway.IsMatch(name) ? null : "A highway, or a ramp between two open ends, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points. Keep it for ramps that leave or join a highway partway."
+                tool == "build_road" ? !calculator || !s_Highway.IsMatch(name) ? null : "A highway or a ramp, also one that leaves or joins a highway partway, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points."
                 : !s_Asks.IsMatch(name) ? null : "On an existing highway, place_interchange is better than placing by hand: it looks along the highway for a good spot, turns and joins it." + (calculator ? " Where there is no highway yet, ask road_calculator whether a highway fits between its ends and the next ones before you place more." : "");
             if (text == null) return null;
             lock (s_Given) { string key = "pointer " + tool + " " + job; if (s_Given.ContainsKey(key)) return null; s_Given[key] = DateTime.UtcNow; }

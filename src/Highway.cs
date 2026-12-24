@@ -58,17 +58,132 @@ namespace CityMcp
             public bool mayMoveFrom, mayMoveTo;
             public Fit.Ask ask;
             public Fit.Land land;
+            /// <summary>The highway that a ramp leaves at the start or joins at the end, or null.</summary>
+            public Side leave, join;
+            public JObject asked;
+            public string moved = "";
+            public IEnumerable<Side> Sides { get { if (leave != null) yield return leave; if (join != null) yield return join; } }
             public bool Pair => kind.oneway && !single;
             public IEnumerable<Open> Ends => start.Concat(end);
         }
 
-        private static Job Read(JObject a)
+        /// <summary>A place partway on an existing highway where the ramp leaves or joins, with the stretch that gets built again there.</summary>
+        private sealed class Side
         {
+            public List<Entity> gone = new List<Entity>();
+            public List<Course> courses = new List<Course>();
+            public Partway.Joint joint;
+            public string highway, wide;
+            public CompositionFlags upgrades;
+            public Open open;
+        }
+
+        private static Side Beside(string id, float t, float by, bool leaves, RoadKind ramp)
+        {
+            var e = City.Live(id);
+            if (!EM.HasComponent<Edge>(e) || !EM.HasComponent<Curve>(e)) throw new ToolError($"{id} is not a road segment.");
+            var prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab; var kind = RoadKind.Of(prefab);
+            if (!kind.highway || !kind.oneway) throw new ToolError($"{id} is a {kind.name}. A ramp leaves or joins partway only on one carriageway of a highway with separate carriageways.");
+            if (EM.HasComponent<Game.Common.Owner>(e)) throw new ToolError($"{id} is part of a building.");
+            // The segments around it, along the traffic, as far as needed; a junction or another road type ends it.
+            float ahead = by + (leaves ? Partway.kBeside + 40f : Partway.kExtra + 40f), back = -by + (leaves ? Partway.kExtra + 40f : Partway.kBeside + 40f);
+            float length = MathUtils.Length(EM.GetComponentData<Curve>(e).m_Bezier.xz);
+            var chain = new List<Entity> { e };
+            Entity Next(Entity from, bool forward)
+            {
+                var d = EM.GetComponentData<Edge>(from); var node = forward ? d.m_End : d.m_Start;
+                var all = Courses.Ends(node);
+                if (all.Count != 2) return Entity.Null;
+                var o = all[0] == from ? all[1] : all[0]; var od = EM.GetComponentData<Edge>(o);
+                return EM.GetComponentData<PrefabRef>(o).m_Prefab == prefab && (forward ? od.m_Start : od.m_End) == node && !EM.HasComponent<Game.Common.Owner>(o) && !chain.Contains(o) ? o : Entity.Null;
+            }
+            float before = t * length, after = (1f - t) * length, at = t * length;
+            while (after < ahead) { var o = Next(chain[chain.Count - 1], true); if (o == Entity.Null) break; chain.Add(o); after += MathUtils.Length(EM.GetComponentData<Curve>(o).m_Bezier.xz); }
+            while (before < back) { var o = Next(chain[0], false); if (o == Entity.Null) break; chain.Insert(0, o); float l = MathUtils.Length(EM.GetComponentData<Curve>(o).m_Bezier.xz); before += l; at += l; }
+            // Segments that the ramp does not need stay as they are.
+            float s = at + by, from0 = s - (leaves ? Partway.kExtra + 40f : Partway.kBeside + 40f), to0 = s + (leaves ? Partway.kBeside + 40f : Partway.kExtra + 40f);
+            float pos = 0f; var use = new List<Entity>(); float cut = 0f;
+            foreach (var x in chain)
+            {
+                float l = MathUtils.Length(EM.GetComponentData<Curve>(x).m_Bezier.xz);
+                if (pos + l > from0 && pos < to0) use.Add(x); else if (use.Count == 0) cut += l;
+                pos += l;
+            }
+            var side = new Side { gone = use, highway = kind.name };
+            if (use.Count == 0) { side.joint = new Partway.Joint { why = "the highway ends before that" }; return side; }
+            var strip = new Partway.Strip();
+            foreach (var x in use) strip.Add(EM.GetComponentData<Curve>(x).m_Bezier);
+            side.upgrades = Courses.Of(use[0]).upgrades;
+            if (use.Any(x => !Courses.Of(x).upgrades.Equals(side.upgrades))) side.upgrades = default;
+
+            var wide = Wider(kind, kind.lanes + ramp.lanes);
+            float hand = City.Sys<CityConfigurationSystem>().leftHandTraffic ? -1f : 1f;
+            side.joint = Partway.Make(strip, s - cut, leaves, kind.lanes, ramp.lanes, wide != null, hand, kind.width, ramp.width);
+            if (side.joint.why != null && wide != null) { var plain = Partway.Make(strip, s - cut, leaves, kind.lanes, ramp.lanes, false, hand, kind.width, ramp.width); if (plain.why == null) { side.joint = plain; wide = null; } }
+            if (side.joint.why != null) return side;
+            side.wide = wide?.name;
+            var first = EM.GetComponentData<Edge>(use[0]).m_Start; var last = EM.GetComponentData<Edge>(use[use.Count - 1]).m_End;
+            foreach (var p in side.joint.pieces)
+            {
+                var c = new Course { curve = p.curve, nodeA = p.a, nodeB = p.b, prefab = p.lanes == 0 ? ramp.entity : p.lanes == kind.lanes ? prefab : wide.entity };
+                if (p.lanes != 0) c.upgrades = side.upgrades;
+                if (p.first) { c.from = first; c.nodeA = EM.GetComponentData<Node>(first).m_Position; }
+                if (p.last) { c.to = last; c.nodeB = EM.GetComponentData<Node>(last).m_Position; }
+                side.courses.Add(c);
+            }
+            side.open = new Open { at = side.joint.at, away = side.joint.dir * (leaves ? 1f : -1f), leaves = leaves, kind = ramp };
+            return side;
+        }
+
+        /// <summary>The same kind of highway with so many lanes, or null: by its name first, as the game numbers them.</summary>
+        private static RoadKind Wider(RoadKind k, int lanes)
+        {
+            var all = City.Prefabs().Where(p => p.category == "road" && !City.Locked(p.entity)).ToList();
+            string name = System.Text.RegularExpressions.Regex.Replace(k.name, @"\d+(?= lane)", lanes.ToString());
+            foreach (var p in all.Where(p => p.name == name).Concat(all.Where(p => p.name.IndexOf("highway", StringComparison.OrdinalIgnoreCase) >= 0)))
+            {
+                var o = RoadKind.Of(p.entity);
+                if (o.highway && o.oneway && o.lanes == lanes && (p.name == name || math.abs(o.width - k.width - (lanes - k.lanes) * Partway.kLane) < 1.5f)) return o;
+            }
+            return null;
+        }
+
+        private const string kCannot = "The ramp cannot ";
+
+        /// <summary>The question; a ramp that has no room at its place on the highway takes the nearest place along it that has.</summary>
+        private static Job ReadNear(JObject a)
+        {
+            try { return Read(a); }
+            catch (ToolError e) when (e.Message.StartsWith(kCannot))
+            {
+                bool from = e.Message.StartsWith(kCannot + "leave");
+                foreach (float by in new[] { 50f, -50f, 100f, -100f, 150f, -150f, 200f, -200f, 300f, -300f, 450f, -450f })
+                    try { var j = Read(a, from ? by : 0f, from ? 0f : by); j.moved = $" There was no room at the place given, so the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}."; return j; } catch (ToolError) { }
+                throw;
+            }
+        }
+
+        private static Job Read(JObject a, float byFrom = 0f, float byTo = 0f)
+        {
+            string leaveId = Fmt.S(a, "leave_highway"), joinId = Fmt.S(a, "join_highway");
             var start = Ends(a, "from_ends"); var end = Ends(a, "to_ends");
+            Side leave = null, join = null;
+            if (leaveId != null || joinId != null)
+            {
+                if (leaveId != null && start.Count > 0 || joinId != null && end.Count > 0) throw new ToolError("Give leave_highway or from_ends, and join_highway or to_ends: one start and one end.");
+                a = (JObject)a.DeepClone(); a["one_carriageway"] = true;
+                string type = Fmt.S(a, "prefab") ?? start.Concat(end).FirstOrDefault()?.kind.name ?? "Highway Oneway - 1 lane";
+                a["prefab"] = type;
+                var ramp = RoadKind.Of(City.Find(type, "road").entity);
+                if (!ramp.highway || !ramp.oneway) throw new ToolError($"\"{type}\" is not a one-way highway or ramp.");
+                if (leaveId != null) { leave = Beside(leaveId, math.saturate(Fmt.F(a, "leave_t", 0.5f)), byFrom, true, ramp); if (leave.open == null) throw new ToolError(kCannot + $"leave the highway there: {leave.joint.why}. It needs about {Partway.kExtra + Partway.kBeside + 60f:0} m of highway without a junction."); start.Add(leave.open); }
+                if (joinId != null) { join = Beside(joinId, math.saturate(Fmt.F(a, "join_t", 0.5f)), byTo, false, ramp); if (join.open == null) throw new ToolError(kCannot + $"join the highway there: {join.joint.why}. It needs about {Partway.kExtra + Partway.kBeside + 60f:0} m of highway without a junction."); end.Add(join.open); }
+                if (leave != null && join != null && leave.gone.Intersect(join.gone).Any()) throw new ToolError("The ramp leaves and joins the same stretch of highway. Move the two places further apart.");
+            }
             string name = Fmt.S(a, "prefab") ?? start.Concat(end).FirstOrDefault()?.kind.name ?? throw new ToolError("Give \"prefab\": the highway type, or open ends to go on from.");
             var kind = RoadKind.Of(City.Find(name, "road").entity);
             if (!kind.highway) throw new ToolError($"\"{name}\" is not a highway. Use build_road for other roads.");
-            var j = new Job { start = start, end = end, kind = kind, single = Fmt.B(a, "one_carriageway") };
+            var j = new Job { start = start, end = end, kind = kind, single = Fmt.B(a, "one_carriageway"), leave = leave, join = join, asked = a };
             if (j.single && !kind.oneway) throw new ToolError($"\"{name}\" is two-way: one_carriageway is for one-way roads, such as ramps.");
             if (start.Concat(end).Any(o => o.kind.oneway != kind.oneway)) throw new ToolError($"\"{name}\" is {(kind.oneway ? "one-way" : "two-way")} and the open ends are not.");
             if (j.single)
@@ -81,7 +196,7 @@ namespace CityMcp
             j.hand = City.Sys<CityConfigurationSystem>().leftHandTraffic ? -1f : 1f;
             j.steepest = math.min(kind.slope, Fit.kSteep);
             string moves = Fmt.S(a, "may_move") ?? "both";
-            j.mayMoveFrom = (moves == "both" || moves == "from") && start.Count > 0; j.mayMoveTo = (moves == "both" || moves == "to") && end.Count > 0;
+            j.mayMoveFrom = (moves == "both" || moves == "from") && start.Count > 0 && leave == null; j.mayMoveTo = (moves == "both" || moves == "to") && end.Count > 0 && join == null;
             float slope = math.min(kind.slope, Fmt.In(a, "max_slope_percent", 1f, 15f, j.single ? 6f : 4f) / 100f);
 
             // With one of the two carriageways given, the middle is half a gap to its side.
@@ -181,7 +296,7 @@ namespace CityMcp
 
         private static Kept Keep(Job j, Fit.Plan p)
         {
-            var k = new Kept { job = j, plan = p, courses = Lay(j, p) };
+            var k = new Kept { job = j, plan = p, courses = j.Sides.SelectMany(s => s.courses).Concat(Lay(j, p)).ToList() };
             lock (s_Kept) { k.n = ++s_Next; s_Kept.Add(k); if (s_Kept.Count > 40) s_Kept.RemoveAt(0); }
             return k;
         }
@@ -191,8 +306,9 @@ namespace CityMcp
             kind = OpKind.Courses, courses = k.courses, dryRun = dry,
             prepare = op =>
             {
-                if (k.job.Ends.Any(o => !Courses.Alive(o.node) || Courses.Ends(o.node).Count != 1)) throw new ToolError("An open end changed meanwhile. Look again.");
-                op.entities = k.plan.gone.Select(b => (Entity)b.key).Where(Courses.Alive).ToList();
+                if (k.job.Ends.Any(o => o.node != Entity.Null && (!Courses.Alive(o.node) || Courses.Ends(o.node).Count != 1))) throw new ToolError("An open end changed meanwhile. Look again.");
+                if (k.job.Sides.Any(s => s.gone.Any(e => !Courses.Alive(e)))) throw new ToolError("The highway changed meanwhile. Calculate again.");
+                op.entities = k.job.Sides.SelectMany(s => s.gone).Concat(k.plan.gone.Select(b => (Entity)b.key).Where(Courses.Alive)).ToList();
             }
         });
 
@@ -202,6 +318,27 @@ namespace CityMcp
         /// </summary>
         private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j)
         {
+            // A ramp partway: first the same ramp a bit further along the highway.
+            int sent = 0;
+            if (j.Sides.Any())
+                foreach (float by in new[] { 50f, -50f, 100f, -100f, 200f, -200f, 300f, -300f, 450f, -450f })
+                    foreach (bool from in new[] { true, false })
+                    {
+                        if ((from ? j.leave == null : j.join == null) || sent >= 5) continue;
+                        var moved = await MainThreadSystem.City(() =>
+                        {
+                            Job o; try { o = Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; }
+                            var p = Fit.Try(o.land, o.ask, out Fit.Miss _);
+                            if (p == null) return null;
+                            p.ask.change = $"the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}";
+                            return Keep(o, p);
+                        });
+                        if (moved == null) continue;
+                        sent++;
+                        var said = await Send(moved, true);
+                        if (said.ok) return (moved, null, said);
+                        lock (s_Kept) s_Kept.Remove(moved);
+                    }
             var others = await MainThreadSystem.City(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
             int next = 0, asked = 0;
             while (next < others.Count)
@@ -229,6 +366,7 @@ namespace CityMcp
             highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
             zoned_buildings_demolished = p.gone.Count == 0 ? (int?)null : p.gone.Count,
+            changes_highway = k == null || !k.job.Sides.Any() ? null : k.job.Sides.Select(s => new { replaced_segments = s.gone.Select(Fmt.Id).ToArray(), how = s.wide != null ? $"built again with {s.wide} over {s.joint.extra:0} m, and the extra lane runs straight on as the ramp" : "built again; no road type with a lane more fits here, so the ramp parts from the outer lane at a small angle", ask_first = "If this highway was there before your work, ask the player before you build: undo builds the old segments again, with new ids." }).ToArray(),
             do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
         };
 
@@ -243,7 +381,7 @@ namespace CityMcp
 
         public static async Task<object> Calculate(JObject a)
         {
-            var job = await MainThreadSystem.City(() => Read(a));
+            var job = await MainThreadSystem.City(() => ReadNear(a));
             Fit.Miss miss = null;
             var plan = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
             if (plan == null)
@@ -253,7 +391,7 @@ namespace CityMcp
             }
             var k = await MainThreadSystem.City(() => Keep(job, plan));
             var r = await Send(k, true);
-            if (r.ok) return new { fits = true, wrong = (string)null, solution = (object)null, note = $"Build it with build_highway and number {k.n}." + Gone(plan), road = Short(k, plan, r) };
+            if (r.ok) return new { fits = true, wrong = (string)null, solution = (object)null, note = $"Build it with build_highway and number {k.n}." + job.moved + Gone(plan), road = Short(k, plan, r) };
             lock (s_Kept) s_Kept.Remove(k);
             var way = await Solution(job);
             return new { fits = false, wrong = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)), solution = way, note = way == null ? Nothing(job) : null, road = (object)null };
@@ -273,7 +411,7 @@ namespace CityMcp
             }
             else
             {
-                var job = await MainThreadSystem.City(() => Read(a));
+                var job = await MainThreadSystem.City(() => ReadNear(a));
                 Fit.Miss miss = null;
                 var found = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
                 if (found == null)
@@ -283,6 +421,7 @@ namespace CityMcp
                 }
                 kept = await MainThreadSystem.City(() => Keep(job, found));
             }
+            if (!dry && kept.job.Sides.Any() && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. This ramp replaces {kept.job.Sides.Sum(s => s.gone.Count)} segments of the highway with new ones that have an extra lane. If the highway was there before your work, ask the player first. Then call build_highway with number {kept.n} and replace_highway true.");
             var plan = kept.plan;
             if (!dry) await Saves.BeforeWrite();
             var r = await Send(kept, dry);

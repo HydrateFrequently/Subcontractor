@@ -154,6 +154,7 @@ namespace CityMcp
                 bool forward = Get<Edge>(order[i]).m_Start == nodes[i];
                 float from = (float)y[forward ? i : i + 1], to = (float)y[forward ? i + 1 : i];
                 c.elevation = null;
+                c.nodeA = new float3(c.A.x, from, c.A.z); c.nodeB = new float3(c.B.x, to, c.B.z);
                 c.curve = new Bezier4x3(new float3(b.a.x, from, b.a.z), new float3(b.b.x, math.lerp(from, to, 1f / 3f), b.b.z), new float3(b.c.x, math.lerp(from, to, 2f / 3f), b.c.z), new float3(b.d.x, to, b.d.z));
                 // Only the two outer nodes stay.
                 Entity one = i == 0 ? nodes[0] : Entity.Null, two = i == order.Count - 1 ? nodes[nodes.Count - 1] : Entity.Null;

@@ -36,6 +36,11 @@ static class L { static int bad; static void Ok(string n, bool c, object x=null)
    var side=math.dot(pose.At(t[0].a.leave.at).xz-pose.At(t[0].a.enter.at).xz,Layout.Right(dir)); if (side<19.9f) wrong++; // traffic keeps right after turning
    foreach (var p in d.pieces) { var q=d.Placed(p,pose); if (math.distance(q.a,pose.At(d.nodes[p.nodes.x]))>0.001f) wrong++; } }
   Ok("placed at 72 angles", wrong==0, wrong);
+  // Where a ramp parts, the game's own pieces share a node by its number, but start 2 m left and 4 m right of the road before: lanes run straight on.
+  { P=new List<Layout.Piece>(); Add(V(0,-100),V(0,0),true,true,3); Add(V(-2,0),V(-2,100),true,true,2); Add(V(4,0),V(4,100),true,true,1); P[0].nodes=new int2(0,1); P[1].nodes=new int2(1,2); P[2].nodes=new int2(1,3);
+   var part=new Layout(P); var pose=new Layout.Pose(t[0],default(float2),new float2(0,1),500,500); var q=part.pieces.Select(x=>part.Placed(x,pose)).ToArray(); var end=q[0].d.xz; var o=new[]{q[1].a.xz,q[2].a.xz};
+   Ok("a ramp keeps its lane beside the node", Math.Abs(math.distance(o[0],end)-2)<0.01f&&Math.Abs(math.distance(o[1],end)-4)<0.01f&&Math.Abs(math.distance(o[0],o[1])-6)<0.01f, math.distance(o[0],o[1]));
+   Ok("and shares the node exactly", part.NodeOf(P[0],pose,false).Equals(part.NodeOf(P[1],pose,true))&&part.NodeOf(P[1],pose,true).Equals(part.NodeOf(P[2],pose,true))); }
   // Joins.
   var j=Layout.Join(V(0,0,10),new float2(0,1),V(100,100,20),new float2(1,0)); Ok("quarter turn is an arc", Math.Abs(Layout.Radius(j)-100)<4, Layout.Radius(j)); Ok("join keeps an even slope", Math.Abs(MathUtils.Position(j,0.5f).y-15)<0.01);
   Ok("straight join", Layout.Radius(Layout.Join(V(0,0),new float2(0,1),V(0,100),new float2(0,1)))>1e5);

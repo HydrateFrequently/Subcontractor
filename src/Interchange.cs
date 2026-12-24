@@ -122,7 +122,7 @@ namespace CityMcp
             land /= r.layout.nodes.Count;
             for (int i = 0; i < r.layout.pieces.Count; i++)
             {
-                var c = new Course { prefab = r.roads[i].prefab, upgrades = r.roads[i].upgrades, curve = r.layout.Placed(r.layout.pieces[i], pose) };
+                var c = new Course { prefab = r.roads[i].prefab, upgrades = r.roads[i].upgrades, curve = r.layout.Placed(r.layout.pieces[i], pose), nodeA = r.layout.NodeOf(r.layout.pieces[i], pose, true), nodeB = r.layout.NodeOf(r.layout.pieces[i], pose, false) };
                 f.courses.Add(c); f.check.Add((c, default, r.layout.pieces[i].width));
             }
 

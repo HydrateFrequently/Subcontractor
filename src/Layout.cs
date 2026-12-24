@@ -296,12 +296,20 @@ namespace CityMcp
             public float3 At(float3 p) { float2 q = m_To + Dir(p.xz - m_From); return new float3(q.x, p.y + Zero(p), q.y); }
         }
 
-        /// <summary>A piece on the map. Its ends lie exactly on its nodes, so that pieces that share a node join.</summary>
+        /// <summary>
+        /// A piece on the map. Its ends keep their own place beside the node, as in the game: a two-lane road and a ramp that part from a
+        /// three-lane one start 2 m left and 4 m right of its middle, so that every lane runs straight on. What joins them is the node, see NodeOf.
+        /// </summary>
         public Bezier4x3 Placed(Piece p, Pose pose)
         {
             var c = p.curve;
-            return new Bezier4x3(pose.At(nodes[p.nodes.x]), pose.At(c.b), pose.At(c.c), pose.At(nodes[p.nodes.y]));
+            float3 a = pose.At(c.a), d = pose.At(c.d);
+            a.y = NodeOf(p, pose, true).y; d.y = NodeOf(p, pose, false).y;
+            return new Bezier4x3(a, pose.At(c.b), pose.At(c.c), d);
         }
+
+        /// <summary>The place of the node at the start or the end of a piece.</summary>
+        public float3 NodeOf(Piece p, Pose pose, bool start) => pose.At(nodes[start ? p.nodes.x : p.nodes.y]);
 
         // ---- a road through points ----
 
