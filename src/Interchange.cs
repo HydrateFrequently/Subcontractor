@@ -420,7 +420,8 @@ namespace CityMcp
                         if (stop != null) { if (by == 0f) refused.Add($"{f.design.name}: {stop}"); continue; }
                         // A job of a plan rebuilds only highway that its plan built or lists for demolition.
                         string notOurs = Plans.Replaces(Work.Here, await MainThreadSystem.City(() => f.gone.Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).ToList()), "This interchange");
-                        if (notOurs != null) throw new ToolError(notOurs);
+                        // The next candidate may stand on highway that is the plan's own: this one is only left out, with its reason.
+                        if (notOurs != null) { if (!refused.Contains(notOurs)) refused.Add(notOurs); continue; }
                         tried++; previews++;
                         var r = await Tools.Build(new BuildOp
                         {

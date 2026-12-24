@@ -33,7 +33,7 @@ static class C { static int bad; static void Ok(string n, bool c, string x="") {
   Ok("accents go, other letters become ?", Canvas.Plain("P\u00e5sk \u4e2d")=="Pask ?"); Ok("a long name is cut", Canvas.Plain(new string('a',60)).Length==28);
   Ok("letters stand upright: L has its foot at the south", ((Func<bool>)(()=>{ var t=new Canvas(20,default(float2),10); t.Text(2,2,"L",1,0xFF0000); return at1(t,6,4)==0xFF0000&&at1(t,2,10)==0xFF0000&&at1(t,6,10)==0; }))());
   Canvas.Frame(new Overlay(),out c,out r); Ok("an empty plan is not an error", r>0);
-  var far=new Overlay(); far.marks.Add(new Overlay.Mark{at=new float2(-9000,0),label="A"}); far.marks.Add(new Overlay.Mark{at=new float2(9000,0),label="B"}); Canvas.Frame(far,out c,out r); Ok("never wider than 6000",r==6000f); Paint(far,out c,out r);
+  var far=new Overlay(); far.marks.Add(new Overlay.Mark{at=new float2(-9000,0),label="A"}); far.marks.Add(new Overlay.Mark{at=new float2(9000,0),label="B"}); Canvas.Frame(far,out c,out r); Ok("never wider than the map",r==7168f); Paint(far,out c,out r);
   var many=new Overlay(); for(int i=0;i<60;i++) many.marks.Add(new Overlay.Mark{at=new float2(i%8*60,i/8*60),label="node "+i}); var clock=System.Diagnostics.Stopwatch.StartNew(); v=Paint(many,out c,out r); Save(v,"many.ppm"); Ok("60 names in a small place take under a second", clock.ElapsedMilliseconds<1000, clock.ElapsedMilliseconds+" ms");
  }
  static int at1(Canvas v,int x,int y) => v.px[(y*v.size+x)*4]<<16|v.px[(y*v.size+x)*4+1]<<8|v.px[(y*v.size+x)*4+2];

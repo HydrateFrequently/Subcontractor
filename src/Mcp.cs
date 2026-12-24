@@ -196,6 +196,8 @@ namespace CityMcp
                 {
                     if (string.IsNullOrEmpty(Work.Waiting)) idle.Restart(); // how long the player has been in the way: a blocking call says so after the usual time
                     if (tell != null && notes != null && (tell.text != told || quiet.ElapsedMilliseconds > 10000)) { told = tell.text; notes(told ?? "working"); quiet.Restart(); }
+                    // wait_for_work may wait for minutes: a client that gets progress hears from it as often as from a blocking call.
+                    if (tell == null && notes != null && tool == Jobs.Wait && quiet.ElapsedMilliseconds > 10000) { notes(string.IsNullOrEmpty(Work.Waiting) ? "working" : "waiting for the player"); quiet.Restart(); }
                     if (gone()) cancel.Cancel();
                     else if (tool.queued && ((tell == null ? age : idle).ElapsedMilliseconds >= Jobs.Patience || age.ElapsedMilliseconds >= longest) && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job, tell)) != null)
                     {

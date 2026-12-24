@@ -231,7 +231,7 @@ namespace CityMcp
             foreach (var p in o.lines.SelectMany(l => l.points).Concat(o.outlines.SelectMany(l => l)).Concat(o.marks.Select(m => m.at))) { lo = math.min(lo, p); hi = math.max(hi, p); }
             if (lo.x > hi.x) { centre = default; radius = 500f; return; }
             centre = (lo + hi) / 2f;
-            radius = math.clamp(math.cmax(hi - lo) * 0.5f * 1.15f + 80f, 200f, 6000f);
+            radius = math.clamp(math.cmax(hi - lo) * 0.5f * 1.15f + 80f, 200f, 7168f); // the whole map, edge to edge
         }
 
         /// <summary>Planned roads, interchanges, marks and names. Each has a dark edge, so that it stands out on any ground.</summary>

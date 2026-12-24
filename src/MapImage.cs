@@ -56,7 +56,7 @@ namespace CityMcp
         /// <summary>over: a plan drawn on top of the map.</summary>
         internal static async Task<object> Draw(JObject a, Overlay over)
         {
-            float most = over == null ? 2500f : 6000f;
+            float most = over == null ? 2500f : 7168f;
             int size = Fmt.I(a, "size", 512, 256, 768); // a picture stays in the chat and is read again at every step: 512 is about 350 tokens, 768 about 800
             var (c, r, outline) = await MainThreadSystem.City(() =>
             {

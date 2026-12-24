@@ -133,7 +133,7 @@ namespace CityMcp
                     var c = (x["curve"] as JArray)?.Select(v => v.Value<float>()).ToArray(); var n = (x["nodes"] as JArray)?.Select(v => v.Value<int>()).ToArray(); var u = (x["upgrades"] as JArray)?.Select(v => v.Value<uint>()).ToArray();
                     string prefab = x["prefab"]?.Type == JTokenType.String ? (string)x["prefab"] : null;
                     if (string.IsNullOrEmpty(prefab) || prefab.Length > 200 || c == null || c.Length != 12 || n == null || n.Length != 2 || x["upgrades"] != null && (u == null || u.Length != 3)) { why = "a road in it is incomplete"; return null; }
-                    if (c.Any(v => float.IsNaN(v) || float.IsInfinity(v) || math.abs(v) > kReach) || math.abs(c[1]) > kHeight || math.abs(c[10]) > kHeight || n.Any(v => v < 0 || v > 10000)) { why = "a road in it is out of range"; return null; }
+                    if (c.Any(v => float.IsNaN(v) || float.IsInfinity(v) || math.abs(v) > kReach) || math.abs(c[1]) > kHeight || math.abs(c[4]) > kHeight || math.abs(c[7]) > kHeight || math.abs(c[10]) > kHeight || n.Any(v => v < 0 || v > 10000)) { why = "a road in it is out of range"; return null; }
                     var road = new Road { prefab = prefab, nodes = new int2(n[0], n[1]), upgrades = u == null ? default(uint3) : new uint3(u[0], u[1], u[2]), curve = new Bezier4x3(new float3(c[0], c[1], c[2]), new float3(c[3], c[4], c[5]), new float3(c[6], c[7], c[8]), new float3(c[9], c[10], c[11])) };
                     if (n[0] == n[1] || math.distance(road.curve.a.xz, road.curve.d.xz) < 0.5f) { why = "a road in it has no length"; return null; }
                     b.roads.Add(road);

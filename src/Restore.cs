@@ -199,7 +199,9 @@ namespace CityMcp
                 });
             }
             // Taken back after the new roads are gone, because the last step added is the first one undone.
-            if (m_Replaced != null) Undo.Add(entry, "the road that was there built again", () => Run(Courses.Again(m_Replaced)));
+            // Only on a place that is free again: over new roads that could not be removed it would lie on top of them.
+            bool cleared = true;
+            if (m_Replaced != null) Undo.Add(entry, "the road that was there built again", () => cleared ? Run(Courses.Again(m_Replaced)) : Task.FromResult(new UndoResult { left = true, why = "not built again, because some of the new roads are still there" }));
             var made = new List<Made>();
             foreach (var e in m_Made)
                 if (Alive(e))
@@ -213,15 +215,18 @@ namespace CityMcp
                 {
                     string wrong = null;
                     bool theirs = false;
+                    int kept = 0;
+                    cleared = false;
                     var r = await Run(new BuildOp
                     {
                         kind = OpKind.Bulldoze,
                         prepare = op =>
                         {
-                            op.entities = new List<Entity>();
+                            op.entities = new List<Entity>(); kept = 0;
                             foreach (var x in made)
                             {
-                                if (x.road) { var l = Parts(x, x.prefab, out wrong); if (wrong != null) throw new ToolError(wrong); op.entities.AddRange(l); }
+                                // A piece that was changed since stays, and the answer says so; the rest of a network is still taken back.
+                                if (x.road) { string w; var l = Parts(x, x.prefab, out w); if (w != null) { wrong = w; kept++; if (kept == made.Count) throw new ToolError(wrong); continue; } op.entities.AddRange(l); }
                                 else if (!Alive(x.entity)) continue;
                                 else if (math.distance(EM.GetComponentData<Transform>(x.entity).m_Position, x.at) > 1f) theirs = true; // the player moved it
                                 else op.entities.Add(x.entity);
@@ -230,6 +235,8 @@ namespace CityMcp
                             op.skip = op.entities.Count == 0;
                         }
                     });
+                    if (r.done && kept == 0 && !theirs) cleared = true;
+                    if (kept > 0 && r.done) return new UndoResult { cost = r.cost, why = $"{kept} of its {made.Count} pieces were changed since and are still there ({wrong}): look at the place with map_image and tell the player" };
                     if (theirs && r.done) return new UndoResult { cost = r.cost, why = "what was moved since is left" };
                     return r;
                 });
