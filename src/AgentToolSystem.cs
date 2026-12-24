@@ -105,6 +105,8 @@ namespace CityMcp
         public int? trees_left_protected;
         public int cost;
         public List<string> created;
+        /// <summary>Zoned buildings that the game takes away for it, also those that only a pillar of a bridge hits.</summary>
+        [Newtonsoft.Json.JsonIgnore] public int zoned;
         /// <summary>In place of created, for a grid or a row.</summary>
         public int? created_count;
         /// <summary>The open ends of new roads: where the agent connects the next piece, without looking again.</summary>
@@ -502,7 +504,7 @@ namespace CityMcp
             if (errors.Count > 0) r.errors = new List<string>(errors);
             if (warnings.Count > 0) r.warnings = new List<string>(warnings);
             m_Restore = r.ok && !m_Op.dryRun && m_Op.undo != null ? new Restore(m_Op, m_TempQuery) : null;
-            m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
+            r.zoned = m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
         }
 
         /// <summary>Zoned buildings in the preview that go away: a road over them replaces them (allowed, but the plan tells the player how many).</summary>

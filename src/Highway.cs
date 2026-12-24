@@ -215,6 +215,7 @@ namespace CityMcp
             float From(float2 q) { float d = float.MaxValue; for (int i = 0; i + 1 < points.Count; i++) d = math.min(d, MathUtils.Distance(new Line2.Segment(points[i], points[i + 1]), q, out float _)); return d; }
             j.ask = new Fit.Ask
             {
+                tall = Fmt.In(a, "max_height_m", 10f, 300f, Fit.kTall),
                 points = points, first = dirA, last = dirB, slope = slope, reach = j.gap / 2f + kind.width / 2f, above = kind.above, below = kind.below,
                 floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : 350f),
                 ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null,
@@ -365,7 +366,7 @@ namespace CityMcp
             number = k?.n, change = p.ask.change, cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
             highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
-            zoned_buildings_demolished = p.gone.Count == 0 ? (int?)null : p.gone.Count,
+            zoned_buildings_demolished = Zoned(p, said) == 0 ? (int?)null : Zoned(p, said),
             changes_highway = k == null || !k.job.Sides.Any() ? null : k.job.Sides.Select(s => new { replaced_segments = s.gone.Select(Fmt.Id).ToArray(), how = s.wide != null ? $"built again with {s.wide} over {s.joint.extra:0} m, and the extra lane runs straight on as the ramp" : "built again; no road type with a lane more fits here, so the ramp parts from the outer lane at a small angle", ask_first = "If this highway was there before your work, ask the player before you build: undo builds the old segments again, with new ids." }).ToArray(),
             do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
         };
@@ -377,7 +378,7 @@ namespace CityMcp
             return s.road == null && s.moved == null ? null : Short(s.road, s.road?.plan ?? s.moved, s.said);
         }
 
-        private static string Nothing(Job j) => $"No other way that is realistic was found: tried ways round up to 600 m aside, up to {math.max(j.steepest, j.ask.slope) * 100f:0}% steep{(j.mayMoveFrom || j.mayMoveTo ? ", and an end moved by up to 600 m" : "")}. Choose other places, or a simpler interchange.";
+        private static string Nothing(Job j) => $"No other way that is realistic was found: tried ways round up to 600 m aside, up to {math.max(j.steepest, j.ask.slope) * 100f:0}% steep{(j.mayMoveFrom || j.mayMoveTo ? ", and an end moved by up to 600 m" : "")}. Bridges stay under {j.ask.tall:0} m. Choose other places, or a simpler interchange; if the player wants a higher bridge, give max_height_m.";
 
         public static async Task<object> Calculate(JObject a)
         {
@@ -391,13 +392,16 @@ namespace CityMcp
             }
             var k = await MainThreadSystem.City(() => Keep(job, plan));
             var r = await Send(k, true);
-            if (r.ok) return new { fits = true, wrong = (string)null, solution = (object)null, note = $"Build it with build_highway and number {k.n}." + job.moved + Gone(plan), road = Short(k, plan, r) };
+            if (r.ok) return new { fits = true, wrong = (string)null, solution = (object)null, note = $"Build it with build_highway and number {k.n}." + job.moved + Gone(Zoned(plan, r)), road = Short(k, plan, r) };
             lock (s_Kept) s_Kept.Remove(k);
             var way = await Solution(job);
             return new { fits = false, wrong = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)), solution = way, note = way == null ? Nothing(job) : null, road = (object)null };
         }
 
-        private static string Gone(Fit.Plan p) => p.gone.Count == 0 ? "" : $" It demolishes {p.gone.Count} zoned building{(p.gone.Count == 1 ? "" : "s")}, and undo_last cannot bring those back: tell the player how many.";
+        /// <summary>The calculation sees buildings that the road runs through; the game also those that a pillar hits.</summary>
+        private static int Zoned(Fit.Plan p, BuildResult said) => math.max(p.gone.Count, said?.zoned ?? 0);
+
+        private static string Gone(int n) => n == 0 ? "" : $" It demolishes {n} zoned building{(n == 1 ? "" : "s")}, and undo_last cannot bring those back: tell the player how many.";
 
         public static async Task<object> Build(JObject a)
         {
@@ -432,7 +436,7 @@ namespace CityMcp
             if (!dry) await Saves.BeforeWrite();
             var r = await Send(kept, dry);
             float? off = null;
-            if (r.ok && plan.gone.Count > 0) (r.warnings ?? (r.warnings = new List<string>())).Add(Gone(plan).Trim());
+            if (r.ok && Zoned(plan, r) > 0) (r.warnings ?? (r.warnings = new List<string>())).Add(Gone(Zoned(plan, r)).Trim());
             if (r.ok && !dry)
             {
                 var got = await Courses.Reached(kept.courses);

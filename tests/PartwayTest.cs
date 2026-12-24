@@ -23,6 +23,7 @@ static class W { static int bad; static void Ok(string n, bool c, object x=null)
   if (Layout.Radius(r.curve)<120f) wrong+=" radius "+Layout.Radius(r.curve);
   float2 e; var near=s.At(leaves?at+100:at-100,out e); if (math.distance(near.xz,j.at.xz)<(8+4*lanes+4*ramp)/2f+1.5f) wrong+=" not clear"; if (Math.Abs(near.y-j.at.y)>0.1f) wrong+=" height";
   foreach (var p in main) if (MathUtils.Length(p.curve.xz)<25f||MathUtils.Length(p.curve.xz)>160f) wrong+=" length "+MathUtils.Length(p.curve.xz);
+  var after=main.Single(p=>p!=q&&math.distance((leaves?p.a:p.b).xz,o)<6f); if (MathUtils.Length(after.curve.xz)<74f) wrong+=" short piece at the joint "+MathUtils.Length(after.curve.xz);
   Ok(n,wrong=="",wrong+" radius "+Layout.Radius(r.curve).ToString("0")); }
  static int Main() {
   Func<float3[]> bend=()=>Enumerable.Range(0,13).Select(i=>{ double a=i*0.1; return new float3((float)(600-600*Math.Cos(a)),100+i,(float)(600*Math.Sin(a))); }).ToArray();
@@ -33,6 +34,8 @@ static class W { static int bad; static void Ok(string n, bool c, object x=null)
    Check(t+": no wider road type, small angle",Line(new float3(0,100,0),new float3(0,100,420)),210,leaves,3,1,false,hand);
    var arc=new Partway.Strip(); var b=bend(); for (int i=0;i+1<b.Length;i++) { double a=i*0.1,c=a+0.1; arc.Add(Layout.Join(b[i],new float2((float)Math.Sin(a),(float)Math.Cos(a)),b[i+1],new float2((float)Math.Sin(c),(float)Math.Cos(c)))); }
    Check(t+": in a bend of 600 m, uphill",arc,330,leaves,2,1,true,hand); }
+  // The standard test: segments of 80 m, the joint in the middle of one. The 40 m left of it were refused with InvalidShape.
+  foreach (bool leaves in new[]{true,false}) Check((leaves?"off":"on")+"-ramp in the middle of a segment of 80 m",Line(Enumerable.Range(0,7).Select(i=>new float3(i*80,100,0)).ToArray()),leaves?280:200,leaves,2,1,true,1);
   var j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,150)),75,true,2,1,true,1,12,8); Ok("too little highway is said",j.why!=null,j.why);
   j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,400)),150,true,2,1,true,1,12,8); Ok("near a node the extra lane begins at the node",j.why==null&&j.pieces[0].lanes==3&&j.pieces[0].first,j.extra);
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad==0?0:1; } }

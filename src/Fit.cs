@@ -15,6 +15,8 @@ namespace CityMcp
         public const float kPiece = 80f, kOverWater = 6f, kSpare = 1f, kCut = 6f, kFill = 12f, kOff = 150f;
         /// <summary>Steeper than this is not offered as a solution.</summary>
         public const float kSteep = 0.06f;
+        /// <summary>Over a mountain a road at 4% stood 93 m above the ground (standard test, 2026-12-24): costly, and no player builds it unasked.</summary>
+        public const float kTall = 40f;
 
         public sealed class Road { public Bezier4x3 curve; public Bounds1 body; public float width; public string name, id; internal float2 lo, hi; internal bool known; }
         public sealed class House { public float2 at, front, half; public float bottom, top; public bool placed; public string name, id; public object key; }
@@ -35,6 +37,8 @@ namespace CityMcp
             public float? ya, yb;
             /// <summary>reach: from the middle to the outer side. above and below: the body of the road itself.</summary>
             public float floor, slope, reach, above, below;
+            /// <summary>The highest that a bridge may stand above the ground or the water.</summary>
+            public float tall = kTall;
             public List<float2> later = new List<float2>();
             /// <summary>How far an end was moved from where it is: the road can then only be built after that.</summary>
             public float2 movedA, movedB;
@@ -122,6 +126,24 @@ namespace CityMcp
             var plan = new Plan { ask = a, route = route, along = along, y = y, land = mean };
             for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
             for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - mean[i]); plan.deepest = math.max(plan.deepest, mean[i] - y[i]); }
+
+            // Near an open end that is high itself the road cannot be low yet.
+            int top = -1; float much = 0f;
+            for (int i = 0; i <= n; i++)
+            {
+                var q = route.At(along[i], out float2 _);
+                var w = land.water(q);
+                float up = y[i] - math.max(mean[i], w ?? float.MinValue), may = a.tall;
+                if (a.ya != null) may = math.max(may, up + a.ya.Value - a.slope * along[i] - y[i] + 1f);
+                if (a.yb != null) may = math.max(may, up + a.yb.Value - a.slope * (route.Length - along[i]) - y[i] + 1f);
+                if (up > may && up > much) { top = i; much = up; }
+            }
+            if (top >= 0)
+            {
+                var p = route.At(along[top], out float2 _);
+                miss = No("high", p, much - a.tall, $"Too high: at {p.x:0},{p.y:0} the road would stand {much:0} m above the ground, and bridges stay under {a.tall:0} m. The ground falls away faster than {a.slope * 100f:0.0}% there.");
+                return null;
+            }
 
             // What it crosses, and the buildings in its way.
             var met = new Dictionary<Road, Crossing>();

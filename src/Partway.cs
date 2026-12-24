@@ -67,11 +67,14 @@ namespace CityMcp
             Func<float, float3> Node = x => more && x == s ? At(x, (big + off) / 3f) : more && x == far && far > 0f && far < strip.Length ? At(x, big / 2f) : At(x, 0f);
 
             var cuts = new List<float> { 0f };
+            // Beside the ramp the highway is one piece until the two are apart: the game makes the joint one surface up to there (about 60 m),
+            // and refused shorter pieces with InvalidShape (standard test, 2026-12-24).
+            float near = math.min(s, beside), apart = math.max(s, beside);
             foreach (float x in strip.starts.Concat(new[] { s, far }).OrderBy(x => x))
             {
                 bool must = x == s || x == far || x == strip.Length;
                 float last = cuts[cuts.Count - 1];
-                if (x - last < 0.5f || !must && (x - last < kShortest || math.abs(x - s) < kShortest || math.abs(x - far) < kShortest || strip.Length - x < kShortest)) continue;
+                if (x - last < 0.5f || !must && (x > near && x < apart || x - last < kShortest || math.abs(x - s) < kShortest || math.abs(x - far) < kShortest || strip.Length - x < kShortest)) continue;
                 int n = math.max(1, (int)math.ceil((x - last) / kLongest - 0.01f));
                 for (int i = 1; i <= n; i++) cuts.Add(i == n ? x : last + (x - last) * i / n);
             }
