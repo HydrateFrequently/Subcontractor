@@ -136,7 +136,7 @@ namespace CityMcp
         }
 
         /// <summary>The same kind of highway with so many lanes, or null: by its name first, as the game numbers them.</summary>
-        private static RoadKind Wider(RoadKind k, int lanes)
+        internal static RoadKind Wider(RoadKind k, int lanes)
         {
             var all = City.Prefabs().Where(p => p.category == "road" && !City.Locked(p.entity)).ToList();
             string name = System.Text.RegularExpressions.Regex.Replace(k.name, @"\d+(?= lane)", lanes.ToString());

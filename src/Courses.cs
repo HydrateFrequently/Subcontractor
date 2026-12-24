@@ -203,6 +203,9 @@ namespace CityMcp
         public float2 centre, dir;
         public IEnumerable<Way> Ways { get { yield return mine; if (twin != null) yield return twin; } }
 
+        /// <summary>Between the middles of the two carriageways, 0 for a two-way highway.</summary>
+        public float Gap => twin == null ? 0f : math.distance(mine.at.xz, twin.at.xz);
+
         private static EntityManager EM => City.EM;
         private static Bezier4x3 CurveOf(Entity e) => EM.GetComponentData<Curve>(e).m_Bezier;
 

@@ -650,7 +650,7 @@ namespace CityMcp
                                 l.Add(Join(at, d, to, e)); at = to; d = e;
                             }
                         }
-                        if (l.Count == 0 || math.distance(at.xz, b.xz) > 0.3f) continue;
+                        if (l.Count == 0 || math.distance(at.xz, b.xz) > 0.03f) continue;
                         // The last bit of rounding goes into the last piece, so that it ends exactly on the node.
                         var z = l[l.Count - 1]; l[l.Count - 1] = Join(z.a, Tangent(z, 0f), b, arrive);
                         best = l; least = length;

@@ -72,7 +72,14 @@ namespace CityMcp
         /// <summary>The way that the highway runs through: with two carriageways first, then the wider one.</summary>
         private static Layout.Through Way(Layout l) => l.Throughs(true).Where(t => Runs(l, t)).OrderByDescending(t => l.pieces[t.a.leave.piece].width).ThenByDescending(t => math.distance(t.a.At, t.b.At))
             .Concat(l.Throughs(false).Where(t => Runs(l, t))).FirstOrDefault();
-        private static bool Runs(Layout l, Layout.Through t) => t.others.Count > 0 && l.Highway(t.b.enter.node, t.a.leave.node, 1f) != null && l.Highway(t.a.enter.node, t.b.leave.node, 1f) != null;
+
+        /// <summary>The highway goes through on its own road both ways, not up one ramp and down the next.</summary>
+        private static bool Runs(Layout l, Layout.Through t)
+        {
+            float wide = l.pieces[t.a.leave.piece].width * 0.7f;
+            Func<int, int, bool> on = (from, to) => { var w = l.Highway(from, to, wide); return w != null && w.All(i => l.pieces[i].width >= wide); };
+            return t.others.Count > 0 && on(t.b.enter.node, t.a.leave.node) && on(t.a.enter.node, t.b.leave.node);
+        }
 
         /// <summary>Moves, turns and levels the roads so that the highway runs along z through the origin at height 0. Says why when they are no interchange.</summary>
         public string Straighten(Func<string, Layout.Piece> kind)
