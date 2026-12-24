@@ -156,7 +156,7 @@ namespace CityMcp
             Direct.Load();
             m_Server = new HttpServer(config);
             m_Server.Start();
-            log.Info("Subcontractor (CityMcp) 0.4.0 loaded");
+            log.Info("Subcontractor (CityMcp) 0.5.0 loaded");
             try
             {
                 // The game loads every folder whose name starts with "Mods" (a backup such as Mods-old too), and the first copy wins. Say which file runs.

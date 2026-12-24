@@ -104,7 +104,7 @@ namespace CityMcp
                     {
                         string fl = $"Protest at {what}: want {want}, fake protesters there {Signs.FakeCount(site)}{(Signs.FakesOn ? "" : " (fake protesters are off)")}";
                         lock (s_Now) s_Now[what] = (want, Signs.FakeCount(site));
-                        if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
+                        if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; if (Mod.Diagnostics) Mod.log.Info(fl); }
                     }
                     if (Mod.Diagnostics) View(em, sites, fps, now);
                     ChirpAbout(em, want, sites);

@@ -45,9 +45,9 @@ namespace CityMcp
             "Entity ids look like \"123:4\" and can go stale after building: query again. " +
             "Look at the area with query_area first. Find names of things to build with search_prefabs, once per kind of thing, and keep them. " +
             "An interchange on an existing highway: one call of place_interchange, not worked out by hand. " +
-            (Mod.Diagnostics ? "Highways and ramps: ask road_calculator whether a road fits, also where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " : "") +
+            "Highways and ramps: ask road_calculator whether a road fits, also where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " +
             "For a suburb, a district or other big build with several purposes over hundreds of metres, and for highway work with more than one interchange or stretch, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
-            "Each build checks itself (a road that fails half way is removed) and one undo_last takes back the whole call. When the player wants something undone, use that, not demolition. Use dry_run only for a price the player asks about, or before what undo cannot bring back, such as terraforming. Undo cannot bring back demolished roads either: before you bulldoze roads older than your work, ask the player, unless their message asks for that demolition. Your own new roads from this job you may remove freely. " +
+            "Each build checks itself (a road that fails half way is removed) and one undo_last takes back the whole call. When the player wants something undone, use that, not demolition. Use dry_run only for a price the player asks about, to compare interchange types, or before what undo cannot bring back, such as terraforming. Undo cannot bring back demolished roads either: before you bulldoze roads older than your work, ask the player, unless their message asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step rereads the whole chat, so do much per step: make independent look-ups together, give get_entity several ids, build several roads or buildings in one call with more, or roads, zoning and buildings with do_steps. " +
             "A failed build returns the game's own error names. In a list of ids, the ones that worked stay. One zone cell is 8 m. Building costs the city money. " +
             "Call water, sewage or power fixed only after checking that it works; say what you could not check. " +
@@ -78,7 +78,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.4.0" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.5.0" },
                         ["instructions"] = chat ? Instructions : Instructions + Guides.Style() // the chat sends the guides with the prompt
                     });
                 case "ping": return Ok(id, new JObject());

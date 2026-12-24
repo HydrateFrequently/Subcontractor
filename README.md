@@ -1,4 +1,4 @@
-# Subcontractor 0.4.0
+# Subcontractor 0.5.0
 
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
@@ -6,7 +6,8 @@ A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-g
 **Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
 - Tested in the game (Linux): the Subcontracting Office (its unlock, its pedestrian paths, its own roof boards and round sign), the protesters with signs in their hands at the office and the data centre, the protest chirps, the token and plan-limit bar, moving road nodes and segments (also beside houses, with traffic), moving and undoing a tree and a prop, pipes and cables that no longer raise the ground (also under water), lane changes with Traffic, speed limits with Traffic Manager, protecting an object with Anarchy, and saving during a protest (the protesters stay out of the save).
 - Tested in the game in 0.4.0: the Pick button, a cloverleaf interchange built by the agent at picked highway segments, zoning in the city's own style, asking before demolishing roads, Sonnet at Medium as the default, the resizable window and its buttons.
-- Not tested in the game yet: the fix that keeps an open Pick or area tool from holding up the agent's builds, waving protest signs, rows of single trees (`row_to`), the parallel road option, points measured from an existing road (`rel`), a save loaded without the mod, standing instructions (for all cities and per city), the Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
+- Tested in the game during 0.5.0: big builds in areas with Haiku helpers, points on the map with their markers and **Clear markers**, map pictures for the agent, and the standard test with its highways, ramps and even slopes.
+- Not tested in the game yet: the Subcontractor page in the game's Options (switching off the office requirement), the choice between interchange types with `dry_run`, the fix that keeps an open Pick or area tool from holding up the agent's builds, waving protest signs, rows of single trees (`row_to`), the parallel road option, points measured from an existing road (`rel`), a save loaded without the mod, standing instructions (for all cities and per city), the Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
@@ -106,12 +107,18 @@ The game normally joins a new road with the straight one it continues. For the a
 - Work areas: the agent places farms, mines, landfills and similar, and draws their area. The game's own distance limit applies.
 - Transit: it places stops beside roads and makes lines through stops and platforms, with colour, schedule, ticket price and number of vehicles. A line can only use stops; points on the way are not supported. Vehicle models are chosen by the game.
 
+## Highways and interchanges
+- `place_interchange` puts one of the game's ready-made interchanges on an existing highway: the mod picks a type that fits the lanes and the land, without weaving where one fits and with roundabouts after the others, turns it, replaces that stretch and joins both sides. Its answer names the type's steepest ramp and the next two types that fit, so the agent can look first with `dry_run` and then build the one it chooses. Undoing a placed interchange gives no money back.
+- `build_highway` builds both carriageways through a few rough points: straight lines with wide bends, as level as the land allows, with bridges over water and roads. It can start and end at open ends, such as those of an interchange.
+- `road_calculator` says, without building, whether a highway or ramp fits between two places or from partway on a highway, with its price, bends, slope and the roads it crosses. When it does not fit, it gives one way that does, or how far an interchange has to move.
+- `even_slope` gives a stretch of ordinary road segments one even slope.
+
 ## Terrain and water
 The game has no checks for these, so the mod has its own:
 - Terrain: circles of up to 250 m radius, at most 100 m up or down per request, also for slopes, only on your own tiles. It is refused near roads and buildings unless you ask for it. It cannot be undone, except with the backup.
 - Water sources: up to 100 m radius and 30 m of height. The mod estimates the lake first, and refuses it when it would reach roads or buildings or run away. The estimate can be wrong.
 
-## Big builds in areas (in development, not released)
+## Big builds in areas
 For a big build, such as a suburb, the agent can propose a plan instead of building at once: main roads, and up to twelve numbered areas with one purpose each. The map shows their outlines, and the chat window lists them with their estimated cost and anything to be demolished. A plan needs an estimate for each area and for the main roads, and that total is what you approve. A new plan does not replace one that is partly built: press End or Close first.
 A box, circle, freeform area or district of more than about 450 m is split into numbered parts of about 300 m while you drag it out, and the agent's plan uses those parts and numbers. A small job in a big selection is still built directly. An area too big for twelve parts of 400 m is not split, and the chat says so.
 **Build all** or **Build next** starts it. The mod builds the main roads, then fresh helper conversations build the areas, several at once (three unless you choose otherwise). Areas side by side, or closer than 40 m, never build at the same time: the ones apart go first, and the rest fill in beside finished neighbours. The game still makes the changes one at a time. A helper sees only its area, its brief and a 50 m margin around it, with a list of the open road ends and junctions there to join. The mod refuses its changes outside the area, except a road that crosses the edge to end on an existing junction, road or road end up to 50 m past it. It also refuses demolitions not listed in the plan, and helpers do not demolish the plan's main roads. Everything the plan builds, the main roads and mending included, counts against the approved cost. When it is used up the plan pauses, unfinished areas wait, and **Continue** says how much more it approves.
@@ -164,7 +171,8 @@ Calls from `--terminal` outside a chat prompt are not logged. Nothing is sent an
 
 ## Diagnostics
 Off by default. Set `"diagnostics": true` in `ModsData/CityMcp/config.json` and restart the game when you want to report a frame-rate drop.
-`Logs/CityMcp.log` then gets a line for every slow frame (at most one every 10 s) with what was going on: whether the agent was working, how many protesters stood, the game speed, the camera position and the garbage collector. Once a minute it also notes the average frame rate. Nothing is sent anywhere.
+`Logs/CityMcp.log` then gets a line for every slow frame (at most one every 10 s) with what was going on: whether the agent was working, how many protesters stood, the game speed, the camera position and the garbage collector. Once a minute it also notes the average frame rate. Nothing is sent anywhere. It also shows the **Standard test** button in **Settings**, a fixed set of builds for finding faults, and adds lines about the protest places, the signs and the agent's plans.
+Without diagnostics, `Logs/CityMcp.log` holds one line each for the start (version, the app's files, the server's port), the office and the protesters' start-up checks, a program connecting or disconnecting, a protest chirp sent, and every warning and error. No prompts, answers, keys or digits.
 
 ## Overlaps and Anarchy
 The agent always follows the game's costs, unlocks and placement checks. With the Anarchy mod turned on, it can also build with overlap, like you can.

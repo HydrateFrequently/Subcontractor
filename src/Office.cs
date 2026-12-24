@@ -76,7 +76,7 @@ namespace CityMcp
                 if (chosen < 0) throw new Exception("no service building of the game has a toolbar tab");
                 var tab = found[chosen].Key.Item1;
                 var service = found[chosen].Key.Item2;
-                Mod.log.Info("Subcontracting Office, the tabs it could join (tab/service: milestone): " + string.Join(", ", tabs.OrderBy(t => t.Milestone).ThenBy(t => t.Name).Select(t => $"{t.Name}/{t.Service}: {t.Milestone}")));
+                if (Mod.Diagnostics) Mod.log.Info("Subcontracting Office, the tabs it could join (tab/service: milestone): " + string.Join(", ", tabs.OrderBy(t => t.Milestone).ThenBy(t => t.Name).Select(t => $"{t.Name}/{t.Service}: {t.Milestone}")));
 
                 var copy = (BuildingPrefab)source.Clone(Name);
                 var dropped = copy.components.Where(c => !Keep.Contains(c.GetType().Name)).ToList();
@@ -145,7 +145,7 @@ namespace CityMcp
                     var strip = Crowd.Grid(-half, half, z0 + 0.3f, z1 - 0.3f, new float2(0f, z1 - 0.3f), Step);
                     var pavement = Crowd.Grid(-half, half, edge + 0.4f, edge + 2.2f, new float2(0f, edge + 0.4f), Step);
                     Crowd.Places[copy.name] = strip.Concat(pavement).ToList();
-                    Mod.log.Info($"Subcontracting Office protest place: a block at the entrance, x ±{half:0.0} m, {strip.Count} places on the strip (z {z0:0.0}..{z1:0.0} m) then {pavement.Count} on the pavement (z {edge + 0.4f:0.0}..{edge + 2.2f:0.0} m), {Step} m apart");
+                    if (Mod.Diagnostics) Mod.log.Info($"Subcontracting Office protest place: a block at the entrance, x ±{half:0.0} m, {strip.Count} places on the strip (z {z0:0.0}..{z1:0.0} m) then {pavement.Count} on the pavement (z {edge + 0.4f:0.0}..{edge + 2.2f:0.0} m), {Step} m apart");
                 }
             }
             catch (Exception e) { Mod.log.Warn("Subcontracting Office forecourt not made, so no protesters: " + e.Message); }
@@ -180,7 +180,7 @@ namespace CityMcp
                         Crowd.Places[b.name] = places;
                         Crowd.Strips[b.name] = (math.min(pa, fx - 10f), math.max(pb, fx + 10f), math.min(p0, z0), z1);
                         Crowd.DataCentres.Add(b);
-                        Mod.log.Info($"Data centre {b.name}: protest place {where}: {inPlaza} places in the plaza x {pa:0.0}..{pb:0.0}, z {p0:0.0}..{p1:0.0}, then {places.Count - inPlaza} along the front x {fx - 10f:0.0}..{fx + 10f:0.0}, z {z0:0.0}..{z1:0.0}; nothing of the building changed");
+                        if (Mod.Diagnostics) Mod.log.Info($"Data centre {b.name}: protest place {where}: {inPlaza} places in the plaza x {pa:0.0}..{pb:0.0}, z {p0:0.0}..{p1:0.0}, then {places.Count - inPlaza} along the front x {fx - 10f:0.0}..{fx + 10f:0.0}, z {z0:0.0}..{z1:0.0}; nothing of the building changed");
                     }
                 }
             }
@@ -225,7 +225,7 @@ namespace CityMcp
             float front = d * 4f;
             var paved = areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_NodePositions.Length >= 3 &&
                 a.m_AreaPrefab.name.IndexOf("Pavement", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-            Mod.log.Info($"Data centre {b.name}: its paved areas " + string.Join("; ", paved.Select(a =>
+            if (Mod.Diagnostics) Mod.log.Info($"Data centre {b.name}: its paved areas " + string.Join("; ", paved.Select(a =>
                 $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")) +
                 "; walking and standing areas " + string.Join("; ", areas.Where(a => a?.m_AreaPrefab != null && a.m_NodePositions != null && a.m_AreaPrefab.name.IndexOf("Grass", StringComparison.OrdinalIgnoreCase) < 0 && a.m_AreaPrefab.name.IndexOf("Pavement", StringComparison.OrdinalIgnoreCase) < 0).Select(a => a.m_AreaPrefab.name + " " +
                 $"x {a.m_NodePositions.Min(p => p.x):0.0}..{a.m_NodePositions.Max(p => p.x):0.0}, z {a.m_NodePositions.Min(p => p.z):0.0}..{a.m_NodePositions.Max(p => p.z):0.0}")));
@@ -279,7 +279,7 @@ namespace CityMcp
                     swapped++;
                 }
                 so.m_SubObjects = list.ToArray();
-                Mod.log.Info($"Subcontracting Office signs: {swapped} of the game's brand boards became ours. Its sub-objects: {string.Join("; ", seen)}");
+                if (Mod.Diagnostics) Mod.log.Info($"Subcontracting Office signs: {swapped} of the game's brand boards became ours. Its sub-objects: {string.Join("; ", seen)}");
             }
             catch (Exception e) { Mod.log.Warn("Subcontracting Office signs: the game's boards stay: " + e.Message); }
         }

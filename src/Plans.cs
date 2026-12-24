@@ -815,8 +815,7 @@ namespace CityMcp
             "Build what the brief asks and check that your roads join: the mod checks it too. End your reply in one or two lines.]\n";
         internal static string PieceText => "[You build one piece of a bigger highway plan: an interchange or a stretch. Only this piece is yours. Earlier pieces are built and checked, later ones are not built yet: leave the ends for them open. " +
             "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. It finds a good spot by itself. If it is refused, follow its reason. " +
-            (Mod.Diagnostics ? "A stretch: one call of build_highway, not as a dry run, with its few points and the open ends it starts and ends at (both carriageways). The mod makes the bends, the heights and straight parts for later interchanges; do not work them out. "
-                : "A stretch: build_road with a one-way highway for each direction, from open end to open end by id, with smooth on the points. Traffic runs from the first point to the last. ") +
+            "A stretch: one call of build_highway, not as a dry run, with its few points and the open ends it starts and ends at (both carriageways). The mod makes the bends, the heights and straight parts for later interchanges; do not work them out. " +
             "Avoid weaving where you can. Every road that crosses the highway goes over or under it. The mod checks that no highway ends stop short of each other and no traffic runs head-on. " +
             "Look around no more than you need. End your reply in one line.]\n";
         internal const string MendText = "Build each now with build_road, around what is in the way, joined to the roads that are there. The mod checks them, and no area starts before they exist. " +

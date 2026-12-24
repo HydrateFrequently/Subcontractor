@@ -139,7 +139,7 @@ namespace CityMcp
                 if (f == null) { Fail("could not make one: " + why); return; }
                 f.slot = slot;
                 s_Fakes.Add(f);
-                if (n == 0 || n + 1 == kv.Value) Mod.log.Info($"Fake protesters: {(n == 0 ? "the first" : "the last")} made at site {kv.Key.Index}, at {f.at.x:0.0}, {f.at.y:0.0}, {f.at.z:0.0} ({n + 1} of {kv.Value} there)");
+                if (Mod.Diagnostics && (n == 0 || n + 1 == kv.Value)) Mod.log.Info($"Fake protesters: {(n == 0 ? "the first" : "the last")} made at site {kv.Key.Index}, at {f.at.x:0.0}, {f.at.y:0.0}, {f.at.z:0.0} ({n + 1} of {kv.Value} there)");
                 made = true;
                 break;
             }
@@ -271,7 +271,7 @@ namespace CityMcp
             var hand = HandSign(em, f, out var why2);
             if (hand != Entity.Null)
             {
-                if (s_StandingSigns++ == 0) Mod.log.Info($"Fake protesters: the hand sign, at the {(f.held ? "raised" : "lowered")} hand{(s_HeldOk ? "" : " (no held signs: see the startup check)")}");
+                if (s_StandingSigns++ == 0 && Mod.Diagnostics) Mod.log.Info($"Fake protesters: the hand sign, at the {(f.held ? "raised" : "lowered")} hand{(s_HeldOk ? "" : " (no held signs: see the startup check)")}");
                 return hand;
             }
             Mod.log.Warn($"Fake protesters: no sign could be made for a protester ({why2})");

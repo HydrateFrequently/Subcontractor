@@ -120,7 +120,7 @@ namespace CityMcp
             }
             if (s_Template == null) { Mod.log.Warn("Signs: no plain prop of the game to take the material from, so no signs"); return false; }
             s_Template.LoadProperties(false);
-            Mod.log.Info($"Signs: material from {s_TemplateName}; textures {string.Join(",", s_Template.textures.Keys)}; keywords {string.Join(",", s_Template.keywords)}");
+            if (Mod.Diagnostics) Mod.log.Info($"Signs: material from {s_TemplateName}; textures {string.Join(",", s_Template.textures.Keys)}; keywords {string.Join(",", s_Template.keywords)}");
             return true;
         }
 
@@ -267,7 +267,7 @@ namespace CityMcp
             var surface = Surface("Office" + key, tex, s_Flat);
             var made = Prop(ps, "Subcontractor.Office" + key, round ? DiscMesh(size) : PlateMesh(size), surface);
             s_Boards[key] = made;
-            Mod.log.Info($"Signs: office {(round ? "round sign" : "board")} {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m");
+            if (Mod.Diagnostics) Mod.log.Info($"Signs: office {(round ? "round sign" : "board")} {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m");
             return made;
         }
 
