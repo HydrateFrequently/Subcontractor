@@ -182,6 +182,7 @@ namespace CityMcp
             await Settle();
             var strip = new Bounds2(north - new float2(900f, 60f), north + new float2(900f, 60f));
             zoned = await Main(() => Houses(strip, true));
+            var lots = await Main(() => zoned.Select(Lot).ToList()); // read now: the ones the road removes are gone afterwards
             // One placed building beside the northern line, and one exactly on the southern line.
             if (placed != null) { Place(placed, north + new float2(500f, 90f)); Place(placed, south); }
             await Settle();
@@ -201,8 +202,15 @@ namespace CityMcp
                 if (zoned.Count == 0) m_Report.Skip("clearing.zoned", "Zoned buildings in the way are gone", why);
                 else
                 {
-                    int stay = await Main(() => zoned.Count(Courses.Alive));
-                    m_Report.Add("clearing.zoned", "Zoned buildings in the way are gone", stay == 0, FormattableString.Invariant($"{zoned.Count} stood in the way, {stay} still stand"));
+                    // The game's rule (ValidationHelpers): a zoned building that the road touches is removed; one under a raised road
+                    // with room above it stays. So each one is named, with the road's height above it, and only one that the road touches may not stand.
+                    string warned = string.Join(" ", made.data["warnings"] as JArray ?? new JArray());
+                    var under = await Main(() => lots.Select(l => Under(l, roads, warned)).ToList());
+                    var wrong = under.Where(u => BenchReport.ZonedWrong(u.stands, u.touches, u.warned)).ToList();
+                    m_Report.Add("clearing.zoned", "Zoned buildings that the highway touches are gone, and ones it passes over stay", wrong.Count == 0, string.Join("; ", under.Select(u => u.text)));
+                    int gone = under.Count(u => !u.stands);
+                    int said = made.data["zoned_buildings_demolished"]?.Type == JTokenType.Integer ? (int)made.data["zoned_buildings_demolished"] : 0;
+                    m_Report.Add("clearing.count", "The build says how many zoned buildings it demolished, as many as are gone", said == gone, FormattableString.Invariant($"it said {said}, gone {gone}"), said, "buildings");
                 }
                 if (beside.Count == 0) m_Report.Skip("clearing.beside", "A placed building beside the highway stays", "it could not be placed");
                 else m_Report.Add("clearing.beside", "A placed building beside the highway stays", await Main(() => beside.All(Courses.Alive)), placed);
@@ -534,6 +542,56 @@ namespace CityMcp
         }
 
         /// <summary>zoned: the buildings that zoning grows; else those that somebody placed.</summary>
+private struct Below { public bool stands, touches, warned; public string text; }
+
+        /// <summary>
+        /// A zoned building near the new highway: whether it stands, whether the game named it in the build's warnings, and how the
+        /// road passes it: the room between the road's underside and the building's roof, where the road is above its lot.
+        /// </summary>
+        private sealed class House { public Entity e; public string id, name; public float3 at; public float roof, reach; }
+
+        private static House Lot(Entity e)
+        {
+            var em = City.EM;
+            var t = em.GetComponentData<Game.Objects.Transform>(e);
+            var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
+            return new House
+            {
+                e = e, id = Fmt.Id(e), name = City.PrefabName(prefab), at = t.m_Position,
+                roof = t.m_Position.y + (em.HasComponent<ObjectGeometryData>(prefab) ? em.GetComponentData<ObjectGeometryData>(prefab).m_Bounds.max.y : 10f),
+                reach = em.HasComponent<BuildingData>(prefab) ? math.cmax((float2)em.GetComponentData<BuildingData>(prefab).m_LotSize) * 4f : 8f
+            };
+        }
+
+        private static Below Under(House h, List<Seg> roads, string warnings)
+        {
+            var em = City.EM;
+            bool stands = Courses.Alive(h.e);
+            string id = h.id;
+            var t = new { m_Position = h.at };
+            float roof = h.roof, reach = h.reach;
+            float? room = null;
+            foreach (var r in roads)
+            {
+                if (!em.Exists(r.e) || !em.HasComponent<Composition>(r.e)) continue;
+                var comp = em.GetComponentData<Composition>(r.e).m_Edge;
+                if (!em.HasComponent<NetCompositionData>(comp)) continue;
+                var c = em.GetComponentData<NetCompositionData>(comp);
+                float far = MathUtils.Distance(r.curve.xz, t.m_Position.xz, out float at);
+                if (far > c.m_Width / 2f + reach) continue;
+                float below = MathUtils.Position(r.curve, at).y + c.m_HeightRange.min - roof;
+                room = room == null ? below : math.min(room.Value, below);
+            }
+            bool touches = room != null && room.Value <= 0f;
+            bool warned = warnings.Contains(id);
+            string how = room == null ? "the road is not above its lot" : room.Value > 0f ? FormattableString.Invariant($"the road passes {room.Value:0.0} m above its roof") : FormattableString.Invariant($"the road reaches {-room.Value:0.0} m below its roof");
+            return new Below
+            {
+                stands = stands, touches = touches, warned = warned,
+                text = FormattableString.Invariant($"{h.name} {id} at {t.m_Position.x:0},{t.m_Position.z:0}: {(stands ? "stands" : "gone")}, {how}, {(warned ? "the game named it in the way" : "the game did not name it")}")
+            };
+        }
+
         private static List<Entity> Houses(Bounds2 b, bool zoned)
         {
             var r = new List<Entity>();

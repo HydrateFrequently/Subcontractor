@@ -67,6 +67,7 @@ static class BenchTest
         System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("sv-SE");
         Ok("numbers in the report have a point, whatever the language", FormattableString.Invariant($"{6.6:0.0}% {0.09:0.00} {139229:N0}") == "6.6% 0.09 139,229");
         System.Threading.Thread.CurrentThread.CurrentCulture = was;
+        Ok("zoned: one the road touches must be gone, one under a raised road with room may stay", BenchReport.ZonedWrong(true, true, false) && BenchReport.ZonedWrong(true, false, true) && !BenchReport.ZonedWrong(true, false, false) && !BenchReport.ZonedWrong(false, true, true));
         return bad == 0 ? 0 : 1;
     }
 }

@@ -101,6 +101,8 @@ namespace CityMcp
         public bool? overlap_allowed;
         /// <summary>The player's Anarchy switch was on for this build.</summary>
         public bool? anarchy;
+        /// <summary>Zoned buildings this build removes (or, in a preview, would remove), counted as the game decides it, not guessed from the line.</summary>
+        public int? zoned_buildings_demolished;
         public int? trees_removed;
         public int? trees_left_protected;
         public int cost;
@@ -136,6 +138,8 @@ namespace CityMcp
         private Restore m_Restore;
         /// <summary>Zoned buildings that the change being applied removes, for the plan's count.</summary>
         private int m_Zoned;
+        /// <summary>Buildings that the game marked with a warning for this preview: when it is applied, the game deletes them (ToolApplySystem).</summary>
+        private EntityQuery m_WarnedQuery;
         private Phase m_Phase;
         private readonly Turns m_Turns = new Turns();
         private ToolBaseSystem m_Player;
@@ -164,6 +168,7 @@ namespace CityMcp
             m_Upgrades = new NativeList<NetToolSystem.UpgradeState>(1, Allocator.Persistent);
             m_DefinitionQuery = GetDefinitionQuery();
             m_TempQuery = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Icon>());
+            m_WarnedQuery = GetEntityQuery(ComponentType.ReadOnly<Warning>(), ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>());
             m_IconQuery = GetEntityQuery(ComponentType.ReadOnly<Icon>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Deleted>());
             m_CityConfig = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
             m_Joiner = World.GetOrCreateSystemManaged<NodeReductionSystem>();
@@ -487,7 +492,7 @@ namespace CityMcp
             var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
             if (limit != null && !m_TempQuery.IsEmptyIgnoreFilter)
             {
-                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Join : 0f).Run(m_DefinitionQuery, m_TempQuery);
+                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Join : 0f).Run(m_DefinitionQuery, m_TempQuery, m_WarnedQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
             }
             if (job != null && r.ok && !m_Op.dryRun)
@@ -503,12 +508,21 @@ namespace CityMcp
             if (warnings.Count > 0) r.warnings = new List<string>(warnings);
             m_Restore = r.ok && !m_Op.dryRun && m_Op.undo != null ? new Restore(m_Op, m_TempQuery) : null;
             m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
+            if (m_Zoned > 0 && r.ok) r.zoned_buildings_demolished = m_Zoned;
         }
 
-        /// <summary>Zoned buildings in the preview that go away: a road over them replaces them (allowed, but the plan tells the player how many).</summary>
+        /// <summary>
+        /// Zoned buildings in the preview that go away: a road over them replaces them (allowed, but the plan tells the player how many).
+        /// The game removes them in two ways: as part of the preview (Temp with Delete), and, for a zoned building that the new road
+        /// touches (OverlapExisting of severity Warning, ValidationHelpers), by marking the building itself with Warning, which
+        /// ToolApplySystem deletes when the change is applied. A building under a raised road that the road does not touch gets neither.
+        /// </summary>
         private int ZonedGone()
         {
             int n = 0;
+            using (var warned = m_WarnedQuery.ToEntityArray(Allocator.Temp))
+                foreach (var e in warned)
+                    if (EntityManager.HasComponent<SpawnableBuildingData>(EntityManager.GetComponentData<PrefabRef>(e).m_Prefab)) n++;
             using (var all = m_TempQuery.ToEntityArray(Allocator.Temp))
                 foreach (var e in all)
                 {

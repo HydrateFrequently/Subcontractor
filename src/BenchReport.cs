@@ -23,6 +23,12 @@ namespace CityMcp
     /// <summary>The result of one run of the standard test, its text for the player, and what changed since the run before. No game types, so it can be tested outside the game.</summary>
     public sealed class BenchReport
     {
+        /// <summary>
+        /// The game's rule for a zoned building near a new road: if the road touches it (the game names it in the way), it is removed;
+        /// under a raised road with room above its roof it stays. Wrong is one that still stands although the road touches it.
+        /// </summary>
+        public static bool ZonedWrong(bool stands, bool touches, bool warned) => stands && (touches || warned);
+
         /// <summary>The ids in an answer's "created" list.</summary>
         public static IEnumerable<string> Made(JObject answer)
         {

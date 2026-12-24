@@ -32,7 +32,7 @@ namespace CityMcp
         private T Get<T>(Entity e) where T : unmanaged, IComponentData => m_EM.GetComponentData<T>(e);
 
         /// <summary>Error text, or null when everything is inside.</summary>
-        public string Run(EntityQuery definitions, EntityQuery temps)
+        public string Run(EntityQuery definitions, EntityQuery temps, EntityQuery? warned = null)
         {
             float2? at = null;
             bool seen = false, gone = false;
@@ -92,6 +92,15 @@ namespace CityMcp
                         : (m_Op.kind == OpKind.Object || m_Op.kind == OpKind.Upgrade) && (t.m_Flags & TempFlags.Create) != 0 && (Get<PrefabRef>(e).m_Prefab == m_Op.prefab || m_Op.kind == OpKind.Object && !Has<Owner>(e)); // the game may choose a variant
                     if (mine) { seen = true; at = Footprint(e, kSlack); }
                 }
+            // Buildings that the new road touches are not in the preview: the game marks them with Warning and deletes them when it applies the change.
+            if (at == null && warned != null && m_Op.kind != OpKind.Bulldoze)
+                using (var all = warned.Value.ToEntityArray(Allocator.Temp))
+                    foreach (var e in all)
+                    {
+                        if (!Has<Transform>(e) || !Has<PrefabRef>(e)) continue;
+                        at = Footprint(e, kSlack);
+                        if (at != null) { gone = true; break; }
+                    }
             if (at != null && gone && m_Edge > 0f) return Outside(at.Value);
             if (at != null) return m_Edge > 0f
                 ? $"OutsideYourArea at {at.Value.x:0},{at.Value.y:0}: only your area of the plan is yours. A road may cross its edge only to end on an existing junction, road or road end up to {m_Edge:0} m past it."
