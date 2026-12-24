@@ -26,7 +26,7 @@ namespace CityMcp
     /// The tools are called as an agent calls them, and what they say is checked against what really stands in the city afterwards.
     /// A task that breaks off is a failed check, and the next task goes on.
     /// </summary>
-    internal sealed class BenchTasks
+    internal sealed partial class BenchTasks
     {
         private const string kHighway = "Highway Oneway - 2 lanes", kWide = "Highway Oneway - 3 lanes", kRamp = "Highway Oneway - 1 lane", kRoad = "Medium Road";
         private const int kMoney = 200000000;

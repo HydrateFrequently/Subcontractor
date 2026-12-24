@@ -278,6 +278,8 @@ namespace CityMcp
         /// <summary>A line from the mod itself.</summary>
         public static void Note(string text, string role = "error") { lock (s_Lock) { Add(role, text); Changed(); } }
 
+        public static bool Queued { get { lock (s_Lock) return s_Queue.Count > 0; } }
+
         public static void Clear()
         {
             lock (s_Lock)
