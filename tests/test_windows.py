@@ -4,6 +4,9 @@ import json, os, pathlib, shutil, socket, subprocess, sys, time
 # NATIVE: on a real Windows (GitHub's windows-latest), with the Python that runs this file and no Wine.
 NATIVE = sys.platform == "win32"
 here = pathlib.Path(__file__).resolve().parent; py = pathlib.Path(sys.argv[2]).resolve(); shots = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
+# It empties ModsData/CityMcp below, so only where that is a test's own: GitHub's machine, or a Wine folder that test_windows.sh made and marked. Never a player's.
+if NATIVE and os.environ.get("GITHUB_ACTIONS") != "true": sys.exit("refused: on Windows this runs only on GitHub's machine, because it empties ModsData/CityMcp")
+if not NATIVE and not (pathlib.Path(os.environ.get("WINEPREFIX", "/nonexistent")) / ".subcontractor-test-prefix").is_file(): sys.exit("refused: WINEPREFIX is not a Wine folder that tests/test_windows.sh made; this test empties ModsData/CityMcp there")
 home = pathlib.Path(os.environ["USERPROFILE"]) if NATIVE else next(p for p in (pathlib.Path(os.environ["WINEPREFIX"]) / "drive_c/users").iterdir() if p.name != "Public"); bad = 0
 data = home / "AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/CityMcp"; shutil.rmtree(data, ignore_errors=True); app = data / "app"; app.mkdir(parents=True)
 for f in ("citymcp_bridge.py", "codex.py", "conversations.py", "join.py", "window.py", "Subcontractor.pyw", "subcontractor.svg"): shutil.copy(here.parent / "bridge" / f, app)
