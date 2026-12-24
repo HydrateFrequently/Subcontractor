@@ -15,6 +15,15 @@ namespace CityMcp
     {
         public const float kLane = 4f, kExtra = 140f, kBeside = 100f, kLongest = 150f, kShortest = 30f, kClear = 2f;
 
+        /// <summary>
+        /// How far along the highway other places for a joint are tried, the nearest first. The game cuts a road into pieces where it goes into
+        /// or out of a cutting or onto a bridge (CourseSplitSystem.CheckHeightRange), and refuses a joint with such a cut in the about 60 m
+        /// before the two roads are apart. A place a few tens of metres on often has none, so the steps are small.
+        /// </summary>
+        public static readonly float[] Shifts = new[] { 20f, 40f, 60f, 80f, 100f, 120f, 140f, 160f, 200f, 250f, 300f, 450f }.SelectMany(x => new[] { x, -x }).ToArray();
+        /// <summary>So many of them are asked of the game, a fraction of a second each.</summary>
+        public const int kAsk = 14;
+
         /// <summary>One carriageway as a line in the direction of its traffic, made of the segments that are there.</summary>
         public sealed class Strip
         {

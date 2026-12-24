@@ -157,7 +157,7 @@ namespace CityMcp
             catch (ToolError e) when (e.Message.StartsWith(kCannot))
             {
                 bool from = e.Message.StartsWith(kCannot + "leave");
-                foreach (float by in new[] { 50f, -50f, 100f, -100f, 150f, -150f, 200f, -200f, 300f, -300f, 450f, -450f })
+                foreach (float by in Partway.Shifts)
                     try { var j = Read(a, from ? by : 0f, from ? 0f : by); j.moved = $" There was no room at the place given, so the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}."; return j; } catch (ToolError) { }
                 throw;
             }
@@ -322,10 +322,10 @@ namespace CityMcp
             // A ramp partway: first the same ramp a bit further along the highway.
             int sent = 0;
             if (j.Sides.Any())
-                foreach (float by in new[] { 50f, -50f, 100f, -100f, 200f, -200f, 300f, -300f, 450f, -450f })
+                foreach (float by in Partway.Shifts)
                     foreach (bool from in new[] { true, false })
                     {
-                        if ((from ? j.leave == null : j.join == null) || sent >= 5) continue;
+                        if ((from ? j.leave == null : j.join == null) || sent >= Partway.kAsk) continue;
                         var moved = await MainThreadSystem.City(() =>
                         {
                             Job o; try { o = Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; }

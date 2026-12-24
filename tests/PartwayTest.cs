@@ -38,4 +38,5 @@ static class W { static int bad; static void Ok(string n, bool c, object x=null)
   foreach (bool leaves in new[]{true,false}) Check((leaves?"off":"on")+"-ramp in the middle of a segment of 80 m",Line(Enumerable.Range(0,7).Select(i=>new float3(i*80,100,0)).ToArray()),leaves?280:200,leaves,2,1,true,1);
   var j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,150)),75,true,2,1,true,1,12,8); Ok("too little highway is said",j.why!=null,j.why);
   j=Partway.Make(Line(new float3(0,0,0),new float3(0,0,400)),150,true,2,1,true,1,12,8); Ok("near a node the extra lane begins at the node",j.why==null&&j.pieces[0].lanes==3&&j.pieces[0].first,j.extra);
+  Ok("other places for a joint: the nearest first, both ways, in steps of 20 m",Partway.Shifts.Select(Math.Abs).Zip(Partway.Shifts.Select(Math.Abs).Skip(1),(x,y)=>x<=y).All(x=>x)&&Math.Abs(Partway.Shifts.Sum())<0.01f&&Partway.Shifts.Take(Partway.kAsk).Contains(-140f),Partway.Shifts.Length);
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad==0?0:1; } }
