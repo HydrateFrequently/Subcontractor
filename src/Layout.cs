@@ -349,6 +349,8 @@ namespace CityMcp
 
             private readonly float m_Floor;
             private IList<Near> m_Compact;
+            /// <summary>The tightest bend that any compact place allows.</summary>
+            private float m_Least;
 
             /// <summary>least: the tightest bend. part: the tightest compared with what its place asks for, 1 or more is wide enough. worst: the corner of that one.</summary>
             private sealed class Line { public List<float2> p; public float[] r; public float least = float.MaxValue, part = float.MaxValue, length; public int worst = -1; public bool Fits => part >= 1f; }
@@ -410,15 +412,15 @@ namespace CityMcp
                 for (int i = 0; i + 1 < n; i++) l.length += math.distance(p[i], p[i + 1]);
                 var f = new float[n]; // how much of a leg each of its two corners gets: the same for all at first
                 for (int i = 0; i < n; i++) f[i] = 1f;
-                Share(l, t, f);
+                Share(l, t, f, false);
                 if (l.part >= 1f || m_Compact == null || m_Compact.Count == 0) return l;
                 // The bends at compact places may be tighter, which leaves more of the leg to their neighbours.
                 for (int i = 1; i < n - 1; i++) if (t[i] > 0f) { f[i] = m_Floor; foreach (var c in m_Compact) if (c.floor < f[i] && FloorAt(m_Compact, m_Floor, Arc(p, i, c.floor)) <= c.floor) f[i] = c.floor; }
-                Share(l, t, f);
+                Share(l, t, f, true);
                 return l;
             }
 
-            private void Share(Line l, float[] t, float[] f)
+            private void Share(Line l, float[] t, float[] f, bool shrink)
             {
                 var p = l.p; l.least = l.part = float.MaxValue; l.worst = -1;
                 for (int i = 1; i < p.Count - 1; i++)
@@ -427,7 +429,7 @@ namespace CityMcp
                     float r = math.min(m_Wide, f[i] * math.min(math.distance(p[i], p[i - 1]) / (f[i] * t[i] + f[i - 1] * t[i - 1]), math.distance(p[i], p[i + 1]) / (f[i] * t[i] + f[i + 1] * t[i + 1])));
                     float part = r / m_Floor;
                     // A wide arc may reach out of its compact place while a tighter one stays in it.
-                    if (part < 1f && m_Compact != null) for (float x = r; x > 20f; x *= 0.95f) { float q = x / FloorAt(m_Compact, m_Floor, Arc(p, i, x)); if (q > part) { part = q; r = x; } if (part >= 1f) break; }
+                    if (part < 1f && m_Compact != null && r >= m_Least && shrink) for (float x = r; ; x = math.max(m_Least, x * 0.9f)) { float q = x / FloorAt(m_Compact, m_Floor, Arc(p, i, x)); if (q > part) { part = q; r = x; } if (part >= 1f || x <= m_Least) break; }
                     l.r[i] = r; l.least = math.min(l.least, r);
                     if (part < l.part) { l.part = part; l.worst = i; }
                 }
@@ -501,7 +503,7 @@ namespace CityMcp
                 m_Floor = floor;
                 Line best; List<Leg> arcs;
                 // Wide bends first: the tighter ones that compact places allow are only for where nothing else fits.
-                if (!Choose(points, first, last, straight, out best, out arcs) && compact != null && compact.Count > 0) { m_Compact = compact; Choose(points, first, last, straight, out best, out arcs); }
+                if (!Choose(points, first, last, straight, out best, out arcs) && compact != null && compact.Count > 0) { m_Compact = compact; m_Least = compact.Min(c => c.floor); Choose(points, first, last, straight, out best, out arcs); }
                 if (arcs != null)
                 {
                     legs = arcs;
