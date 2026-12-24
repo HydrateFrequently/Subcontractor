@@ -103,6 +103,7 @@ namespace CityMcp
                 string past = Past();
                 bool keep = plan || Asked(); // no fresh start now: the player answers the agent's questions, or a plan is open
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
+                Expire(plan); // the last prompt's points, if it is finished: before this one counts as running
                 Add("user", text);
                 if (!s_Cleared.Remove(text) && MapMarks.Any(text)) s_Marked.Add(text);
                 s_MadeBefore = Undo.Made;
@@ -225,9 +226,15 @@ namespace CityMcp
             bool plan = Plans.Open; // before the chat's lock
             lock (s_Lock)
             {
-                if (s_Marked.Count > 0 && !(s_Busy || s_PlanBusy || s_Ending || plan || Undo.Made == s_MadeBefore && Asked())) s_Marked.Clear();
+                Expire(plan);
                 return MapMarks.All(s_Marked, s_Queue.FindAll(w => !s_Cleared.Contains(w.text)).ConvertAll(w => w.text));
             }
+        }
+
+        /// <summary>Drops the points of prompts that are finished. Under the chat's lock; also when a prompt is sent, because the next one can start before the window asks again.</summary>
+        private static void Expire(bool plan)
+        {
+            if (s_Marked.Count > 0 && !(s_Busy || s_PlanBusy || s_Ending || plan || Undo.Made == s_MadeBefore && Asked())) s_Marked.Clear();
         }
 
         /// <summary>The player's Clear markers: the prompts themselves stay as they are, also the waiting ones.</summary>
