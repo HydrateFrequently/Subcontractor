@@ -16,5 +16,5 @@ ok "the app's Python compiles" 'python3 -m py_compile "$d"/app/*.py "$d/app/Subc
 ok "every guide is inside the dll" 'for g in "$here"/guides/*.md; do grep -qa "guide/$(basename "$g")" "$d/CityMcp.dll" || exit 1; done'
 ok "one version everywhere ($v)" 'grep -q "\"version\"\] = \"$v\"" "$here/src/Mcp.cs" && grep -q "Subcontractor (CityMcp) $v loaded" "$here/src/Mod.cs" && grep -q "<ModVersion Value=\"$v\"" "$here/Properties/PublishConfiguration.xml" && head -1 "$here/README.md" | grep -q " $v$"'
 ok "the office is required by default" 'grep -q "public bool officeRequired = true;" "$here/src/Mod.cs"'
-ok "no private paths or links in the package" '! grep -rIlaE "/home/[a-z]|claude\.ai/code|session_01|protonmail" "$d" >/dev/null'
+ok "no private paths or links in the package" '! grep -rIlaE "/home/[a-z]|claude\.ai/code|session_01|[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.(com|net|org|me)" "$d" >/dev/null'
 exit $bad
