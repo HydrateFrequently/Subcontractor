@@ -248,6 +248,7 @@ namespace CityMcp
             {
                 tall = Fmt.In(a, "max_height_m", 10f, 300f, Fit.kTall),
                 points = points, first = dirA, last = dirB, slope = slope, reach = j.gap / 2f + kind.width / 2f, above = kind.above, below = kind.below,
+                pillar = GameLimits.Of(kind.entity).pillar, side = j.single ? 0f : j.gap / 2f, span = GameLimits.Of(kind.entity).bridge, shortest = GameLimits.Of(kind.entity).length.min, middle = GameLimits.Of(kind.entity).middle,
                 floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : kFloor),
                 ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null,
                 later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList()

@@ -619,7 +619,8 @@ namespace CityMcp
 
         private static Fit.Ask Ask(Net net, Stretch s, Tip a, Tip b)
         {
-            var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, owner = s, compact = new List<Near>() };
+            var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, owner = s, compact = new List<Near>(),
+                pillar = net.road.limits?.pillar ?? 0f, side = net.road.gap / 2f, span = net.road.limits?.bridge ?? 0f, shortest = net.road.limits?.length.min ?? 0f, middle = net.road.limits?.middle ?? false };
             q.points.AddRange(Via(s, a, b)); q.points.Add(b.at);
             foreach (var t in new[] { a, b }) if (t.mouth != null && !(t.mouth == s.a.given && s.a.open) && !(t.mouth == s.b.given && s.b.open)) q.compact.Add(new Near { at = t.at, reach = kNear + 100f, floor = kCompact });
             return q;

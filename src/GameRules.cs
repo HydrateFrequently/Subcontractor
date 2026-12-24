@@ -31,6 +31,10 @@ namespace CityMcp
             /// <summary>false: the game does not cut it at a turn of more than 90 degrees.</summary>
             public bool cuts = true;
             public bool mustRise, mustTouch, onWater, notInWater = true, neverOverWater;
+            /// <summary>Half the width of its pillars, read from the game (or a guess of 2.5 m when none is found), and whether it has
+            /// pillars in the middle of its pieces too (GeometryFlags.MiddlePillars).</summary>
+            public float pillar = 2.5f;
+            public bool middle;
             /// <summary>The edges of the world, or null.</summary>
             public Bounds2? world;
         }

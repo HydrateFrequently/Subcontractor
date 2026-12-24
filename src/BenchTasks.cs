@@ -341,6 +341,10 @@ namespace CityMcp
                 if (slope > kSteepLook) m_Report.look.Add(FormattableString.Invariant($"{what}: steepest {slope:0.0}%, more than {kSteepLook:0}% (its type's own design {own.Value:0.0}%). Is that acceptable?"));
             }
             m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
+            var lo = s.Aggregate(new float2(float.MaxValue), (m, x) => math.min(m, math.min(x.a.xz, x.b.xz))) - 50f; var hi = s.Aggregate(new float2(float.MinValue), (m, x) => math.max(m, math.max(x.a.xz, x.b.xz))) + 50f;
+            var everything = await Roads(new Bounds2(lo, hi), null);
+            var standing = await Main(() => PillarsOnRoads(s, everything));
+            m_Report.Add(id + ".pillars", what + ": no pillar stands on a road below", standing.Count == 0, standing.Count == 0 ? "none" : string.Join("; ", standing.Take(6)), standing.Count, "pillars");
         }
 
         // ---- running ----

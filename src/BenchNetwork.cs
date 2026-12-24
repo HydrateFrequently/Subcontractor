@@ -431,6 +431,10 @@ namespace CityMcp
             }
             float kink = await Main(() => Kink(now));
             m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
+            // No pillar of the new roads on a road below (R's run on 2026-12-24): read back from the game after building.
+            var everything = await Roads(box, null);
+            var standing = await Main(() => PillarsOnRoads(now, everything));
+            m_Report.Add(id + ".pillars", what + ": no pillar stands on a road below", standing.Count == 0, standing.Count == 0 ? "none" : string.Join("; ", standing.Take(6)), standing.Count, "pillars");
             var crest = Crest(line);
             m_Report.Add(id + ".crests", what + " changes its slope gently", crest.over <= 0.0, crest.text, crest.change, "% points");
             double? off = made?.Number("heights_off_by_at_most_m");
@@ -551,6 +555,34 @@ namespace CityMcp
                 }
             }
             return (least, places);
+        }
+    /// <summary>The pillars of these roads (objects with PillarData under their edges and nodes) that stand on another road.</summary>
+        private static List<string> PillarsOnRoads(List<Seg> mine, List<Seg> all)
+        {
+            var r = new List<string>(); var em = City.EM; var seen = new HashSet<Entity>();
+            foreach (var s in mine)
+                foreach (var owner in new[] { s.e, s.from, s.to })
+                {
+                    if (!em.Exists(owner) || !em.HasBuffer<Game.Objects.SubObject>(owner)) continue;
+                    foreach (var so in em.GetBuffer<Game.Objects.SubObject>(owner, true))
+                    {
+                        var o = so.m_SubObject;
+                        if (!seen.Add(o) || !em.HasComponent<PrefabRef>(o) || !em.HasComponent<Game.Objects.Transform>(o)) continue;
+                        var prefab = em.GetComponentData<PrefabRef>(o).m_Prefab;
+                        if (!em.HasComponent<PillarData>(prefab)) continue;
+                        var at = em.GetComponentData<Game.Objects.Transform>(o).m_Position;
+                        float half = em.HasComponent<ObjectGeometryData>(prefab) ? math.cmax(em.GetComponentData<ObjectGeometryData>(prefab).m_Size.xz) / 2f : 1f;
+                        foreach (var x in all)
+                        {
+                            if (x.e == s.e || x.from == owner || x.to == owner || x.from == s.from || x.from == s.to || x.to == s.from || x.to == s.to) continue;
+                            float t; float d = MathUtils.Distance(x.curve.xz, at.xz, out t);
+                            var p = em.GetComponentData<PrefabRef>(x.e).m_Prefab; float w = em.HasComponent<NetGeometryData>(p) ? em.GetComponentData<NetGeometryData>(p).m_DefaultWidth : 8f;
+                            // Only a road lower than the road the pillar holds up: one higher is passed beside or under.
+                            if (d < w / 2f + half - 0.3f && MathUtils.Position(x.curve, t).y < math.max(s.a.y, s.b.y) - 3f) { r.Add(FormattableString.Invariant($"a pillar at {at.x:0},{at.z:0} on {x.id}")); break; }
+                        }
+                    }
+                }
+            return r;
         }
     }
 }

@@ -16,13 +16,14 @@ maths dubins DubinsTest $line
 maths layout LayoutTest $line
 maths routesearch RouteSearchTest RouteSearch $line
 maths profile ProfileTest Profile
-maths fit FitTest Fit Profile $line
-maths land LandTest Fit Profile $line
-maths gamerules GameRulesTest GameRules Fit Profile $line
-maths netplan NetPlanTest NetPlan Ways RouteSearch GameRules Fit Profile Made Partway $line
+maths fit FitTest Fit Pillars Profile $line
+maths land LandTest Fit Pillars Profile $line
+maths gamerules GameRulesTest GameRules Fit Pillars Profile $line
+maths netplan NetPlanTest NetPlan Ways RouteSearch GameRules Fit Pillars Profile Made Partway $line
 maths survey SurveyTest SurveyMap EndPairs Shape $line
 maths trees TreesTest TreeSpot
 maths partway PartwayTest Partway $line
+maths pillars PillarsTest Pillars Fit Profile $line ../tests/Island
 maths made MadeTest Made Partway $line
 maths blueprint BlueprintTest Blueprints $line
 maths canvas CanvasTest Canvas $line

@@ -43,6 +43,12 @@ namespace CityMcp
             public float floor, slope, reach, above, below;
             /// <summary>The highest that a bridge may stand above the ground or the water.</summary>
             public float tall = kTall;
+            /// <summary>
+            /// Pillars: half the width of the road type's pillar, 0 when it is not known (then the nodes are not placed for pillars). side:
+            /// metres from the middle to each carriageway, 0 for one. span: the longest piece of a bridge. shortest: the shortest piece.
+            /// </summary>
+            public float pillar, side, span, shortest;
+            public bool middle;
             public List<float2> later = new List<float2>();
             /// <summary>Places where tighter bends than floor are fine: beside interchanges (R, 2026-12-24). Null: none.</summary>
             public List<Near> compact;
@@ -78,6 +84,8 @@ namespace CityMcp
             /// <summary>There was no way to keep it nearly level at the places of later interchanges.</summary>
             public bool notLevel;
             public List<Crossing> crossings = new List<Crossing>();
+            /// <summary>The spans over roads below, with the places of their pillars, or null.</summary>
+            public List<Pillars.Span> spans;
             /// <summary>Zoned buildings that it is built over.</summary>
             public List<House> gone = new List<House>();
             public float At(float s) { int i = 0; while (i < along.Length - 2 && s > along[i + 1]) i++; return math.lerp(y[i], y[i + 1], math.saturate((s - along[i]) / (along[i + 1] - along[i]))); }
@@ -104,6 +112,29 @@ namespace CityMcp
                 if (!a.exact && route.off > kOff) { miss = No("line", route.missed, route.off, $"With bends of {a.floor:0} m or more the road cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}."); return null; }
             }
             var along = route.Nodes(Piece(a, route.radius));
+            // Every road it crosses, with its full width, and the places where a pillar can stand: the cuts go there before the heights are
+            // worked out, so that no pillar stands on a road below (Pillars).
+            List<Pillars.Zone> crossed = null;
+            if (a.pillar > 0f)
+            {
+                float2 s0 = route.At(0f, out float2 o0), s1 = route.At(route.Length, out float2 i1);
+                Func<Road, float, float2, bool> skip = (r, s, p) =>
+                {
+                    if (r.owner != null && r.owner == a.owner) return true;
+                    float t; MathUtils.Distance(r.curve.xz, p, out t); var q = MathUtils.Position(r.curve, t).xz;
+                    if (Behind(a, s, route.Length - s, q, s0, o0, s1, i1)) return true;
+                    return r.planned && (s <= kShared && Joined(a, r, s0, a.ya) || route.Length - s <= kShared && Joined(a, r, s1, a.yb));
+                };
+                var zones = Pillars.Zones(route, land.roads, a.side, a.pillar, skip);
+                float span = (a.span > 0f ? a.span : kPiece) * 0.95f;
+                var placed = Pillars.Place(along, route.Length, zones, Piece(a, route.radius), span, math.max(8f, a.shortest), out Pillars.Zone failed, out crossed, a.middle);
+                if (placed == null)
+                {
+                    miss = No("pillar", failed.at, failed.to - failed.from - span, $"No place for pillars where it crosses {failed.what} at {failed.at.x:0},{failed.at.y:0}: it runs over that road for {failed.to - failed.from:0} m, and a bridge piece is at most {span:0} m long. Cross it more squarely or at another place.");
+                    return null;
+                }
+                along = placed;
+            }
             int n = along.Length - 1;
             // mean: the ground there. dry: the same for the heights, but nothing over water, or the bed of a channel would pull the road down.
             var mean = new float[n + 1]; var dry = new float[n + 1]; var low = new float[n + 1]; var high = new float[n + 1];
@@ -227,6 +258,7 @@ namespace CityMcp
                 }
             }
             var plan = new Plan { ask = a, route = route, along = along, y = y, land = mean, sharp = sharp, notLevel = dropped };
+            if (crossed != null && crossed.Count > 0) plan.spans = Pillars.Told(route, along, crossed);
             for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
             for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - mean[i]); plan.deepest = math.max(plan.deepest, mean[i] - y[i]); }
 
