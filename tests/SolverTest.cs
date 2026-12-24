@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using RampSolver;
+
+/// <summary>
+/// The interchange solver, outside the game. Every type has to give a plan over its angles, on straight and on bent highways, and every plan is
+/// checked again here by simpler means than the solver's own: gaps, slopes, clearances, and that each direction can be driven.
+/// With a file name: answers the case in that file.
+/// </summary>
+internal static class SolverTest
+{
+    private static int s_Bad, s_Good;
+    private static readonly object s_Lock = new object();
+    private static void Check(bool ok, string what) { lock (s_Lock) { if (ok) s_Good++; else { s_Bad++; Console.WriteLine("FAIL " + what); } } }
+
+    private static Site Place(Recipe r, double angle, double radius, int tries)
+    {
+        double turn = angle * Math.PI / 180, n = Math.PI / 2; var s = new Site { a = Highway.Bent("A", new V(), n, radius), tries = tries };
+        if (r.joins == "road") { var h = n + turn; var t = Track.Through("road", Kind.Road, new[] { V.Along(h) * -700, V.Along(h) * 700 }); t.first = -700; s.road = t; }
+        else s.b = Highway.Bent("B", new V(), n - (r.joins == "end" ? -1 : 1) * turn);
+        return s;
+    }
+
+    private static void Sound(string what, Plan p)
+    {
+        var l = p.limits;
+        foreach (var t in p.tracks)
+        {
+            double step = 0, slope = 0, bend = 0; double most = t.level ? 0 : t.kind == Kind.Main ? l.highwaySlope : t.kind == Kind.Ramp ? l.rampSlope : l.roadSlope;
+            for (int i = 1; i < t.Count; i++) { step = Math.Max(step, Math.Abs((t.p[i] - t.p[i - 1]).Length - t.step)); if (t.kind != Kind.Fixed) slope = Math.Max(slope, Math.Abs(t.y[i] - t.y[i - 1]) / t.step); }
+            for (int i = 2; i < t.Count; i++) { V a = t.p[i - 1] - t.p[i - 2], b = t.p[i] - t.p[i - 1]; bend = Math.Max(bend, Math.Abs(Math.Atan2(a.Cross(b), a.Dot(b)))); }
+            Check(step < 1, $"{what}: {t.name} has a gap of {step:0.0} m");
+            Check(bend < 0.35, $"{what}: {t.name} has a corner of {bend * 57.3:0} degrees");
+            Check(slope <= most + 0.016, $"{what}: {t.name} climbs {slope * 100:0.0}%");
+            Check(t.p.All(v => !double.IsNaN(v.x + v.z)) && t.y.All(y => !double.IsNaN(y)), $"{what}: {t.name} has no number somewhere");
+        }
+        // Two roads at one place are either one surface or far enough above each other.
+        for (int a = 0; a < p.tracks.Count; a++) for (int b = 0; b < a; b++)
+        {
+            Track s = p.tracks[a], t = p.tracks[b]; if (p.joints.Any(j => j.Has(s, t)) || s.kind == Kind.Fixed && t.kind == Kind.Fixed) continue;
+            double near = (s.width + t.width) / 2 - 1, least = 1e9; V at = new V();
+            for (int i = 0; i < s.Count; i++) for (int k = 0; k < t.Count; k++) { V d = s.p[i] - t.p[k]; if (d.x > near || d.x < -near || d.z > near || d.z < -near || d.Length > near) continue; double h = Math.Abs(s.y[i] - t.y[k]); if (h < least) { least = h; at = s.p[i]; } }
+            Check(least > l.clear - 1, $"{what}: only {least:0.0} m between {s.name} and {t.name} at {at}");
+        }
+        // Each ramp begins and ends at a road: at its place on the host, or where another road ends or passes.
+        foreach (var m in p.mouths)
+        {
+            var e = m.leaves ? m.ramp.p[0] : m.ramp.p[m.ramp.Count - 1]; double far = m.host.p.Min(q => (q - e).Length);
+            Check(far < m.host.width / 2 + 6, $"{what}: {m.ramp.name} is {far:0} m from {m.host.name}");
+            double dy = Math.Abs((m.leaves ? m.ramp.y[0] : m.ramp.y[m.ramp.Count - 1]) - m.host.Height(m.station)); Check(dy < 0.6, $"{what}: {m.ramp.name} meets {m.host.name} with a step of {dy:0.0} m");
+        }
+    }
+
+    private static int Main(string[] args)
+    {
+        var watch = Stopwatch.StartNew();
+        if (args.Length > 0 && System.IO.File.Exists(args[0]))
+        {
+            var site = Case.Read(System.IO.File.ReadAllText(args[0]), out string type);
+            foreach (var r in Solver.Recipes.Where(r => type == "" || r.name == type)) { var q = Solver.Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
+            return 0;
+        }
+        var work = new List<Action>(); var slow = new List<string>();
+        foreach (var r in Solver.Recipes)
+        {
+            foreach (double angle in new[] { r.least, (r.least + 90) / 2, 90, (r.most + 90) / 2, r.most }) foreach (double radius in r.name == "Pinavia" ? new[] { 0.0, 2500 } : new[] { 0.0, 900, -1500 })
+            {
+                var x = r; double g = angle, c = radius; work.Add(() =>
+                {
+                    string what = $"{x.name}, {g:0.#} degrees, " + (c == 0 ? "straight" : $"bend of {c:0} m"); var w = Stopwatch.StartNew(); Plan first = null;
+                    var q = Solver.Run(Place(x, g, c, 24), x, p => first = first ?? p);
+                    if (q.Best == null) q = Solver.Run(Place(x, g, c, 80), x);
+                    Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best != null) Sound(what, q.Best);
+                    if (w.ElapsedMilliseconds > 8000) lock (s_Lock) slow.Add($"{what}: {w.ElapsedMilliseconds / 1000.0:0.0} s");
+                });
+            }
+        }
+        // A railway that passes through beside the crossing: everything has to go over it.
+        foreach (string name in new[] { "Cloverstack", "Trumpet", "Diamond", "Partial cloverleaf A", "Semi-directional T" })
+        {
+            var r = Solver.Recipes.First(x => x.name == name); work.Add(() =>
+            {
+                var s = Place(r, 90, 0, 40); var rail = Track.Through("railway", Kind.Fixed, new[] { new V(-140, -1500), new V(-140, 1500) }, 5, new[] { 0.0, 0 }); rail.width = 10; s.through.Add(rail);
+                var q = Solver.Run(s, r); Check(q.Best != null, $"{name} with a railway: {q.Why}"); if (q.Best != null) { Sound(name + " with a railway", q.Best); Check(q.Best.Top >= 9.5, name + " goes over the railway"); }
+            });
+        }
+        // A case written down and read again gives the same answer, also with land and an outline.
+        work.Add(() =>
+        {
+            var r = Solver.Recipes.First(x => x.name == "Trumpet"); var s = Place(r, 80, 1200, 12); s.land = v => 4 * Math.Sin(v.x / 300) + 0.005 * v.z; s.inside = new[] { new V(-500, -500), new V(500, -500), new V(500, 500), new V(-500, 500) }; s.given["loop_radius"] = new[] { 55.0, 70 };
+            string text = Case.Write(s, r.name); var one = Solver.Run(Case.Read(text, out string type), r); var two = Solver.Run(Case.Read(Case.Write(Case.Read(text, out _), type), out _), r);
+            Check(type == r.name && one.tried == two.tried && one.plans.Count == two.plans.Count && (one.Best == null ? one.Why == two.Why : one.Best.score == two.Best.score), "a case read again gives another answer");
+            Check(one.Best != null && one.Best.used["loop_radius"] >= 55 && one.Best.used["loop_radius"] <= 70, "a given range is kept: " + one.Why);
+        });
+        // What cannot be built says why.
+        work.Add(() => { var r = Solver.Recipes.First(x => x.name == "Cloverleaf"); var s = Place(r, 90, 0, 12); s.inside = new[] { new V(-100, -100), new V(100, -100), new V(100, 100), new V(-100, 100) }; s.mustStayInside = true; var q = Solver.Run(s, r); Check(q.Best == null && q.Why.Contains("outside"), "too little land: " + q.Why); });
+        int n = 0; string part = args.FirstOrDefault(a => a.Contains("/")); if (part != null) { var f = part.Split('/'); int of = int.Parse(f[1]), which = int.Parse(f[0]); work = work.Where((x, i) => i % of == which).ToList(); }
+        Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, w => { try { w(); } catch (Exception e) { Check(false, e.ToString()); } Interlocked.Increment(ref n); });
+        foreach (string x in slow) Console.WriteLine("slow: " + x);
+        Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
+        return s_Bad == 0 ? 0 : 1;
+    }
+}

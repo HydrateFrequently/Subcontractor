@@ -30,7 +30,7 @@ namespace RampSolver
             yield return New("Folded diamond", "all ramps on one side of the road, for a river or a railway on the other", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "BA", false));
             yield return New("Folded diamond, other side", "all ramps on the other side of the road", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AB", false));
             yield return New("Single point", "all ramps meet the road in one large junction on the bridge", 70, 110, new[] { s_Reach, new Knob("beside", 30, 34, 44, "from the middle of the highway to the ramps beside it"), new Knob("turn_radius", 40, 48, 65, "bend of the left turns in the middle") }, Single);
-            yield return New("Diverging diamond", "the road swaps sides on the bridge, so left turns meet no traffic", 60, 120, new[] { s_Reach, new Knob("road_distance", 105, 115, 160, "from the crossing to where the road swaps sides"), new Knob("cross_angle", 40, 45, 60, "degrees between the two directions where they swap") }, Diverging);
+            yield return New("Diverging diamond", "the road swaps sides on the bridge, so left turns meet no traffic", 65, 115, new[] { s_Reach, new Knob("road_distance", 105, 115, 160, "from the crossing to where the road swaps sides"), new Knob("cross_angle", 40, 45, 60, "degrees between the two directions where they swap") }, Diverging);
         }
 
         private static Recipe New(string name, string about, double least, double most, Knob[] knobs, Func<Site, Func<string, double>, Built> build) => new Recipe { name = name, about = about, joins = "road", least = least, most = most, knobs = knobs, build = build };
@@ -107,18 +107,15 @@ namespace RampSolver
                 if (!a || all) if (plan.Reach(on, h.host, b + far, false, new[] { L(c, n), L(c + V.Along(n) * 150, g + slant) }, new[] { 110.0, 150 }, l, 0.5, out why) == null) return why;
                 plan.Join(c, 40, "road", off, on);
                 // The loop: with the road for a bit, then to the right all the way round.
-                double side = site.roadWidth / 2 * (a ? -1 : 1); var p = h.road.Beside(-start, side, out double way); double s = h.Beside(start) + (a ? -200 : 200), there = h.Along(s) + (a ? 1 : -1) * plan.limits.stubAngle;
+                double side = site.roadWidth / 2 * (a ? -1 : 1); var p = h.road.Beside(-start, side, out double way); double s = h.Beside(start) + (a ? -200 : 200);
                 Track t;
-                if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { Round(there - way - kPi) }, 170, false);
-                else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { Round(way - there) }, -170, false);
+                if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, 170, false);
+                else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, -170, false);
                 if (t == null) return why;
                 plan.Join(p, 38, "road", loop);
             }
             return plan;
         }
-
-        /// <summary>The same turn, but to the right by more than half a turn.</summary>
-        private static double Round(double turn) { turn = Track.Wrap(turn); return turn > 0 ? turn - 2 * kPi : turn; }
 
         private static Built Single(Site site, Func<string, double> k)
         {
@@ -145,7 +142,7 @@ namespace RampSolver
 
         private static Built Diverging(Site site, Func<string, double> k)
         {
-            var plan = Begin(site, "Diverging diamond", out var halves); double far = Math.Max(k("reach"), 420), j = k("road_distance"), q = k("cross_angle") * kPi / 360, a = 9; string why;
+            var plan = Begin(site, "Diverging diamond", out var halves); double far = Math.Max(k("reach"), 290), j = k("road_distance"), q = k("cross_angle") * kPi / 360, a = 9; string why;
             foreach (var h in halves)
             {
                 var from = h.road.Beside(h.road.first, a, out double h0); var to = h.road.Beside(h.road.Last, a, out double h1); V c0 = h.road.At(-j, out double g0), c1 = h.road.At(j, out double g1), mid = h.road.Beside(0, -a, out double gm);
@@ -157,7 +154,7 @@ namespace RampSolver
             plan.Join(halves[0].road.At(0, out _), 3000, "road 1", "road 2");
             foreach (var h in halves)
             {
-                double way = h.Heading, b = h.Beside(j), g = h.Along(b); double slant = 32 * kPi / 180; V r = h.Right, outer = h.road.At(-j - 55, out _), inner = h.road.At(-j + 40, out _); V u = V.Along(way);
+                double way = h.Heading, b = h.Beside(j); double slant = 32 * kPi / 180; V r = h.Right, outer = h.road.At(-j - 55, out _), inner = h.road.At(-j + 40, out _); V u = V.Along(way);
                 string or = h.Name("off right"), nr = h.Name("on right"), ol = h.Name("off left"), nl = h.Name("on left"); double l = 20; double n = way - kPi / 2;
                 var left = plan.Reach(ol, h.host, b - far, true, new[] { L(inner, n), L(h.road.Beside(-30, -a, out _), way) }, new[] { 200.0, 28 }, l, 0.5, out why); if (left == null) return why;
                 var onto = plan.Reach(nl, h.host, b + far, false, new[] { L(h.road.Beside(-30, a, out _), way + kPi), L(inner, n) }, new[] { 28.0, 200 }, l, 0.5, out why); if (onto == null) return why;

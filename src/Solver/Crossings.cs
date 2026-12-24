@@ -21,26 +21,30 @@ namespace RampSolver
             s_Swing = new Knob("swing", 0, 8, 45, "degrees that a flyover first turns away from the highway"),
             s_SwingR = new Knob("swing_radius", 140, 220, 360, "bend of that first turn"),
             s_Split = new Knob("split", 70, 110, 190, "from the exit to where a two-lane ramp splits"),
-            s_Share = new Knob("shared_exits", 0, 1, 1, "1: an outer ramp and a flyover share one two-lane exit, 0: each has its own");
+            s_Share = new Knob("shared_exits", 1, 1, 1, "1: an outer ramp and a flyover share one two-lane exit, 0: each has its own");
 
         public static IEnumerable<Recipe> All()
         {
-            yield return New("Cloverstack", "two loops and two flyovers", "LFLF", s_Loop, s_Stretch, s_Outer, s_Fly, s_Lead, s_Swing, s_SwingR, s_Split);
-            yield return New("Cloverstack, other corners", "two loops and two flyovers, with the loops in the other two corners", "FLFL", s_Loop, s_Stretch, s_Outer, s_Fly, s_Lead, s_Swing, s_SwingR, s_Split);
-            yield return New("Stack", "four flyovers", "FFFF", s_Outer, s_Fly, new Knob("flyover_lead", 20, 160, 320, s_Lead.about), s_Swing, s_SwingR, s_Split);
-            yield return New("Turbine", "four ramps that sweep around the middle, on few levels", "SSSS", s_Outer, new Knob("sweep_radius", 110, 170, 260, "bend around the middle"), new Knob("sweep_lead", 0, 60, 200, "straight before and after the sweep"),
-                new Knob("swing", 20, 42, 65, "degrees that a sweep first turns away from the highway"), new Knob("swing_radius", 140, 220, 360, s_SwingR.about), s_Split);
-            yield return New("Three flyovers and a loop", "for a corner with less room", "LFFF", s_Loop, s_Stretch, s_Outer, s_Fly, s_Lead, s_Swing, s_SwingR, s_Split);
-            var leaf = New("Cloverleaf", "four loops, traffic weaves between them", "LLLL", s_Loop, s_Stretch, s_Outer);
+            yield return New("Cloverstack", "two loops and two flyovers", new[] { "LFLF", "FLFL" }, s_Loop, s_Stretch, s_Outer, s_Fly, s_Lead, s_Swing, s_SwingR, s_Split, s_Share);
+            yield return New("Stack", "four flyovers", new[] { "FFFF" }, s_Outer, s_Fly, new Knob("flyover_lead", 20, 160, 320, s_Lead.about), s_Swing, s_SwingR, s_Split, s_Share);
+            yield return New("Turbine", "four ramps that sweep around the middle, on few levels", new[] { "SSSS" }, s_Outer, new Knob("sweep_radius", 110, 170, 260, "bend around the middle"), new Knob("sweep_lead", 0, 60, 200, "straight before and after the sweep"),
+                new Knob("swing", 20, 42, 65, "degrees that a sweep first turns away from the highway"), new Knob("swing_radius", 140, 220, 360, s_SwingR.about), s_Split, s_Share);
+            yield return New("Three flyovers and a loop", "for a corner with less room", new[] { "LFFF", "FLFF", "FFLF", "FFFL" }, s_Loop, s_Stretch, s_Outer, s_Fly, s_Lead, s_Swing, s_SwingR, s_Split, s_Share);
+            var leaf = New("Cloverleaf", "four loops, traffic weaves between them", new[] { "LLLL" }, s_Loop, s_Stretch, s_Outer);
             leaf.weaves = true;
             yield return leaf;
         }
 
-        private static Recipe New(string name, string about, string lefts, params Knob[] knobs) => new Recipe { name = name, about = about, joins = "cross", knobs = knobs, build = (s, k) => Build(name, s, k, lefts) };
+        /// <summary>lefts: for each left turn a Loop, a Flyover or a Sweep. Where there are several, they put the loops in different corners, and the search picks.</summary>
+        private static Recipe New(string name, string about, string[] lefts, params Knob[] knobs)
+        {
+            if (lefts.Length > 1) knobs = knobs.Concat(new[] { new Knob("corners", 0, 0, lefts.Length - 1, "which corners the loops are in, counted from 0") { whole = true } }).ToArray();
+            return new Recipe { name = name, about = about, joins = "cross", knobs = knobs, build = (s, k) => Build(name, s, k, lefts[lefts.Length > 1 ? (int)k("corners") : 0]) };
+        }
 
         internal static Built Build(string name, Site site, Func<string, double> k, string lefts)
         {
-            var plan = site.Begin(name); var l = plan.limits;
+            var plan = site.Begin(name);
             var b = site.b; double t = site.Angle;
             if (t > Math.PI) { b = Ends.Turned(b); t -= Math.PI; }
             Track[] A = site.Carriageways(site.a, plan, 0), B = site.Carriageways(b, plan, 1);

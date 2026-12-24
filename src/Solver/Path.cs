@@ -89,6 +89,7 @@ namespace RampSolver
         /// <summary>
         /// Lines from corner to corner with a bend at each corner: as wide as asked where there is room, tighter where there is not, and null with
         /// a reason where even least does not fit. through: a place and heading for each line; the first begins and the last ends there.
+        /// turns: below 0 for a bend that has to go to the right, above 0 to the left, also when that is the long way round.
         /// </summary>
         public static Track Corners(string name, IList<KeyValuePair<V, double>> through, IList<double> radius, double least, out string why, IList<double> turns = null)
         {
@@ -99,7 +100,8 @@ namespace RampSolver
             for (int i = 0; i < n; i++)
             {
                 double a = through[i].Value, b = through[i + 1].Value;
-                turn[i] = turns != null && turns[i] != 0 ? turns[i] : Track.Wrap(b - a);
+                turn[i] = Track.Wrap(b - a);
+                if (turns != null && turns[i] * turn[i] < 0) turn[i] += 2 * Math.PI * Math.Sign(turns[i]); // the long way round
                 V u = V.Along(a), v = V.Along(b); double x = u.Cross(v);
                 if (Math.Abs(x) < 0.01) { why = $"{name}: two of its lines run side by side"; return null; }
                 corner[i + 1] = through[i].Key + u * ((through[i + 1].Key - through[i].Key).Cross(v) / x);
@@ -117,7 +119,8 @@ namespace RampSolver
                     if (k <= 0) { why = FormattableString.Invariant($"{name}: {used - free[i]:0} m too little room between its ends"); return null; }
                     if (before > 0) r[i - 1] *= k; if (after > 0) r[i] *= k;
                 }
-            for (int i = 0; i < n; i++) if (Math.Abs(turn[i]) > 0.02 && r[i] < least) { why = FormattableString.Invariant($"{name}: a bend of {r[i]:0} m, and {least:0} m is the least"); return null; }
+            // Only a bend that was asked for as a tight one, like the corner at a junction, may be one.
+            for (int i = 0; i < n; i++) if (Math.Abs(turn[i]) > 0.02 && r[i] < (radius[i] >= 100 ? Math.Max(least, 50) : least)) { why = FormattableString.Invariant($"{name}: a bend of {r[i]:0} m, and {least:0} m is the least"); return null; }
             var parts = new List<Part>(); double all = 0;
             for (int i = 0; i <= n; i++)
             {

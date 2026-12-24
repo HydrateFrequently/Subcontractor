@@ -130,15 +130,25 @@ namespace RampSolver
         public Track Reach(string name, Track host, double s, bool leaves, IList<KeyValuePair<V, double>> by, IList<double> radius, double least, double rank, out string why, Side side = Side.Right, IList<double> turns = null, double slide = 240, bool both = true)
         {
             why = null; string first = null;
-            for (double off = 0; off <= Math.Abs(slide); off += 12)
-                foreach (int way in off == 0 || !both ? new[] { Math.Sign(slide) } : new[] { 1, -1 })
-                {
-                    var l = new List<KeyValuePair<V, double>>(by); V p; double h, at = s + off * way;
-                    if (leaves) { Start(host, at, side, out p, out h); l.Insert(0, new KeyValuePair<V, double>(p, h)); } else { Stop(host, at, side, out p, out h); l.Add(new KeyValuePair<V, double>(p, h)); }
-                    var t = Path.Corners(name, l, radius, least, out why, turns);
-                    if (t != null) return leaves ? Placed(t, host, at, null, 0, rank, side, Side.Right) : Placed(t, null, 0, host, at, rank, Side.Right, side);
-                    first = first ?? why;
-                }
+            // Where the highway and the first line run nearly side by side a single bend cannot join them: then over a slanted line between the two.
+            foreach (double slant in turns == null ? new[] { 0.0, 8, 16, 26 } : new[] { 0.0 })
+                for (double off = 0; off <= Math.Abs(slide); off += slant > 0 ? 24 : 12)
+                    foreach (int way in off == 0 || !both ? new[] { Math.Sign(slide) } : new[] { 1, -1 })
+                    {
+                        var l = new List<KeyValuePair<V, double>>(by); var r = new List<double>(radius); V p; double h, at = s + off * way;
+                        if (leaves) Start(host, at, side, out p, out h); else Stop(host, at, side, out p, out h);
+                        int end = leaves ? 0 : l.Count - 1;
+                        if (slant > 0)
+                        {
+                            var to = leaves ? l[end].Key - p : p - l[end].Key; double chord = Math.Atan2(to.z, to.x), off0 = Track.Wrap(chord - h);
+                            if (Math.Abs(off0) > 1) continue;
+                            l.Insert(leaves ? 0 : l.Count, new KeyValuePair<V, double>((l[end].Key + p) * 0.5, chord + Math.Sign(off0) * slant * Math.PI / 180)); r.Insert(leaves ? 0 : r.Count, 160);
+                        }
+                        l.Insert(leaves ? 0 : l.Count, new KeyValuePair<V, double>(p, h));
+                        var t = Path.Corners(name, l, r, least, out why, turns);
+                        if (t != null) return leaves ? Placed(t, host, at, null, 0, rank, side, Side.Right) : Placed(t, null, 0, host, at, rank, Side.Right, side);
+                        first = first ?? why;
+                    }
             why = first;
             return null;
         }

@@ -178,13 +178,45 @@ namespace RampSolver
                 }
                 t.y = y;
             }
-            foreach (var m in plan.meetings)
+            // Where roads are one surface, the one that carries on leads: a highway before a ramp, and a ramp that others fork from before those.
+            // What that moves the other one by fades out along it, so that it gets no step where they part.
+            var same = plan.meetings.Where(m => m.same && m.a.kind != Kind.Fixed && m.b.kind != Kind.Fixed).ToList();
+            foreach (var t in plan.tracks.OrderBy(t => Depth(plan, t, 0)))
             {
-                if (!m.same || m.a.kind == Kind.Fixed || m.b.kind == Kind.Fixed) continue;
-                // The one that carries on leads: a highway before a ramp, and a ramp that others fork from before those.
-                bool a = plan.Leads(m.a, m.b); Track lead = a ? m.a : m.b, other = a ? m.b : m.a; int[] il = a ? m.ia : m.ib, io = a ? m.ib : m.ia;
-                for (int k = 0; k < io.Length; k++) other.y[io[k]] = lead.y[il[k]];
+                if (t.kind == Kind.Fixed) continue;
+                var by = new double[t.Count]; var set = new bool[t.Count]; bool any = false;
+                foreach (var m in same)
+                {
+                    if (m.a != t && m.b != t) continue;
+                    Track lead = m.a == t ? m.b : m.a; if (plan.Leads(t, lead)) continue;
+                    int[] il = m.a == t ? m.ib : m.ia, io = m.a == t ? m.ia : m.ib; int from = Math.Max(0, il.Min() - 2), to = Math.Min(lead.Count - 1, il.Max() + 2);
+                    for (int i = io.Min(), e = io.Max(); i <= e; i++)
+                    {
+                        if (set[i]) continue;
+                        int n = from; for (int k = from; k <= to; k++) if ((lead.p[k] - t.p[i]).Length < (lead.p[n] - t.p[i]).Length) n = k;
+                        by[i] = lead.Height(lead.Station(n) + (t.p[i] - lead.p[n]).Dot(V.Along(lead.heading[n]))) - t.y[i]; set[i] = any = true;
+                    }
+                }
+                if (!any) continue;
+                var last = new int[t.Count]; for (int i = 0, l = -1; i < t.Count; i++) { if (set[i]) l = i; last[i] = l; }
+                for (int i = t.Count - 1, next = -1; i >= 0; i--)
+                {
+                    if (set[i]) { next = i; continue; }
+                    double before = last[i] < 0 ? 0 : by[last[i]] * Math.Max(0, 1 - (i - last[i]) * t.step / kFade), after = next < 0 ? 0 : by[next] * Math.Max(0, 1 - (next - i) * t.step / kFade);
+                    t.y[i] += last[i] >= 0 && next >= 0 && (next - last[i]) * t.step < kFade ? by[last[i]] + (by[next] - by[last[i]]) * (i - last[i]) / (next - last[i]) : before + after;
+                }
+                for (int i = 0; i < t.Count; i++) if (set[i]) t.y[i] += by[i];
             }
+        }
+
+        private const double kFade = 80;
+
+        /// <summary>Highways first, then normal roads, then ramps, and those that fork from another ramp after it.</summary>
+        private static int Depth(Plan plan, Track t, int deep)
+        {
+            if (t.kind == Kind.Main) return 0; if (t.kind == Kind.Road) return 1; int r = 2;
+            if (deep < 5) foreach (var m in plan.mouths) if (m.ramp == t && m.side != Side.On && m.host.kind == Kind.Ramp) r = Math.Max(r, 1 + Depth(plan, m.host, deep + 1));
+            return r;
         }
     }
 }

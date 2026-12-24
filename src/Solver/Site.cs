@@ -21,6 +21,8 @@ namespace RampSolver
     {
         public string name, about;
         public double from, to, usual;
+        /// <summary>Only whole numbers: a choice, not a size.</summary>
+        public bool whole;
         public Knob(string name, double from, double usual, double to, string about) { this.name = name; this.from = from; this.usual = usual; this.to = to; this.about = about; }
     }
 

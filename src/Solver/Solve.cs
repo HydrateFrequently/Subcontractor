@@ -28,12 +28,14 @@ namespace RampSolver
             angle %= 180;
             if (angle < recipe.least - 0.01 || angle > recipe.most + 0.01) { r.refused[FormattableString.Invariant($"{recipe.name} takes angles from {recipe.least:0} to {recipe.most:0} degrees, and this is {angle:0}")] = 1; return r; }
             var random = new Random(site.seed); double[] best = null; double least = 1e9; var first = new Dictionary<string, string>();
-            var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) : k).ToArray();
+            var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) { whole = k.whole } : k).ToArray();
             for (int n = 0; n < site.tries; n++)
             {
                 // First the usual values, then anywhere, and in the end closer and closer around the best so far.
                 double near = best == null ? 1 : n < site.tries / 3 ? 1 : 0.35 * (1 - (double)n / site.tries) + 0.03;
                 var at = knobs.Select((k, i) => n == 0 ? k.usual : near >= 1 ? k.from + random.NextDouble() * (k.to - k.from) : Math.Max(k.from, Math.Min(k.to, best[i] + (random.NextDouble() - 0.5) * 2 * near * (k.to - k.from)))).ToArray();
+                // A choice is made anew while anything goes, and stays with the best after that.
+                for (int i = 0; i < at.Length; i++) if (knobs[i].whole) at[i] = near >= 1 ? knobs[i].from + n % (int)(knobs[i].to - knobs[i].from + 1) : best[i];
                 Func<string, double> Get = name => at[Array.FindIndex(knobs, k => k.name == name)];
                 r.tried++;
                 var b = recipe.build(site, Get); string why = b.why ?? Judge(site, recipe, b.plan, best == null && n % 4 == 0 ? 1 : 0);
@@ -52,6 +54,7 @@ namespace RampSolver
         {
             double bends = 0, length = 0;
             foreach (var t in p.Ramps) { bends += t.rough; length += t.Length; }
+            foreach (var m in p.mouths) if (m.side != Side.On && (m.station < m.host.first - 1 || m.station > m.host.Last + 1)) return $"{m.ramp.name} would need {m.host.name} to be longer";
             if (!recipe.weaves) { string w = Weaves(p); if (w != null) return w; }
             string why = Levels.Solve(p, flips); if (why != null) return why;
             why = Spans(p); if (why != null) return why;
