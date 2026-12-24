@@ -241,12 +241,16 @@ namespace CityMcp
                 Crossing c;
                 if (!met.TryGetValue(m.road, out c) || spare < c.spare) met[m.road] = new Crossing { road = m.road, at = m.at.xz, over = over, spare = spare };
             }
-            if (land.houses.Count > 0) for (float s = 0f; s <= route.Length; s += 5f)
+            // Only the buildings in the cells round each place, in the order of the list: the same answer as looking at every building.
+            var cells = land.houses.Count > 0 ? HouseCells.Of(land.houses) : null; var close = new List<int>();
+            if (cells != null) for (float s = 0f; s <= route.Length; s += 5f)
             {
                 var p = route.At(s, out float2 _);
                 float h = plan.At(s);
-                foreach (var b in land.houses)
+                cells.Near(p, a.reach + 1f, close);
+                foreach (int index in close)
                 {
+                    var b = land.houses[index];
                     if (hit.Contains(b)) continue;
                     float2 v = p - b.at;
                     float2 local = math.abs(new float2(math.dot(v, Layout.Right(b.front)), math.dot(v, b.front)));
@@ -259,6 +263,47 @@ namespace CityMcp
             plan.crossings = met.Values.ToList();
             plan.gone = hit.ToList();
             return plan;
+        }
+
+        /// <summary>
+        /// The buildings of a list by the 128 m cells that they reach into, so that a place is compared with the few near it and not with all of a
+        /// city. Kept with the list for as long as that lives; a list that has grown is sorted again.
+        /// </summary>
+        internal sealed class HouseCells
+        {
+            private const float kCell = 128f;
+            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<House>, HouseCells> s_All = new System.Runtime.CompilerServices.ConditionalWeakTable<List<House>, HouseCells>();
+            private Dictionary<long, List<int>> m_Cells; private int m_Count = -1;
+            private static long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
+
+            public static HouseCells Of(List<House> houses)
+            {
+                var c = s_All.GetValue(houses, _ => new HouseCells());
+                lock (c)
+                {
+                    if (c.m_Count == houses.Count) return c;
+                    var cells = new Dictionary<long, List<int>>();
+                    for (int i = 0; i < houses.Count; i++)
+                    {
+                        var b = houses[i]; float r = math.length(b.half) + 0.5f;
+                        int2 lo = (int2)math.floor((b.at - r) / kCell), hi = (int2)math.floor((b.at + r) / kCell);
+                        for (int y = lo.y; y <= hi.y; y++) for (int x = lo.x; x <= hi.x; x++) { List<int> l; if (!cells.TryGetValue(Key(x, y), out l)) cells[Key(x, y)] = l = new List<int>(); l.Add(i); }
+                    }
+                    c.m_Cells = cells; c.m_Count = houses.Count;
+                    return c;
+                }
+            }
+
+            /// <summary>Into "into": the numbers of all buildings that can lie within reach of p, each once, lowest first. More than those may be in it.</summary>
+            public void Near(float2 p, float reach, List<int> into)
+            {
+                into.Clear(); var cells = m_Cells;
+                int2 lo = (int2)math.floor((p - reach) / kCell), hi = (int2)math.floor((p + reach) / kCell); bool several = false;
+                for (int y = lo.y; y <= hi.y; y++) for (int x = lo.x; x <= hi.x; x++) { List<int> l; if (!cells.TryGetValue(Key(x, y), out l)) continue; if (into.Count > 0) several = true; into.AddRange(l); }
+                if (!several) return;
+                into.Sort(); int n = 0; for (int i = 0; i < into.Count; i++) if (i == 0 || into[i] != into[i - 1]) into[n++] = into[i];
+                into.RemoveRange(n, into.Count - n);
+            }
         }
 
         /// <summary>A place where the road meets water or another road. most: how high it may be to go under it, or MaxValue.</summary>

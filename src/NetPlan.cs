@@ -145,6 +145,8 @@ namespace CityMcp
             internal readonly Dictionary<string, Stretch> known = new Dictionary<string, Stretch>();
             internal List<Chain> chains = new List<Chain>();
             internal readonly HashSet<string> bad = new HashSet<string>();
+            /// <summary>What the search over the land found, by its question: the land does not change while a plan lives.</summary>
+            internal readonly Dictionary<string, List<Layout.Route>> found = new Dictionary<string, List<Layout.Route>>();
             public readonly List<string> left = new List<string>();
             public string log = "";
         }
@@ -457,8 +459,9 @@ namespace CityMcp
         {
             float2 lo = o.at, hi = o.at; foreach (var r in o.roads) { var b = MathUtils.Bounds(r.curve.xz); lo = math.min(lo, b.min); hi = math.max(hi, b.max); }
             var near = net.land.roads.Where(r => { var b = MathUtils.Bounds(r.curve.xz); return math.all(b.max >= lo - 20f) && math.all(b.min <= hi + 20f); }).ToList();
-            var houses = net.land.houses.Where(h => math.all(h.at >= lo - 60f) && math.all(h.at <= hi + 60f)).ToList();
-            if (near.Count == 0 && houses.Count == 0) return null;
+            // The buildings by cell (Fit.HouseCells): the same ones in the same order as a look at every building of the city.
+            var cells = net.land.houses.Count > 0 ? Fit.HouseCells.Of(net.land.houses) : null; var close = new List<int>();
+            if (near.Count == 0 && cells == null) return null;
             foreach (var r in o.roads)
             {
                 int k = math.max(2, (int)math.ceil(MathUtils.Length(r.curve.xz) / 8f));
@@ -466,8 +469,10 @@ namespace CityMcp
                 {
                     var p = MathUtils.Position(r.curve, i / (float)k);
                     foreach (var x in near) { float t; if (MathUtils.Distance(x.curve.xz, p.xz, out t) < (r.width + x.width) / 2f && math.abs(MathUtils.Position(x.curve, t).y - p.y) < 7f) return $"{x.name} {x.id} at {p.x:0},{p.z:0} is in the way"; }
-                    foreach (var h in houses)
+                    if (cells != null) cells.Near(p.xz, r.width / 2f + 1f, close);
+                    foreach (int index in close)
                     {
+                        var h = net.land.houses[index]; if (!(math.all(h.at >= lo - 60f) && math.all(h.at <= hi + 60f))) continue;
                         var v = p.xz - h.at; var local = math.abs(new float2(math.dot(v, Layout.Right(h.front)), math.dot(v, h.front)));
                         if (math.length(math.max(0f, local - h.half)) > r.width / 2f + 1f || p.y + r.body.min > h.top + 1f) continue;
                         if (h.placed) return $"{h.name} {h.id} at {h.at.x:0},{h.at.y:0} is in the way";
@@ -640,7 +645,10 @@ namespace CityMcp
                 var q = new RouteSearch.Ask { from = a.at, to = b.at, dirFrom = a.dir, dirTo = b.dir == null ? (float2?)null : -b.dir.Value, radius = ask.floor, slope = ask.slope, compact = ask.compact };
                 var points = Via(s, a, b); if (points.Count > 0) q.via = points.Select(v => new RouteSearch.Area { at = v, reach = 120f }).ToList();
                 q.avoid = net.nodes.Where(n => n.chosen != null && n != s.a && n != s.b).Select(n => new RouteSearch.Area { at = n.chosen.at, reach = n.chosen.design.size * 0.55f }).Where(v => math.distance(v.at, a.at) > v.reach + 60f && math.distance(v.at, b.at) > v.reach + 60f).ToList();
-                string no; foreach (var r in RouteSearch.Several(net.map, q, 2, out no)) { var x = ask.Copy(); x.given = r; look(x); }
+                // The search is the slowest step, and from one try to the next most stretches ask it the same question again.
+                string asked = FormattableString.Invariant($"{q.from}|{q.to}|{q.dirFrom}|{q.dirTo}|{q.radius:R}|{q.slope:R}|") + string.Join(";", q.compact.Select(v => FormattableString.Invariant($"{v.at}{v.reach:R}{v.floor:R}"))) + "|" + (q.via == null ? "" : string.Join(";", q.via.Select(v => FormattableString.Invariant($"{v.at}{v.reach:R}")))) + "|" + string.Join(";", q.avoid.Select(v => FormattableString.Invariant($"{v.at}{v.reach:R}")));
+                List<Layout.Route> found; if (!net.found.TryGetValue(asked, out found)) { string no; net.found[asked] = found = RouteSearch.Several(net.map, q, 2, out no); }
+                foreach (var r in found) { var x = ask.Copy(); x.given = r; look(x); }
             }
             if (best != null) return best;
             foreach (var x in Fit.Others(land, ask, net.road.steepest, false, false))
