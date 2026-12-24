@@ -29,12 +29,46 @@ namespace CityMcp
         /// </summary>
         public static bool ZonedWrong(bool stands, bool touches, bool warned) => stands && (touches || warned);
 
-        /// <summary>The ids in an answer's "created" list.</summary>
         /// <summary>How far the calculator moved a ramp's joint along the highway, from its "change" ("the ramp joins the highway 200 m further along"), or 0.</summary>
         public static float Shift(string change)
         {
             var m = change == null ? null : System.Text.RegularExpressions.Regex.Match(change, @"the highway (\d+) m (further along|earlier)");
             return m == null || !m.Success ? 0f : float.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) * (m.Groups[2].Value == "earlier" ? -1f : 1f);
+        }
+
+        /// <summary>
+        /// A tool's answer in parts: its data, its words, and its picture when it has one. An answer with a picture has the picture first, and a hint
+        /// from the guides can follow the data, so the data is the first part that is an object in JSON.
+        /// </summary>
+        public static (JObject data, string text, byte[] picture) Answer(JObject answer)
+        {
+            JObject data = null; string text = null, said = null; byte[] picture = null;
+            foreach (var c in answer?["content"] as JArray ?? new JArray())
+            {
+                if (picture == null && (string)c["type"] == "image") try { picture = Convert.FromBase64String((string)c["data"] ?? ""); } catch (FormatException) { }
+                string t = (string)c["text"];
+                if (t == null) continue;
+                text = text ?? t;
+                if (data == null && t.TrimStart().StartsWith("{")) try { data = JObject.Parse(t); said = t; } catch (JsonException) { }
+            }
+            return (data, said ?? text, picture);
+        }
+
+        /// <summary>
+        /// For the change of slope at the nodes: the most that one node may have, in percent points. A crest needs 30 m of length for each percent
+        /// (the UK's value for 85 km/h one step below the desirable one), and a node stands for half the pieces at both its sides.
+        /// </summary>
+        public static double Crest(double before, double after) => Math.Max(1.0, (before + after) / 2.0 / 30.0) + 0.5;
+
+        /// <summary>The targets of the design for a network that an agent builds. For information: missing one is not a failure.</summary>
+        public static string Targets(double seconds, long tokens, int turns, int refused)
+        {
+            var bad = new List<string>();
+            if (seconds >= 210) bad.Add(FormattableString.Invariant($"{seconds:0} s, target under 210"));
+            if (tokens >= 10000) bad.Add(FormattableString.Invariant($"{tokens:N0} output tokens, target under 10,000"));
+            if (turns > 10) bad.Add(FormattableString.Invariant($"{turns} turns, target 7 to 10"));
+            if (refused > 2) bad.Add(FormattableString.Invariant($"{refused} refused calls, target 2 or fewer"));
+            return bad.Count == 0 ? "every target is met" : "not met yet: " + string.Join("; ", bad);
         }
 
         /// <summary>steepest_ramp_percent of a place_interchange answer, or null.</summary>
@@ -51,6 +85,7 @@ namespace CityMcp
             catch (Newtonsoft.Json.JsonException) { return null; }
         }
 
+        /// <summary>The ids in an answer's "created" list.</summary>
         public static IEnumerable<string> Made(JObject answer)
         {
             var found = new List<string>();

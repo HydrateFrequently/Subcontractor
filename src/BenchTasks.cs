@@ -346,6 +346,7 @@ namespace CityMcp
         {
             /// <summary>ok: it answered with data, and did not refuse. Ok: and it says that it worked.</summary>
             public bool ok; public JObject data; public string text;
+            public byte[] picture;
             /// <summary>How long the call took, waits for pending work included.</summary>
             public long ms;
             public bool Ok => ok && (bool?)data["ok"] != false;
@@ -369,8 +370,8 @@ namespace CityMcp
                 for (; ; )
                 {
                     var r = Mcp.Run(name, a, stop.Token, () => false, who);
-                    var said = new Said { ok = r["isError"] == null, text = (string)r["content"]?[0]?["text"] };
-                    if (said.ok) try { said.data = Json.Parse(said.text); } catch (JsonException) { said.ok = false; }
+                    var parts = BenchReport.Answer(r);
+                    var said = new Said { ok = r["isError"] == null && parts.data != null, text = parts.text, data = parts.data, picture = parts.picture };
                     if (said.ok && (bool?)said.data["pending"] == true) { name = "wait_for_work"; a = new JObject { ["work_id"] = said.data["work_id"] }; continue; }
                     said.ms = watch.ElapsedMilliseconds;
                     m_Part.calls++;

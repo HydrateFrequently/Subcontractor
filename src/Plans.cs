@@ -194,7 +194,7 @@ namespace CityMcp
         public static Func<string> OfficeWhy = () => "";
 
         /// <summary>Tools that a helper gets. The planner's tool propose_plan and undo are not among them.</summary>
-        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway", "road_calculator",
+        public static readonly HashSet<string> HelperTools = new HashSet<string> { "get_city", "get_selection", "get_entity", "query_area", "get_terrain", "map_image", "check_traffic", "search_prefabs", "build_road", "build_grid", "build_shape", "place_interchange", "build_highway", "road_calculator",
             "place_building", "add_upgrade", "set_zoning", "set_road_service", "replace_road", "bulldoze", "do_steps", "wait_for_work", "find_problems", "get_lanes" };
 
         // ---- who may take part ----

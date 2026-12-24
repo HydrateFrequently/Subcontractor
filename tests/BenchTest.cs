@@ -71,6 +71,11 @@ static class BenchTest
         Ok("the calculator's move of a joint is read: further along, earlier, none", BenchReport.Shift("the ramp joins the highway 200 m further along") == 200f && BenchReport.Shift("the ramp leaves the highway 40 m earlier") == -40f && BenchReport.Shift(null) == 0f && BenchReport.Shift("by way of 1,2") == 0f);
         Func<string, JObject> answer = txt => new JObject { ["content"] = new JArray { new JObject { ["type"] = "text", ["text"] = txt } } };
         Ok("an interchange's own steepest ramp is read from its answer, not from a preview", BenchReport.Steepest(answer("{\"ok\":true,\"steepest_ramp_percent\":10.2}")) == 10.2 && BenchReport.Steepest(answer("{\"ok\":true,\"dry_run\":true,\"steepest_ramp_percent\":7}")) == null && BenchReport.Steepest(answer("not json")) == null);
+        var pic = BenchReport.Answer(JObject.Parse("{\"content\":[{\"type\":\"image\",\"data\":\"AQI=\"},{\"type\":\"text\",\"text\":\"The plan is drawn\"},{\"type\":\"text\",\"text\":\"{\\\"number\\\":7}\"},{\"type\":\"text\",\"text\":\"{\\\"number\\\":8}\"}]}"));
+        Ok("an answer with a picture: picture, data and words", (int)pic.data["number"] == 7 && pic.picture.Length == 2 && pic.text == "{\"number\":7}");
+        var err = BenchReport.Answer(answer("Nothing was built.")); Ok("  a refusal in words has no data", err.data == null && err.text == "Nothing was built." && err.picture == null && BenchReport.Answer(new JObject()).data == null);
+        Ok("the network's targets", BenchReport.Targets(200, 9000, 9, 2) == "every target is met" && BenchReport.Targets(300, 12000, 11, 3).Contains("300 s") && BenchReport.Targets(300, 12000, 11, 3).Contains("12,000"), BenchReport.Targets(300, 12000, 11, 3));
+        Ok("change of slope at a node: 80 m pieces may have about 3 points, short ones at least 1.5", Math.Abs(BenchReport.Crest(80, 80) - 3.17) < 0.01 && BenchReport.Crest(10, 10) == 1.5);
         return bad == 0 ? 0 : 1;
     }
 }
