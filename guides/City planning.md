@@ -11,9 +11,15 @@ Use this when the player leaves a choice open. What the player says, and their o
 - Grades: highways up to about 4%, ramps and arterials 5 to 6%, local streets 10%.
 
 ## Highways and interchanges
-On an existing highway, use place_interchange first: it picks a type that fits and avoids weaving where it can. Search the ready-made ones yourself (search_prefabs, category stamp) only where there is no highway yet. Plan one by hand only when neither finds one.
+A network, or any highway with a junction on it, goes through build_network in one call: name the places, say which joins which, and look at its picture. It chooses the interchanges and works out bends, heights and ramps.
+When you build piece by piece instead, keep this order, because a road between two ends that both stand already often fits nowhere:
+1. The through highway first (build_highway), with interchanges_at for every junction that comes on it.
+2. Then the interchanges on it (place_interchange), which picks a type that fits and avoids weaving where it can.
+3. Then the next highway, from an interchange's open ends outward to a place that is still free, and its own interchanges after that.
+- Never join two interchanges that both stand already and are less than about 1.2 km apart: put the second one on the highway after it is built.
+- Highways bend at 350 m or more on open stretches, and down to about 250 m close to an interchange.
 - Leave room between interchanges: about 500 m from an on-ramp to the next off-ramp, never less than 250 m.
-- Ready-made interchanges can be big: the game's stack is about 1250 m across. Where there is no highway yet, place them first, then run the highways from their open ends.
+- Ready-made interchanges can be big: the game's stack is about 1250 m across.
 - Ramps that cross each other do so on a bridge, never at a shared node.
 - A bridge needs its deck 9 to 10 m above the road below, measured where they cross and counted from that road, which may be raised itself. The game refuses about 8 m with NotEnoughClearance. Climbing 10 m at 5% takes 200 m, so start early. After a refusal, raise the crossing point by 2 m or more instead of trying small steps.
 - A ramp that you build by hand gets its own lane: make the highway one lane wider for a segment or two, and let the ramp leave or join where it goes back to one lane less.

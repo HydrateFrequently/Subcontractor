@@ -17,18 +17,22 @@ namespace CityMcp
         public bool writes;
         /// <summary>When it takes long, it goes on after the answer. See Jobs.</summary>
         public bool queued;
+        /// <summary>It works for a minute or so by itself: the call stays open much longer before it answers pending, and tells the client how far it is (Work.Progress).</summary>
+        public bool blocking;
         public Func<JObject, Task<object>> run;
         /// <summary>The same without its own undo step, for do_steps, which makes one for all its steps. Null: not allowed there.</summary>
         public Func<JObject, Task<object>> step;
     }
 
-    /// <summary>MCP over streamable HTTP, JSON responses only.</summary>
+    /// <summary>MCP over streamable HTTP. Answers are plain JSON; only a blocking tool whose caller asked for progress answers as a stream of events.</summary>
     public static class Mcp
     {
         private static readonly string[] Versions = { "2025-11-25", "2025-06-18", "2025-03-26" };
         internal static Tool Find(string name) => s_Tools.TryGetValue(name ?? "", out var t) ? t : null;
 
-        private static readonly Dictionary<string, Tool> s_Tools = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToDictionary(t => t.name);
+        /// <summary>In one order for the whole session: another order would make the agent's service read all of them again at full price.</summary>
+        private static readonly Tool[] s_List = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToArray();
+        private static readonly Dictionary<string, Tool> s_Tools = s_List.ToDictionary(t => t.name);
 
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
         public static Action<string, JObject, JObject, long, string> Called; // tool, args, answer, ms, the job of a split build or null
@@ -44,9 +48,9 @@ namespace CityMcp
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. \"Point A 120, -340\" in a prompt is a spot the player clicked: x, z. " +
             "Entity ids look like \"123:4\" and can go stale after building: query again. " +
             "Look at the area with query_area first. Find names of things to build with search_prefabs, once per kind of thing, and keep them. " +
-            "An interchange on an existing highway: one call of place_interchange, not worked out by hand. " +
-            "Highways and ramps: ask road_calculator whether a road fits, also where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " +
-            "For a suburb, a district or other big build with several purposes over hundreds of metres, and for highway work with more than one interchange or stretch, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
+            "A highway network or any highway with a junction: survey_site when places are unclear, then one build_network with named places and which joins which; look at its picture, then build by its number. Never work out bends, heights or ramp places; no propose_plan for highway-only work. " +
+            "One highway or ramp: build_highway builds the nearest line that fits. One interchange on an existing highway: place_interchange. " +
+            "For a suburb, a district or other big build with several purposes over hundreds of metres, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
             "Each build checks itself (a road that fails half way is removed) and one undo_last takes back the whole call. When the player wants something undone, use that, not demolition. Use dry_run only for a price the player asks about, to compare interchange types, or before what undo cannot bring back, such as terraforming. Undo cannot bring back demolished roads either: before you bulldoze roads older than your work, ask the player, unless their message asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step rereads the whole chat, so do much per step: make independent look-ups together, give get_entity several ids, build several roads or buildings in one call with more, or roads, zoning and buildings with do_steps. " +
             "A failed build returns the game's own error names. In a list of ids, the ones that worked stay. One zone cell is 8 m. Building costs the city money. " +
@@ -59,7 +63,7 @@ namespace CityMcp
 
         public static bool Supports(string version) => Versions.Contains(version);
 
-        public static string Handle(string body, CancellationToken work, Func<bool> gone, bool chat = false)
+        public static string Handle(string body, CancellationToken work, Func<bool> gone, bool chat = false, Action<string> tell = null)
         {
             var req = Json.Parse(body);
             var id = req["id"];
@@ -85,7 +89,7 @@ namespace CityMcp
                 case "tools/list":
                     return Ok(id, new JObject
                     {
-                        ["tools"] = new JArray(s_Tools.Values.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (t.name != "get_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
+                        ["tools"] = new JArray(s_List.Where(t => (t.name != "propose_plan" || chat && Plans.Offered) && (t.name != "get_plan" || chat && Plans.Available) && (!Plans.IsHelper(who) || Plans.HelperTools.Contains(t.name))).Select(t => new JObject
                         {
                             ["name"] = t.name,
                             ["description"] = t.description,
@@ -97,23 +101,31 @@ namespace CityMcp
                     });
                 case "tools/call":
                     if (!s_Tools.ContainsKey(Json.Str(p["name"]) ?? "")) return Err(id, -32602, "unknown tool");
-                    return Ok(id, Run(Json.Str(p["name"]), p["arguments"] as JObject ?? new JObject(), work, gone, who));
+                    return Ok(id, Run(Json.Str(p["name"]), p["arguments"] as JObject ?? new JObject(), work, gone, who, Notes((p["_meta"] as JObject)?["progressToken"], tell)));
                 default: return Err(id, -32601, "method not found");
             }
         }
 
+        /// <summary>Turns a text into the progress message of this call, or null when the client gave no token for it or cannot get messages before the answer.</summary>
+        private static Action<string> Notes(JToken token, Action<string> tell)
+        {
+            if (tell == null || token == null || token.Type != JTokenType.String && token.Type != JTokenType.Integer) return null;
+            int n = 0; // the protocol wants a number that only grows
+            return text => tell(new JObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/progress", ["params"] = new JObject { ["progressToken"] = token, ["progress"] = ++n, ["message"] = text } }.ToString(Formatting.None));
+        }
+
         /// <summary>Name and description of each tool, for the player to read.</summary>
-        internal static IEnumerable<KeyValuePair<string, string>> Described() => s_Tools.Values.Select(t => new KeyValuePair<string, string>(t.name, t.description));
+        internal static IEnumerable<KeyValuePair<string, string>> Described() => s_List.Select(t => new KeyValuePair<string, string>(t.name, t.description));
 
         /// <summary>The tools in the form of the Claude API.</summary>
-        internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
+        internal static JArray ApiTools() => new JArray(s_List.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
 
         /// <summary>Runs a tool by name and reports it to the job log.</summary>
-        internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null)
+        internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null, Action<string> notes = null)
         {
             if (!s_Tools.TryGetValue(name, out var tool)) return new JObject { ["content"] = new JArray(Text("unknown tool")), ["isError"] = true };
             var age = System.Diagnostics.Stopwatch.StartNew();
-            var answer = Call(tool, args, work, gone, who);
+            var answer = Call(tool, args, work, gone, who, notes);
             Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds, who?.job);
             bool dry = args["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"];
             if (answer["isError"] != null) Plans.Refusal(who, (string)answer["content"]?[0]?["text"]);
@@ -140,10 +152,11 @@ namespace CityMcp
         /// <summary>Also looks inside lists: a point with a misspelt elevation must not become a surface road.</summary>
         private static void Fits(string name, JObject p, JToken v)
         {
-            string type = Json.Str(p["type"]);
+            // Several types: a place can be [x,z] or a name.
+            var types = p["type"] is JArray some ? some.Select(x => Json.Str(x)).ToArray() : new[] { Json.Str(p["type"]) };
             var t = v.Type;
-            bool fits = (type == "boolean" ? t == JTokenType.Boolean : type == "array" ? t == JTokenType.Array : type == "object" ? t == JTokenType.Object : t != JTokenType.Array && t != JTokenType.Object && t != JTokenType.Boolean && t != JTokenType.Null);
-            if (!fits) throw new ToolError($"\"{name}\" must be {(type == "boolean" ? "true or false" : type == "array" ? "a list" : type == "object" ? "an object" : "a " + type)}. Nothing was done.");
+            Func<string, bool> fits = type => type == "boolean" ? t == JTokenType.Boolean : type == "array" ? t == JTokenType.Array : type == "object" ? t == JTokenType.Object : t != JTokenType.Array && t != JTokenType.Object && t != JTokenType.Boolean && t != JTokenType.Null;
+            if (!types.Any(fits)) throw new ToolError($"\"{name}\" must be {string.Join(" or ", types.Select(type => type == "boolean" ? "true or false" : type == "array" ? "a list" : type == "object" ? "an object" : "a " + type))}. Nothing was done.");
             if (v is JArray list && p["items"] is JObject item) foreach (var x in list) Fits("an item of " + name, item, x);
             if (v is JObject o && p["properties"] is JObject known)
                 foreach (var x in o.Properties())
@@ -154,28 +167,37 @@ namespace CityMcp
         }
 
         /// <summary>Runs a tool. It is cancelled by Stop and Disconnect, and when the caller has closed the connection.</summary>
-        private static JObject Call(Tool tool, JObject args, CancellationToken work, Func<bool> gone, Caller who)
+        private static JObject Call(Tool tool, JObject args, CancellationToken work, Func<bool> gone, Caller who, Action<string> notes)
         {
             var job = Plans.Find(who);
             var cancel = job != null ? CancellationTokenSource.CreateLinkedTokenSource(work, job.Token) : CancellationTokenSource.CreateLinkedTokenSource(work);
             bool kept = false;
+            var tell = tool.blocking ? new Work.Teller { heard = Chat.Doing } : null;
+            // The app of the chat, an API key in the game and a client that gets progress all wait as long as it takes. Of others nobody knows.
+            int longest = who == null || who.bench || notes != null || who.chat && Agents.Kind == "app" && !Agents.Codex ? Jobs.Long : Math.Min(Jobs.Long, Jobs.Safe);
             try
             {
                 Work.Token = cancel.Token;
                 Work.Here = job; // the job's area, cost and undo follow this call, also into its main-thread work
+                Work.Tell = tell;
                 Work.Check();
                 Known(tool, args);
                 string refused = who?.bench == true ? null : Reserved != null && tool.writes ? Reserved : Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
                 if (refused != null) throw new ToolError(refused);
                 refused = Plans.Refuse(tool.name, tool.writes, args, who);
                 if (refused != null) throw new ToolError(refused);
-                var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone) : tool.run(args);
-                var age = System.Diagnostics.Stopwatch.StartNew();
+                var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone, longest) : tool.run(args);
+                if (tell != null) task.ContinueWith(t => Chat.Doing(null), TaskScheduler.Default);
+                var age = System.Diagnostics.Stopwatch.StartNew(); var idle = System.Diagnostics.Stopwatch.StartNew(); var quiet = System.Diagnostics.Stopwatch.StartNew();
+                string told = null;
+                if (tell != null) notes?.Invoke("started");
                 object result = null;
                 while (result == null && !((IAsyncResult)task).AsyncWaitHandle.WaitOne(250))
                 {
+                    if (string.IsNullOrEmpty(Work.Waiting)) idle.Restart(); // how long the player has been in the way: a blocking call says so after the usual time
+                    if (tell != null && notes != null && (tell.text != told || quiet.ElapsedMilliseconds > 10000)) { told = tell.text; notes(told ?? "working"); quiet.Restart(); }
                     if (gone()) cancel.Cancel();
-                    else if (tool.queued && age.ElapsedMilliseconds >= Jobs.Patience && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job)) != null)
+                    else if (tool.queued && ((tell == null ? age : idle).ElapsedMilliseconds >= Jobs.Patience || age.ElapsedMilliseconds >= longest) && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job, tell)) != null)
                     {
                         kept = true;
                         job?.Kept(task); // its area is checked when this work has finished
@@ -203,7 +225,7 @@ namespace CityMcp
                 if (guide != null) said.Add(Text(guide));
                 return new JObject { ["content"] = said, ["isError"] = true };
             }
-            finally { Work.Token = default; Work.Here = null; if (!kept) cancel.Dispose(); }
+            finally { Work.Token = default; Work.Here = null; Work.Tell = null; if (!kept) cancel.Dispose(); }
         }
 
         internal static readonly JsonSerializerSettings s_Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore, Converters = { new Short() } };

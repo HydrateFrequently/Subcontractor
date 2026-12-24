@@ -2,7 +2,7 @@
 
 Use this when the player leaves the choice open. Where it differs from the city planning guide, this file counts.
 
-On an existing highway, use place_interchange first and let it choose the type. Name a type there only when the player asks for one. The tables are for deciding what should meet where, and for interchanges that you build by hand.
+New highways with junctions go through build_network in one call, which also chooses the interchanges. On a highway that stands already, use place_interchange and let it choose the type. Name a type only when the player asks for one. The tables are for deciding what should meet where, and for interchanges that you build by hand.
 
 ## Rules
 - Avoid weaving. It happens when traffic joining a road and traffic leaving it must cross lanes over a short stretch, usually an on-ramp followed closely by an off-ramp. Prefer types without it.
@@ -41,7 +41,7 @@ Starting values. Give curves more room where there is space.
 
 | Speed | Used for | Smallest curve radius |
 |---|---|---|
-| 100 km/h | Highway | 600 m |
+| 100 km/h | Highway | 600 m, at least 350 m; about 250 m close to an interchange |
 | 80 km/h | Fast ramp | 350 m |
 | 60 km/h | Tight ramp | 190 m |
 | 50 km/h | Roomy loop | 135 m |
@@ -59,10 +59,10 @@ Give every ramp its own lane. Ready-made interchanges have their ramps already.
 - No very shallow angle between ramp and highway: the game draws such a join badly. Let the ramp turn away clearly, in a smooth curve. Only when a build's answer says anarchy is on may it join flatter; you cannot switch Anarchy on yourself.
 
 ## How to build one
-For when place_interchange finds nothing, or there is no highway yet.
+For when neither build_network nor place_interchange finds one that fits. The through highway is built before its interchange, never the other way round.
 1. Decide which roads meet and which turns are busy, then pick the type above.
 2. Look through the stamps (search_prefabs, category stamp) and compare sizes. The game has no ready-made turbine or diamond, only what the player downloaded. For two crossing highways without weaving it has just the stack, about 1250 m across. Take the smallest that suits the traffic and the highway's lanes.
 3. Check that the space is free and fairly flat, place it, and read its open ends before you connect anything.
-4. Line the roads up with the open ends so that they flow on without a kink.
+4. Run the other road from the interchange's open ends outward, so that it flows on without a kink.
 5. Build by hand only when no ready-made one fits.
 6. Check at the end: every ramp joined, each one running the right way, no weaving, no dead ends.

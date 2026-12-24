@@ -181,11 +181,35 @@ namespace CityMcp
                 CancellationToken life = default, work = default;
                 if (!open && !Pairing.Check(auth, out life, out work)) { Refuse(client, net, 401, "unauthorized"); return; }
                 h.TryGetValue("MCP-Protocol-Version", out var version);
-                Route(parts[0], path, version, Utf8.GetString(body), life, work, c.Gone, out int status, out string reply);
+                h.TryGetValue("Accept", out var accept);
+                var events = accept != null && accept.IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) >= 0 ? new Events(net) : null;
+                Route(parts[0], path, version, Utf8.GetString(body), life, work, c.Gone, events, out int status, out string reply);
+                // Once events have been sent the answer is the last of them, and the end of the connection ends the stream.
+                if (events != null && events.Open) { if (!life.IsCancellationRequested) events.Send(reply); return; }
                 // It may also have ended during the work or a long poll.
                 if (life.IsCancellationRequested) { Refuse(client, net, 401, "unauthorized"); return; }
                 Send(net, status, reply, keep);
                 if (!keep) return;
+            }
+        }
+
+        /// <summary>Messages before the answer of a long call, as server-sent events. Opens with the first one, so every other answer stays plain JSON.</summary>
+        private sealed class Events
+        {
+            private readonly Stream m_To;
+            private bool m_Broken;
+            public bool Open { get; private set; }
+            public Events(Stream to) { m_To = to; }
+
+            /// <summary>A client that has gone away is noticed by Conn.Gone, which ends its work.</summary>
+            public void Send(string json)
+            {
+                if (m_Broken || string.IsNullOrEmpty(json)) return;
+                string text = "event: message\ndata: " + json + "\n\n"; // the JSON is one line
+                if (!Open) text = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" + text;
+                Open = true;
+                var b = Utf8.GetBytes(text);
+                try { m_To.Write(b, 0, b.Length); } catch (IOException) { m_Broken = true; } catch (ObjectDisposedException) { m_Broken = true; }
             }
         }
 
@@ -215,7 +239,7 @@ namespace CityMcp
         private bool Local(Dictionary<string, string> h) =>
             !h.ContainsKey("Origin") && h.TryGetValue("Host", out var host) && (host == $"127.0.0.1:{m_Config.port}" || host == $"localhost:{m_Config.port}");
 
-        private void Route(string method, string path, string version, string body, CancellationToken life, CancellationToken work, Func<bool> gone, out int status, out string reply)
+        private void Route(string method, string path, string version, string body, CancellationToken life, CancellationToken work, Func<bool> gone, Events events, out int status, out string reply)
         {
             status = 200; reply = "";
             try
@@ -234,7 +258,7 @@ namespace CityMcp
                     case "/mcp":
                         if (method != "POST") { status = 405; return; }
                         if (version != null && !Mcp.Supports(version)) { status = 400; reply = "{\"error\":\"unsupported MCP-Protocol-Version\"}"; return; }
-                        reply = Mcp.Handle(body, work, gone, Chat.IsApp(life));
+                        reply = Mcp.Handle(body, work, gone, Chat.IsApp(life), events == null ? (Action<string>)null : events.Send);
                         if (reply == null) { status = 202; reply = ""; }
                         return;
                     case "/chat/next":

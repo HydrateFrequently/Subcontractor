@@ -11,38 +11,58 @@ using Unity.Entities;
 using Unity.Mathematics;
 using Edge = Game.Net.Edge;
 using Node = Game.Net.Node;
+using Open = CityMcp.OpenEnds.End;
 
 namespace CityMcp
 {
     /// <summary>
     /// build_highway and road_calculator: both carriageways of a highway, or one ramp, between two places. The mod works out the curve and one
     /// steady grade, with bridges over water and roads (Fit), and when it does not fit, one road that does. Each calculation has a number, and
-    /// build_highway builds that number. Only offered with diagnostics on until its exact heights have been seen working in the game.
+    /// build_highway builds that number. When the line asked for does not fit, build_highway builds the nearest one that does and says what is different.
     /// </summary>
     internal static class Highway
     {
         private static EntityManager EM => City.EM;
         private const float kBlend = 160f;
-
-        /// <summary>An open end that the highway goes on from. forward: its traffic goes along the new highway at the start, or comes from it at the end.</summary>
-        private sealed class Open { public Entity node, edge; public float3 at; public float2 away; public bool leaves; public RoadKind kind; }
+        /// <summary>Bends on open stretches, and the tighter ones that are fine within kNearJunction of an interchange (R, 2026-12-24: "a compact class").</summary>
+        private const float kFloor = 350f, kCompact = 250f, kNearJunction = 300f;
 
         private static Open Read(string id)
         {
             var n = City.Live(id);
             if (!EM.HasComponent<Node>(n)) throw new ToolError($"{id} is not a road node.");
-            var roads = Courses.Ends(n);
-            if (roads.Count != 1) throw new ToolError($"{id} has {roads.Count} roads, so it is not an open end.");
-            var e = roads[0];
-            bool end = EM.GetComponentData<Edge>(e).m_End == n;
-            var c = EM.GetComponentData<Curve>(e).m_Bezier;
-            return new Open { node = n, edge = e, at = EM.GetComponentData<Node>(n).m_Position, away = Layout.Tangent(c, end ? 1f : 0f) * (end ? 1f : -1f), leaves = end, kind = RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab) };
+            var o = OpenEnds.At(n);
+            if (o == null) throw new ToolError($"{id} has {Courses.Ends(n).Count} roads, so it is not an open end. Give the place as [x,z] instead of ids, and the mod finds the open ends there.");
+            return o;
         }
 
-        private static List<Open> Ends(JObject a, string key)
+        private const float kFind = 150f;
+
+        /// <summary>
+        /// The open ends that were named: node ids, one id of a pair, or a place [x,z]. Ids go stale with every build, a place does not.
+        /// single: one carriageway only, whose traffic runs out of the end at the start and into it at the far side (leaves).
+        /// </summary>
+        private static List<Open> Ends(JObject a, string key, bool single, bool leaves)
         {
-            var l = (a[key] as JArray)?.Select(x => Read((string)x)).ToList() ?? new List<Open>();
-            if (l.Count > 2) throw new ToolError($"\"{key}\" takes at most two open ends: one for each carriageway.");
+            var given = a[key] as JArray;
+            var l = new List<Open>();
+            if (given != null && given.Count == 2 && given.All(x => x.Type == JTokenType.Integer || x.Type == JTokenType.Float))
+            {
+                var at = Fmt.Pos(given);
+                var near = OpenEnds.Near(at, kFind);
+                if (single) near = near.Where(m => (leaves ? m.keyLeave : m.keyEnter) != null).OrderBy(m => math.distance((leaves ? m.leave : m.enter).xz, at)).ToList();
+                var best = near.FirstOrDefault() ?? throw new ToolError($"\"{key}\": " + (single && OpenEnds.Near(at, kFind).Count > 0 ? $"the open ends near {at.x:0},{at.y:0} have traffic the other way. A one-way road runs from from_ends to to_ends." : OpenEnds.None(at, kFind)));
+                foreach (var k in single ? new[] { leaves ? best.keyLeave : best.keyEnter } : new[] { best.keyLeave, best.keyEnter }) if (k is Entity n && !l.Any(o => o.node == n)) l.Add(OpenEnds.At(n));
+                return l;
+            }
+            if (given != null) l = given.Select(x => Read((string)x)).ToList();
+            if (l.Count > 2) throw new ToolError($"\"{key}\" takes at most two open ends, one for each carriageway, or a place as [x,z].");
+            if (l.Count == 1 && l[0].kind.oneway && !single)
+            {
+                // The other carriageway belongs to it, whether or not it was named.
+                var m = OpenEnds.Near(l[0].at.xz, 10f).FirstOrDefault(x => x.pair && (l[0].node.Equals(x.keyLeave) || l[0].node.Equals(x.keyEnter)));
+                if (m != null) l.Add(OpenEnds.At((Entity)(l[0].leaves ? m.keyEnter : m.keyLeave)));
+            }
             if (l.Count == 2 && l.All(o => o.kind.oneway) && l[0].leaves == l[1].leaves) throw new ToolError($"The two nodes in \"{key}\" have traffic in the same direction, so they are not the two carriageways of one highway.");
             if (l.Count == 2 && math.dot(l[0].away, l[1].away) < 0.8f) throw new ToolError($"The two nodes in \"{key}\" do not point the same way.");
             return l;
@@ -166,7 +186,8 @@ namespace CityMcp
         private static Job Read(JObject a, float byFrom = 0f, float byTo = 0f)
         {
             string leaveId = Fmt.S(a, "leave_highway"), joinId = Fmt.S(a, "join_highway");
-            var start = Ends(a, "from_ends"); var end = Ends(a, "to_ends");
+            bool single = Fmt.B(a, "one_carriageway") || leaveId != null || joinId != null;
+            var start = Ends(a, "from_ends", single, true); var end = Ends(a, "to_ends", single, false);
             Side leave = null, join = null;
             if (leaveId != null || joinId != null)
             {
@@ -189,8 +210,8 @@ namespace CityMcp
             if (j.single)
             {
                 if (start.Count > 1 || end.Count > 1) throw new ToolError("With one_carriageway give one open end at each side.");
-                if (start.Count == 1 && !start[0].leaves) throw new ToolError($"Traffic comes out of the road at {(string)a["from_ends"][0]} the other way: a one-way road runs from from_ends to to_ends. Swap them.");
-                if (end.Count == 1 && end[0].leaves) throw new ToolError($"Traffic of the road at {(string)a["to_ends"][0]} runs against the new one: a one-way road runs from from_ends to to_ends. Swap them.");
+                if (start.Count == 1 && !start[0].leaves) throw new ToolError($"Traffic comes out of the road at {Fmt.Id(start[0].node)} the other way: a one-way road runs from from_ends to to_ends. Swap them.");
+                if (end.Count == 1 && end[0].leaves) throw new ToolError($"Traffic of the road at {Fmt.Id(end[0].node)} runs against the new one: a one-way road runs from from_ends to to_ends. Swap them.");
             }
             j.gap = j.Pair ? Fmt.In(a, "gap", kind.width, 100f, kind.width + 8f) : 0f;
             j.hand = City.Sys<CityConfigurationSystem>().leftHandTraffic ? -1f : 1f;
@@ -217,10 +238,17 @@ namespace CityMcp
             {
                 tall = Fmt.In(a, "max_height_m", 10f, 300f, Fit.kTall),
                 points = points, first = dirA, last = dirB, slope = slope, reach = j.gap / 2f + kind.width / 2f, above = kind.above, below = kind.below,
-                floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : 350f),
+                floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : kFloor),
                 ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null,
                 later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList()
             };
+            if (!j.single && Fmt.S(a, "min_radius") == null)
+            {
+                // Beside an interchange the player's own highways bend tighter too. Open stretches keep the wide bends.
+                j.ask.compact = j.ask.later.Select(q => new Near { at = q, reach = kNearJunction, floor = kCompact }).ToList();
+                foreach (var ends in new[] { start, end })
+                    if (ends.Any(o => o.node != Entity.Null && OpenEnds.AtInterchange(o.node, o.edge))) j.ask.compact.Add(new Near { at = Centre(ends), reach = kNearJunction, floor = kCompact });
+            }
             Look(j);
             return j;
         }
@@ -422,13 +450,58 @@ namespace CityMcp
 
         private static object Short(Kept k, Fit.Plan p, BuildResult said) => new
         {
-            number = k?.n, change = p.ask.change, cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
+            number = k?.n, change = p.ask.change, compact_bend = Compact(k?.job, p), cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
             highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
             zoned_buildings_demolished = Zoned(p, said) == 0 ? (int?)null : Zoned(p, said),
             changes_highway = k == null || !k.job.Sides.Any() ? null : k.job.Sides.Select(s => new { replaced_segments = s.gone.Select(Fmt.Id).ToArray(), how = s.wide != null ? $"built again with {s.wide} over {s.joint.extra:0} m, and the extra lane runs straight on as the ramp" : "built again; no road type with a lane more fits here, so the ramp parts from the outer lane at a small angle", ask_first = "If this highway was there before your work, ask the player before you build: undo builds the old segments again, with new ids." }).ToArray(),
             do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
         };
+
+        /// <summary>For the answer: its tightest bend is of the compact class, which only stands beside interchanges. Null when it is not.</summary>
+        private static string Compact(Job j, Fit.Plan p) =>
+            j != null && j.single || p.route.radius >= kFloor || p.ask.floor < kFloor ? null : $"a bend of {p.route.radius:0} m near {p.route.bend.x:0},{p.route.bend.y:0}: tight, as is usual beside an interchange. Open stretches keep {kFloor:0} m or more";
+
+        private static readonly System.Text.RegularExpressions.Regex s_Via = new System.Text.RegularExpressions.Regex(@"^by way of -?\d+,-?\d+(?=$|,)");
+
+        /// <summary>In plain words, what differs from the question in a road that was built instead.</summary>
+        private static string Changed(Job j, Fit.Plan p)
+        {
+            string s = p.ask.change ?? "another way round";
+            if (s_Via.IsMatch(s)) s = s_Via.Replace(s, m => m.Value + ((j.asked["points"] as JArray)?.Count > 0 ? " instead of your points" : " instead of straight on"));
+            if (p.route.radius < 1000f) s += $"; bends {p.route.radius:0} m";
+            return s + FormattableString.Invariant($"; up to {p.steepest * 100f:0.#}% steep") + (p.gone.Count > 0 ? $"; {p.gone.Count} zoned building{(p.gone.Count == 1 ? "" : "s")} go" : "");
+        }
+
+        /// <summary>How many zoned buildings stand on the line that was asked for, as straight from place to place: the player has accepted those.</summary>
+        private static int Standing(Job j)
+        {
+            int n = 0;
+            foreach (var h in j.land.houses)
+            {
+                if (h.placed) continue;
+                for (int i = 0; i + 1 < j.ask.points.Count; i++)
+                    if (MathUtils.Distance(new Line2.Segment(j.ask.points[i], j.ask.points[i + 1]), h.at, out float _) < j.ask.reach + math.cmin(h.half)) { n++; break; }
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// The road that is built when the first line does not fit. It asks the agent only where the player must decide: an end that has to move,
+        /// more houses that go, or an existing highway that changes. error: what the agent reads then, or null.
+        /// </summary>
+        private static async Task<(Kept road, string error)> Instead(Job j, string wrong, bool ask)
+        {
+            Work.Progress("Looking for the nearest road that fits");
+            var s = await Solve(j);
+            if (s.road == null && s.moved == null) return (null, $"Nothing was built. {wrong} {Nothing(j)}");
+            int gone = s.road == null ? 0 : Zoned(s.road.plan, s.said), before = Standing(j);
+            string why = ask ? null : s.road == null ? "An end has to move for it, so nothing was built" : j.Sides.Any() ? "It changes an existing highway at another place than you gave, so nothing was built"
+                : gone > before ? $"It demolishes {gone} zoned buildings and your line {before}, so nothing was built: ask the player" : null;
+            if (!ask && why == null) return (s.road, null);
+            string offer = Newtonsoft.Json.JsonConvert.SerializeObject(Short(s.road, s.road?.plan ?? s.moved, s.said), Mcp.s_Json);
+            return (null, $"{why ?? "Nothing was built"}. {wrong} This one fits: {offer}" + (s.road == null ? "" : " Build it with build_highway and only its number."));
+        }
 
         /// <summary>What to say when a road does not fit: one solution, or that there is none.</summary>
         private static async Task<object> Solution(Job j)
@@ -465,24 +538,28 @@ namespace CityMcp
         public static async Task<object> Build(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
-            Kept kept = null;
+            string unfit = Fmt.S(a, "if_it_does_not_fit") ?? "build_nearest";
+            if (unfit != "build_nearest" && unfit != "ask") throw new ToolError("\"if_it_does_not_fit\" is build_nearest or ask.");
+            Kept kept = null; string wrong = null; bool asked = false; Job job = null; // wrong: why the first line was not built
             if (a["number"] != null && a["number"].Type != JTokenType.Null)
             {
+                asked = true;
                 int number = Fmt.I(a, "number", 0, 0, int.MaxValue);
                 lock (s_Kept) kept = s_Kept.FirstOrDefault(k => k.n == number);
                 if (kept == null) throw new ToolError($"There is no calculation {number} any more. Ask road_calculator again.");
             }
             else
             {
-                var job = await MainThreadSystem.City(() => ReadNear(a));
+                job = await MainThreadSystem.City(() => ReadNear(a));
                 Fit.Miss miss = null;
                 var found = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
                 if (found == null)
                 {
-                    var other = await Solution(job);
-                    throw new ToolError("Nothing was built. " + miss.text + (other == null ? " " + Nothing(job) : " This one fits: " + Newtonsoft.Json.JsonConvert.SerializeObject(other, Mcp.s_Json) + " With a number: build it with build_highway and only that number."));
+                    wrong = miss.text;
+                    var other = await Instead(job, wrong, unfit == "ask");
+                    kept = other.road ?? throw new ToolError(other.error);
                 }
-                kept = await MainThreadSystem.City(() => Keep(job, found));
+                else kept = await MainThreadSystem.City(() => Keep(job, found));
             }
             if (kept.job.Sides.Any())
             {
@@ -491,9 +568,19 @@ namespace CityMcp
                 if (no != null) throw new ToolError(no);
             }
             if (!dry && kept.job.Sides.Any() && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. This ramp replaces {kept.job.Sides.Sum(s => s.gone.Count)} segments of the highway with new ones that have an extra lane. If the highway was there before your work, ask the player first. Then call build_highway with number {kept.n} and replace_highway true.");
-            var plan = kept.plan;
             if (!dry) await Saves.BeforeWrite();
             var r = await Send(kept, dry);
+            if (!r.ok && wrong == null && !asked)
+            {
+                // Our calculation passed and the game refused: another road can still fit.
+                string refused = "The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(4)) + ".";
+                var other = await Instead(job, refused, unfit == "ask");
+                lock (s_Kept) s_Kept.Remove(kept);
+                kept = other.road ?? throw new ToolError(other.error);
+                wrong = refused;
+                r = await Send(kept, dry);
+            }
+            var plan = kept.plan;
             float? off = null;
             if (r.ok && Zoned(plan, r) > 0) (r.warnings ?? (r.warnings = new List<string>())).Add(Gone(Zoned(plan, r)).Trim());
             if (r.ok && !dry)
@@ -506,13 +593,15 @@ namespace CityMcp
             int step = 1 + plan.along.Length / 40;
             return new
             {
+                changed = wrong != null ? Changed(job, plan) : !string.IsNullOrEmpty(job?.moved) ? job.moved.Trim() : null,
+                why_changed = wrong,
                 note = !r.ok ? null : "Its heights are one steady line already: do not use even_slope on it.",
                 no_straight_part_for_an_interchange_near = plan.route.cramped.Count == 0 ? null : plan.route.cramped.Select(q => new[] { Math.Round(q.x), Math.Round(q.y) }).ToArray(),
                 passes_your_points_within_m = Math.Round(plan.route.off),
                 planned_heights = Enumerable.Range(0, plan.along.Length).Where(i => i % step == 0 || i == plan.along.Length - 1).Select(i => { var q = plan.route.At(plan.along[i], out _); return new[] { Math.Round(q.x), Math.Round(q.y), Math.Round(plan.y[i], 1) }; }).ToArray(),
                 heights_off_by_at_most_m = off == null ? (double?)null : Math.Round(off.Value, 2),
                 r.ok, dry_run = dry ? true : (bool?)null, r.cost, length_m = Math.Round(plan.route.Length), steepest_percent = Math.Round(plan.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(plan.route.radius, 9999f)),
-                tight_bend = !kept.job.single && plan.route.radius < 350f ? "tighter than 350 m, as asked" : null,
+                tight_bend = !kept.job.single && plan.route.radius < kFloor && plan.ask.floor < kFloor ? $"tighter than {kFloor:0} m, as asked" : null, compact_bend = Compact(kept.job, plan),
                 highest_above_ground_m = Math.Round(plan.highest), deepest_below_ground_m = Math.Round(plan.deepest), r.ends, r.errors, r.warnings
             };
         }

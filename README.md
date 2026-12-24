@@ -109,8 +109,9 @@ The game normally joins a new road with the straight one it continues. For the a
 
 ## Highways and interchanges
 - `place_interchange` puts one of the game's ready-made interchanges on an existing highway: the mod picks a type that fits the lanes and the land, without weaving where one fits and with roundabouts after the others, turns it, replaces that stretch and joins both sides. Its answer names the type's steepest ramp and the next two types that fit, so the agent can look first with `dry_run` and then build the one it chooses. Undoing a placed interchange gives no money back.
-- `build_highway` builds both carriageways through a few rough points: straight lines with wide bends, as level as the land allows, with bridges over water and roads. It can start and end at open ends, such as those of an interchange.
+- `build_highway` builds both carriageways through a few rough points: straight lines with wide bends, as level as the land allows, with bridges over water and roads. It can start and end at open ends, such as those of an interchange, named by a place near them. When the line does not fit, it builds the nearest one that does and says what is different.
 - `road_calculator` says, without building, whether a highway or ramp fits between two places or from partway on a highway, with its price, bends, slope and the roads it crosses. When it does not fit, it gives one way that does, or how far an interchange has to move.
+- `survey_site` sums up a place for planning highways: heights, land and water, open highway ends, existing highways, the narrowest water crossings, and what stands in the way.
 - `even_slope` gives a stretch of ordinary road segments one even slope.
 
 ## Terrain and water

@@ -96,7 +96,7 @@ try:
     ok("the models of the account can be chosen", s["model"]["list"][0]["name"] == "Default" and any(m["line"] == "gpt-6.2-sol" for m in s["model"]["list"]), s["model"])
     s, m = ask("hi"); q = seen[-1]; every = json.dumps(q)
     ok("a prompt is answered", m == {"role": "agent", "text": "said hi"}, s["messages"])
-    ok("Codex gets the city tools and no others", offered(q) == {"get_city", "numbers", "fail", "crash", "steps", "build", "change", "undo_last", "strict", "late", "paint", "image", "wait_for_work", "build_many", "place_interchange", "look", "build_road", "set_zoning", "get_entity", "do_steps", "bulldoze", "build_grid", "query_area", "build_shape", "main_road", "replace_road", "search_prefabs"}, offered(q))
+    ok("Codex gets the city tools and no others", offered(q) == {"get_city", "numbers", "fail", "crash", "steps", "build", "network", "change", "undo_last", "strict", "late", "paint", "image", "wait_for_work", "build_many", "place_interchange", "look", "build_road", "set_zoning", "get_entity", "do_steps", "bulldoze", "build_grid", "query_area", "build_shape", "main_road", "replace_road", "search_prefabs"}, offered(q))
     ok("our instructions, and nothing from the player's own Codex settings", "You are the city agent" in every and "PINEAPPLE" not in every and "MANGO" not in every and not (home / "MCP").exists(), every[:3000])
     ok("the model is shown", "Sol" in s["model"]["used"], s["model"]); ok("tokens are counted", (s["usage"]["input"], s["usage"]["output"]) == (1000, 50), s["usage"])
     ok("the plan's limits are shown", [(l["name"], l["used"]) for l in s["usage"]["limits"]] == [("5h", 76), ("7d", 12)], s["usage"])

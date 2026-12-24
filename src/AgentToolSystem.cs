@@ -553,13 +553,8 @@ namespace CityMcp
                     foreach (var w in Areas.WorkAreas(e)) if (m_Result.work_areas?.Contains(Fmt.Id(w)) != true) (m_Result.work_areas ??= new List<string>()).Add(Fmt.Id(w));
                 }
             // A node at one new road only is an end of the new piece; roads counts all roads there, so 1 is open and more is joined to the network.
-            foreach (var kv in ends)
-            {
-                if (kv.Value != 1 || !EntityManager.Exists(kv.Key) || !EntityManager.HasComponent<Node>(kv.Key) || (m_Result.ends?.Count ?? 0) >= 20) continue;
-                var p = EntityManager.GetComponentData<Node>(kv.Key).m_Position;
-                int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
-                (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
-            }
+            var loose = ends.Where(kv => kv.Value == 1 && EntityManager.Exists(kv.Key) && EntityManager.HasComponent<Node>(kv.Key)).Select(kv => kv.Key).Take(20).ToList();
+            if (loose.Count > 0) m_Result.ends = OpenEnds.Tell(loose);
             if (!m_Op.dryRun && m_Op.kind != OpKind.Bulldoze)
                 try
                 {
