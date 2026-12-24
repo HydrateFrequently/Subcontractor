@@ -379,11 +379,12 @@ namespace CityMcp
         /// <summary>Main thread, a few times per second: is there an office that works? Tells the window when that changed.</summary>
         public static void Tick()
         {
-            bool required = s_Prefab != null && s_Gate && MainThreadSystem.InCity && PrefabEntity != Entity.Null;
+            bool usable = s_Prefab != null && s_Gate && MainThreadSystem.InCity && PrefabEntity != Entity.Null;
+            bool required = usable && Mod.config.officeRequired; // when switched off, a standing office still gets its state and its protest
             string state = "none";
             float3? where = null;
             Entity building = Entity.Null;
-            if (required)
+            if (usable)
             {
                 var em = City.EM;
                 if (s_QueryWorld != City.W)
@@ -409,7 +410,7 @@ namespace CityMcp
                     }
             }
             // The owner's choice: no AI until the city has unlocked the office.
-            if (required && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
+            if (usable && state != "ok" && City.Locked(PrefabEntity)) state = "locked";
             Where = state == "ok" ? where : null;
             if (Where != null && City.EM.HasComponent<BuildingData>(PrefabEntity)) Reach = math.length((float2)City.EM.GetComponentData<BuildingData>(PrefabEntity).m_LotSize) * 4f;
             if (MainThreadSystem.InCity) Crowd.Tick(Where != null ? building : Entity.Null, Where ?? default);

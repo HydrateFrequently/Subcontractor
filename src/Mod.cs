@@ -32,6 +32,8 @@ namespace CityMcp
         /// <summary>Extra lines in CityMcp.log for finding faults: frame-rate drops with what was going on, the frame rate near a protest,
         /// the protester checks. Off for players; turn it on in config.json and start the game again.</summary>
         public bool diagnostics = false;
+        /// <summary>New prompts need a working Subcontracting Office. False: none is needed. The player's switch is on the mod's page in the game's Options (OptionsPage).</summary>
+        public bool officeRequired = true;
         /// <summary>The AI's cost is paid from the city's money.</summary>
         public bool hardmode = false;
         /// <summary>City money per US cent of AI cost.</summary>
@@ -117,10 +119,12 @@ namespace CityMcp
         public static readonly ILog log = LogManager.GetLogger("CityMcp").SetShowsErrorsInUI(false);
         public static Config config = new Config();
         private HttpServer m_Server;
+        private OptionsPage m_Options;
 
         public void OnLoad(UpdateSystem updateSystem)
         {
             config = Config.Load();
+            m_Options = OptionsPage.Add(this);
             updateSystem.UpdateAt<MainThreadSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateBefore<ProtestSaveSystem>(SystemUpdatePhase.Serialize);
             updateSystem.UpdateAt<SignSystem>(SystemUpdatePhase.Modification1); // where the game makes objects: see Signs
@@ -171,6 +175,8 @@ namespace CityMcp
         public void OnDispose()
         {
             if (Game.SceneFlow.GameManager.instance != null) Game.SceneFlow.GameManager.instance.onWorldReady -= Office.Install;
+            m_Options?.UnregisterInOptionsUI();
+            m_Options = null;
             m_Server?.Dispose();
             m_Server = null;
             Pairing.RevokeAll();

@@ -12,7 +12,7 @@ namespace CityMcp
         public const bool OnePerCity = true, AgentMayTouchOffice = false;
         public const string OfficeName = "Subcontracting Office";
 
-        /// <summary>False outside a city, and after a technical failure (the office or its tab could not be made or found): then nobody is locked out.</summary>
+        /// <summary>False when the player switched the requirement off (Config.officeRequired), outside a city, and after a technical failure (the office or its tab could not be made or found): then nobody is locked out.</summary>
         public static volatile bool Required;
         /// <summary>ok, none, building, unpowered, off, destroyed, or locked: the city cannot build one yet (the owner's choice: no AI until then).</summary>
         public static volatile string Office = "none";
