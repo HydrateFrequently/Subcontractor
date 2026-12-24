@@ -25,6 +25,8 @@ namespace CityMcp
         public readonly ValueBinding<string> marks = new ValueBinding<string>("cityMcp", "marks", "[]");
         /// <summary>The marked places, on the ground or on the water above it.</summary>
         public static readonly List<(string name, float3 at, bool sent, bool wet)> Now = new List<(string, float3, bool, bool)>();
+        /// <summary>How many points are marked, also those off the screen: the window shows Clear markers.</summary>
+        public readonly ValueBinding<int> marked = new ValueBinding<int>("cityMcp", "marked", 0);
         private int m_Count;
         private float m_Next;
 
@@ -44,8 +46,11 @@ namespace CityMcp
                     if (all.Count > 0) Place(all);
                 }
             }
+            marked.Update(Now.Count);
             marks.Update(Labels());
         }
+
+        public void Clear() { Chat.ClearMarks(); m_Next = 0f; }
 
         private static void Place(List<MapMarks.Mark> all)
         {

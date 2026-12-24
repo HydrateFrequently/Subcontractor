@@ -19,6 +19,7 @@ const heading$ = bindValue(G, "heading", -1); // where the camera looks, in degr
 const shift$ = bindValue(G, "shift", false); // Shift is down, in a city
 const point$ = bindValue(G, "point", ""); // the last place clicked with Shift: "number:x, z"
 
+const marked$ = bindValue(G, "marked", 0); // how many points are marked on the map, also off the screen
 const marks$ = bindValue(G, "marks", "[]"); // the points on the map, on the screen: [["Point A", left %, top %, sent], ...]
 
 const { Scrollable, FloatingButton, Tooltip } = window["cs2/ui"] || {}; // the game's own: the scroll bar, the round buttons at the top left, and the hint at the mouse
@@ -344,6 +345,9 @@ const withPoint = (text, at) => {
   return t.length > MAX ? text : t; // never half a point
 };
 
+// Clear markers: a line that is only a point goes; inside a sentence just the numbers go, so that the sentence stays.
+const withoutPoints = (text) => text.split("\n").filter((l) => !l.trim() || l.replace(POINT, "").trim()).join("\n").replace(POINT, "Point $1");
+
 /** Where the camera looks, in the agent's words: north is z, east is x, as in its map images. What is ahead of the camera is at the top. */
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], WORDS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 function Compass() {
@@ -429,6 +433,7 @@ function Window({ onClose }) {
   const [focus, setFocus] = React.useState(false);
   React.useEffect(() => { const p = (text.match(POINT) || []).join("\n"); if (p !== pointsTold) { pointsTold = p; trigger(G, "draftPoints", p); } }, [text]);
   // While Shift is down and the text box is in use, an invisible sheet takes the clicks on the map, so that the game's own tool does not.
+  const marked = useValue(marked$);
   const shift = useValue(shift$), point = useValue(point$), field_ = React.useRef(null);
   const [held, setHeld] = React.useState(false); // after the first click until Shift is up, also if that click took the focus from the text box
   React.useEffect(() => { if (!shift) setHeld(false); }, [shift]);
@@ -471,7 +476,7 @@ function Window({ onClose }) {
   // The cards between the chat and the text box, in em. Counted, because the game's browser shrinks nothing by itself: when they are too many for the
   // window, the list of areas gets lower first, and then the cards scroll. So the text box is always inside the window, and the chat keeps some lines.
   const limits = s.connected && !api.on && s.usage ? (s.usage.limits || []).length : 0, asks = s.digits || !s.connected;
-  const need = [[s.office, 4.2], [s.connected && agent.codex && agent.note, 4.2], [s.connected && api.on && api.full, 3.5], [s.history, 3.5], [s.hold && !s.busy, 3.5], [sure && !s.busy, 4.2], [s.picking, s.picking === "pick" ? 7.5 : 3.5], [s.selection, 2.9],
+  const need = [[s.office, 4.2], [s.connected && agent.codex && agent.note, 4.2], [s.connected && api.on && api.full, 3.5], [s.history, 3.5], [s.hold && !s.busy, 3.5], [sure && !s.busy, 4.2], [s.picking, s.picking === "pick" ? 7.5 : 3.5], [s.selection, 2.9], [marked, 2.9],
     [!s.connected && text.trim(), 4.2], [status, 2.2], [s.pairing && !s.digits, 4.2], [asks && !s.pairing, 10 + (s.digits || key_ !== null || url !== null ? 1.5 : 2.5 * (api.keys || []).length)]].reduce((n, [on, em]) => n + (on ? em : 0), 3.5 * (s.queue || []).length);
   const space = H() / F - 13.4 - 1.4 * rows - (s.connected ? 2.4 + 1.2 * limits : clock ? 2 : 0) - (asks ? 0 : 4);
   const most = Math.max(4.2, Math.min(13, space - need - 6.5)), high = need + (plan ? (folded ? 6.5 : 6.5 + Math.min(most, 2.1 * plan.areas.length)) : 0);
@@ -532,7 +537,9 @@ function Window({ onClose }) {
       : (s.picking === "district" ? "Choosing a district" : "Drawing an area") + ". Press Esc or click Done to stop.", act("Done", () => trigger(G, "selectDone"), "main")) : null,
     s.selection ? h("div", { className: "citymcp-note citymcp-chip" }, icon("box"), h("div", { className: "citymcp-cut" }, s.selection[0].toUpperCase() + s.selection.slice(1)),
       h("div", { className: "citymcp-act citymcp-stay", onClick: () => trigger(G, "stay") }, "Stay inside", h("div", { className: "citymcp-switch" + (s.stay ? " citymcp-switch-on" : "") }, h("div", { className: "citymcp-knob" }))),
-      iconAct("close", "Remove the area", () => trigger(G, "deselect"))) : null),
+      iconAct("close", "Remove the area", () => trigger(G, "deselect"))) : null,
+    marked ? h("div", { className: "citymcp-note citymcp-chip" }, icon("pick"), h("div", { className: "citymcp-cut" }, marked === 1 ? "1 point marked" : marked + " points marked"),
+      act("Clear markers", () => { trigger(G, "clearMarks"); write(withoutPoints(draft)); })) : null),
     h("div", { className: "citymcp-tools" }, pick("box", "Box"), pick("circle", "Circle"), pick("freeform", "Freeform"), pick("district", "District"), pick("pick", "Pick")),
     h("div", { className: "citymcp-composer" + (focus ? " citymcp-focus" : "") },
       panel && (model || effort || helpers) ? h("div", { className: "citymcp-panel" },

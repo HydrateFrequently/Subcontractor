@@ -33,6 +33,7 @@ namespace CityMcp
         private sealed class Waiting { public string id, text; }
         private static readonly List<Waiting> s_Queue = new List<Waiting>(); // prompts typed while the agent works
         private static readonly List<string> s_Marked = new List<string>(); // prompts with map points that are not finished: see Marks
+        private static readonly HashSet<string> s_Cleared = new HashSet<string>(); // waiting prompts whose markers the player cleared
         private static int s_MadeBefore; // Undo.Made when the last prompt was sent
         private static bool s_Hold; // the queue waits for the player, after Stop or an error
         private static bool s_Ending; // the last prompt is being closed, so the next one must wait
@@ -103,7 +104,7 @@ namespace CityMcp
                 bool keep = plan || Asked(); // no fresh start now: the player answers the agent's questions, or a plan is open
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
                 Add("user", text);
-                if (MapMarks.Any(text)) s_Marked.Add(text);
+                if (!s_Cleared.Remove(text) && MapMarks.Any(text)) s_Marked.Add(text);
                 s_MadeBefore = Undo.Made;
                 s_Busy = true;
                 s_Status = "Thinking";
@@ -225,17 +226,20 @@ namespace CityMcp
             lock (s_Lock)
             {
                 if (s_Marked.Count > 0 && !(s_Busy || s_PlanBusy || s_Ending || plan || Undo.Made == s_MadeBefore && Asked())) s_Marked.Clear();
-                return MapMarks.All(s_Marked, s_Queue.ConvertAll(w => w.text));
+                return MapMarks.All(s_Marked, s_Queue.FindAll(w => !s_Cleared.Contains(w.text)).ConvertAll(w => w.text));
             }
         }
 
+        /// <summary>The player's Clear markers: the prompts themselves stay as they are, also the waiting ones.</summary>
+        public static void ClearMarks() { MapMarks.Draft = ""; lock (s_Lock) { s_Marked.Clear(); foreach (var w in s_Queue) s_Cleared.Add(w.text); } }
+
         /// <summary>Another city: the points of old prompts are not in it.</summary>
-        public static void Unmark() { lock (s_Lock) s_Marked.Clear(); }
+        public static void Unmark() { lock (s_Lock) { s_Marked.Clear(); s_Cleared.Clear(); } }
 
         /// <summary>Puts a prompt back that could not start. The queue then waits for the player.</summary>
         public static void Requeue(string text) { lock (s_Lock) { s_Queue.Insert(0, new Waiting { id = Guid.NewGuid().ToString("N"), text = text }); s_Sent++; s_Hold = true; Changed(); } }
 
-        public static void Unqueue(string id) { lock (s_Lock) { s_Queue.RemoveAll(w => w.id == id); if (s_Queue.Count == 0) s_Hold = false; Changed(); } }
+        public static void Unqueue(string id) { lock (s_Lock) { foreach (var w in s_Queue) if (w.id == id) s_Cleared.Remove(w.text); s_Queue.RemoveAll(w => w.id == id); if (s_Queue.Count == 0) s_Hold = false; Changed(); } }
         public static void Continue() { lock (s_Lock) { s_Hold = false; Changed(); } }
 
         /// <summary>Looks for the last chat on disk.</summary>
@@ -309,6 +313,7 @@ namespace CityMcp
                 s_Messages.Clear();
                 s_Trimmed = false;
                 s_Queue.Clear();
+                s_Cleared.Clear();
                 s_Hold = false;
                 if (s_Logged) s_Old = new ChatLog.Old { id = s_Id, label = DateTime.Now.ToString("d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture) };
                 s_Id = ChatLog.NewId();
