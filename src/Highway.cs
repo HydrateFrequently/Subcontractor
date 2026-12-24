@@ -23,7 +23,6 @@ namespace CityMcp
     internal static class Highway
     {
         private static EntityManager EM => City.EM;
-        private const float kBlend = 160f;
         /// <summary>Bends on open stretches, and the tighter ones that are fine within kNearJunction of an interchange (R, 2026-12-24: "a compact class").</summary>
         private const float kFloor = 350f, kCompact = 250f, kNearJunction = 300f;
 
@@ -290,33 +289,15 @@ namespace CityMcp
         private static List<Course> Lay(Job j, Fit.Plan plan)
         {
             var r = new List<Course>();
-            var route = plan.route; var along = plan.along; int n = along.Length - 1;
             foreach (bool forward in j.Pair ? new[] { true, false } : new[] { true })
             {
                 var s = j.Pair ? j.start.FirstOrDefault(o => o.leaves == forward) : j.start.FirstOrDefault();
                 var e = j.Pair ? j.end.FirstOrDefault(o => o.leaves != forward) : j.end.FirstOrDefault();
-                float usual = j.Pair ? (forward ? 1f : -1f) * j.hand * j.gap / 2f : 0f;
-                float Off(Open o, float at) { var c = route.At(at, out float2 d); return o == null ? usual : math.dot(o.at.xz - c, Layout.Right(d)); }
-                float offA = Off(s, 0f), offB = Off(e, route.Length), blend = math.min(kBlend, route.Length / 2f);
-                float Ease(float x) { x = math.saturate(x); return x * x * (3f - 2f * x); }
-                var at = new float3[n + 1]; var dir = new float2[n + 1];
-                for (int i = 0; i <= n; i++)
+                var way = Fit.Carriageway(plan, j.Pair ? (forward ? 1f : -1f) * j.hand * j.gap / 2f : 0f, s == null ? (Fit.Tip?)null : new Fit.Tip { at = s.at, dir = s.away }, e == null ? (Fit.Tip?)null : new Fit.Tip { at = e.at, dir = -e.away });
+                for (int i = 0; i < way.Count; i++)
                 {
-                    float wa = 1f - Ease(along[i] / blend), wb = 1f - Ease((route.Length - along[i]) / blend);
-                    float off = usual + (offA - usual) * wa + (offB - usual) * wb;
-                    var c = route.At(along[i], out dir[i]);
-                    var q = c + Layout.Right(dir[i]) * off;
-                    at[i] = new float3(q.x, plan.y[i] + (s != null ? (s.at.y - plan.ask.ya.Value) * wa : 0f) + (e != null ? (e.at.y - plan.ask.yb.Value) * wb : 0f), q.y);
-                }
-                if (s != null) { at[0] = s.at; dir[0] = s.away; }
-                if (e != null) { at[n] = e.at; dir[n] = -e.away; }
-                for (int i = 0; i < n; i++)
-                {
-                    var c = new Course { prefab = j.kind.entity };
-                    Entity a0 = i == 0 && s != null ? s.node : Entity.Null, b0 = i == n - 1 && e != null ? e.node : Entity.Null;
-                    if (forward) { c.curve = Layout.Join(at[i], dir[i], at[i + 1], dir[i + 1]); c.from = a0; c.to = b0; }
-                    else { c.curve = Layout.Join(at[i + 1], -dir[i + 1], at[i], -dir[i]); c.from = b0; c.to = a0; }
-                    r.Add(c);
+                    Entity a = i == 0 && s != null ? s.node : Entity.Null, b = i == way.Count - 1 && e != null ? e.node : Entity.Null;
+                    r.Add(new Course { prefab = j.kind.entity, curve = forward ? way[i] : Fit.Back(way[i]), from = forward ? a : b, to = forward ? b : a });
                 }
             }
             return r;

@@ -100,7 +100,7 @@ namespace CityMcp
             if (route.Length > 12000f) { miss = No("line", route.At(0f, out float2 _), 0f, $"This is {route.Length / 1000f:0.0} km. At most 12 km in one call."); return null; }
             if (a.given == null)
             {
-                if (!Wide(route, a, out float2 tight, out float radius, out float floor)) { miss = No("bend", tight, floor - radius, $"There is no room for bends of {floor:0} m or more: the widest that fits is {radius:0} m, near {tight.x:0},{tight.y:0}."); return null; }
+                if (!route.fits) { float2 tight = route.bend; float radius = route.radius, floor = Floor(a, tight); miss = No("bend", tight, floor - radius, $"There is no room for bends of {floor:0} m or more: the widest that fits is {radius:0} m, near {tight.x:0},{tight.y:0}."); return null; }
                 if (!a.exact && route.off > kOff) { miss = No("line", route.missed, route.off, $"With bends of {a.floor:0} m or more the road cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}."); return null; }
             }
             var along = route.Nodes(Piece(a, route.radius));
@@ -264,7 +264,7 @@ namespace CityMcp
         /// <summary>A place where the road meets water or another road. most: how high it may be to go under it, or MaxValue.</summary>
         private struct Meet { public float s; public int piece; public float need, most; public Road road; public float3 at; }
 
-        private static Layout.Route Line(Ask a) => a.given ?? new Layout.Route(a.points, a.first, a.last, a.floor, a.later /* lead: pass compact */);
+        private static Layout.Route Line(Ask a) => a.given ?? new Layout.Route(a.points, a.first, a.last, a.floor, a.later, a.compact);
 
         /// <summary>The smallest radius that is fine at a place.</summary>
         public static float Floor(Ask a, float2 at)
@@ -272,25 +272,6 @@ namespace CityMcp
             float f = a.floor;
             if (a.compact != null) foreach (var c in a.compact) if (math.distance(c.at, at) <= c.reach) f = math.min(f, c.floor);
             return f;
-        }
-
-        /// <summary>Is every bend as wide as it has to be at its place? If not: where, what it is, and what it has to be.</summary>
-        private static bool Wide(Layout.Route route, Ask a, out float2 at, out float radius, out float floor)
-        {
-            at = route.bend; radius = route.radius; floor = a.floor;
-            if (radius >= a.floor) return true;
-            if (a.compact == null || a.compact.Count == 0) return false;
-            // The route only knows its tightest bend, so the others are measured on the line, over 20 m.
-            float worst = 1f; float2 d0; route.At(0f, out d0);
-            for (float s = 20f; s <= route.Length; s += 10f)
-            {
-                float2 d1, d2; route.At(s - 20f, out d1); route.At(s, out d2);
-                float turn = math.acos(math.clamp(math.dot(d1, d2), -1f, 1f));
-                if (turn < 0.005f) continue;
-                float2 _; var p = route.At(s - 10f, out _); float r = 20f / turn, f = Floor(a, p);
-                if (r / f < worst - 0.04f) { worst = r / f; at = p; radius = r; floor = f; }
-            }
-            return worst == 1f;
         }
 
         /// <summary>
@@ -349,6 +330,39 @@ namespace CityMcp
             }
             return r;
         }
+
+        /// <summary>Where a carriageway begins or ends, and the direction of travel along the plan there.</summary>
+        public struct Tip { public float3 at; public float2 dir; }
+
+        /// <summary>The metres over which a carriageway that begins beside its usual place comes to it.</summary>
+        public const float kBlend = 160f;
+
+        /// <summary>
+        /// One carriageway of a plan as curves from its start to its end. usual: how far to the right of the middle line it runs. s and e: the ends that
+        /// are there already, or null.
+        /// </summary>
+        public static List<Bezier4x3> Carriageway(Plan plan, float usual, Tip? s, Tip? e)
+        {
+            var route = plan.route; var along = plan.along; int n = along.Length - 1;
+            Func<Tip?, float, float> beside = (o, w) => { float2 d; var c = route.At(w, out d); return o == null ? usual : math.dot(o.Value.at.xz - c, Layout.Right(d)); };
+            Func<float, float> ease = x => { x = math.saturate(x); return x * x * (3f - 2f * x); };
+            float offA = beside(s, 0f), offB = beside(e, route.Length), blend = math.min(kBlend, route.Length / 2f);
+            var at = new float3[n + 1]; var dir = new float2[n + 1];
+            for (int i = 0; i <= n; i++)
+            {
+                float wa = 1f - ease(along[i] / blend), wb = 1f - ease((route.Length - along[i]) / blend);
+                var q = route.At(along[i], out dir[i]); q += Layout.Right(dir[i]) * (usual + (offA - usual) * wa + (offB - usual) * wb);
+                at[i] = new float3(q.x, plan.y[i] + (s != null ? (s.Value.at.y - plan.ask.ya.Value) * wa : 0f) + (e != null ? (e.Value.at.y - plan.ask.yb.Value) * wb : 0f), q.y);
+            }
+            if (s != null) { at[0] = s.Value.at; dir[0] = s.Value.dir; }
+            if (e != null) { at[n] = e.Value.at; dir[n] = e.Value.dir; }
+            var r = new List<Bezier4x3>();
+            for (int i = 0; i < n; i++) r.Add(Layout.Join(at[i], dir[i], at[i + 1], dir[i + 1]));
+            return r;
+        }
+
+        /// <summary>The same curve driven the other way.</summary>
+        public static Bezier4x3 Back(Bezier4x3 c) => new Bezier4x3(c.d, c.c, c.b, c.a);
 
         private static bool Near(Road r, float2 p, float reach)
         {
