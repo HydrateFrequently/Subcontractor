@@ -29,6 +29,8 @@ namespace CityMcp
             AddBinding(m_Heading = new ValueBinding<int>("cityMcp", "heading", -1));
             AddBinding(m_Point.shift);
             AddBinding(m_Point.point);
+            AddBinding(m_Point.marks);
+            AddBinding(new TriggerBinding<string>("cityMcp", "draftPoints", t => MapMarks.Draft = t ?? ""));
             AddBinding(new TriggerBinding("cityMcp", "mapPoint", m_Point.Click));
             AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Open));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));

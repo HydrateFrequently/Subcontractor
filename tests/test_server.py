@@ -370,6 +370,16 @@ try:
     m2 = g.call("/chat/next"); ok("a helper without progress is stopped after the time limit, only that job", m2 == {"type": "stop", "job": m["job"]}, m2); g.event("jobend", job=m["job"], how="stopped")
     s = until(lambda s: s["plan"]["state"] == "paused"); ok("and its area waits for the player", s["plan"]["areas"][0]["state"] == "stopped" and "no progress" in s["plan"]["areas"][0]["note"], s["plan"]); cmd("plan timeout 300")
     cmd("plan end"); ok("End drops it", cmd("show")["plan"] is None)
+    # the points on the map: from the text box, from waiting prompts, and from a prompt until its work is done
+    P = lambda: cmd("show")["marks"]
+    cmd("draft Point A 10, -20 Point B 3, 4"); ok("points in the text box are marked", P() == "Point A 10,-20;Point B 3,4", P()); cmd("draft Point B 3, 4"); ok("a deleted line takes its marker along", P() == "Point B 3,4", P())
+    cmd("send road from Point A 10, -20 to Point B 3, 4"); g.call("/chat/next"); cmd("draft "); ok("a sent prompt keeps its markers while the agent works", P() == "Point A 10,-20*;Point B 3,4*", P())
+    cmd("send then Point C 7, 8"); ok("a waiting prompt has its markers too", P().endswith(";Point C 7,8*"), P()); cmd("unqueue " + cmd("show")["queue"][0]["id"])
+    g.event("delta", "Shall I build it along the river?"); g.event("done"); ok("they stay while the agent waits for an answer", P() == "Point A 10,-20*;Point B 3,4*", P())
+    cmd("send yes, but Point A 11, -20"); g.call("/chat/next"); ok("a later Point A takes the place of the earlier one", sorted(P().split(";")) == ["Point A 11,-20*", "Point B 3,4*"], P())
+    tool(g, "change", n="mark", parts=1); g.event("delta", "Built. Shall I add trees?"); g.event("done"); ok("and go when something was built, also when it ends with a question", P() == "", P())
+    cmd("send plan around Point A 1, 2"); g.call("/chat/next"); tool(g, "propose_plan", summary="m", areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid"}]); g.event("done"); ok("with a plan they stay after the prompt", P() == "Point A 1,2*", P())
+    cmd("plan end"); ok("until the plan ends", P() == "", P())
     # ---- several helpers at once: a stand-in for the app's Claude Code, three helpers whose calls come in between each other
     cmd("plan roadsok"); cmd("plan checkok")
     four = [{"outline": sq(0, 0), "purpose": "homes", "brief": "a", "cost": 400}, {"outline": sq(300, 0), "purpose": "shops", "brief": "b", "cost": 400}, {"outline": sq(600, 0), "purpose": "park", "brief": "c", "cost": 400}, {"outline": sq(0, 600), "purpose": "farm", "brief": "d", "cost": 400}]

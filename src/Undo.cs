@@ -45,6 +45,9 @@ namespace CityMcp
         private static readonly List<Entry> s_All = new List<Entry>();
         private static readonly AsyncLocal<Entry> s_Current = new AsyncLocal<Entry>();
         private static int s_City, s_Open;
+        private static volatile int s_Made;
+        /// <summary>How many calls have changed the city so far.</summary>
+        public static int Made => s_Made;
         private static bool s_Busy;
         private static readonly Dictionary<string, int> s_OpenTag = new Dictionary<string, int>();
         /// <summary>The tag of the split build's job that the running call belongs to: its undo_last takes back only that job's changes.</summary>
@@ -80,6 +83,7 @@ namespace CityMcp
             if (e == null || e.city != s_City) return false;
             if (e.listed) return true;
             e.listed = true;
+            s_Made++;
             s_All.Add(e);
             if (s_All.Count > kMax)
             {

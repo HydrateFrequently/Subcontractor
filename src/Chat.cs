@@ -32,6 +32,8 @@ namespace CityMcp
         private static bool s_Trimmed; // older messages were removed
         private sealed class Waiting { public string id, text; }
         private static readonly List<Waiting> s_Queue = new List<Waiting>(); // prompts typed while the agent works
+        private static readonly List<string> s_Marked = new List<string>(); // prompts with map points that are not finished: see Marks
+        private static int s_MadeBefore; // Undo.Made when the last prompt was sent
         private static bool s_Hold; // the queue waits for the player, after Stop or an error
         private static bool s_Ending; // the last prompt is being closed, so the next one must wait
         private static string s_Id = ChatLog.NewId(); // of this conversation, also the name of its log
@@ -101,6 +103,8 @@ namespace CityMcp
                 bool keep = plan || Asked(); // no fresh start now: the player answers the agent's questions, or a plan is open
                 if (!s_Logged) { s_Logged = true; ChatLog.Write(s_Id, new JObject { ["city"] = CityName }); }
                 Add("user", text);
+                if (MapMarks.Any(text)) s_Marked.Add(text);
+                s_MadeBefore = Undo.Made;
                 s_Busy = true;
                 s_Status = "Thinking";
                 var o = new JObject { ["type"] = "prompt", ["text"] = text };
@@ -210,6 +214,23 @@ namespace CityMcp
                 return text;
             }
         }
+
+        /// <summary>
+        /// The points to mark on the map. Those of a prompt stay until the agent has finished it, and with a plan until the plan is built or ended.
+        /// When the agent only answered with a question ("Shall I build this?"), they stay for the player's answer.
+        /// </summary>
+        public static List<MapMarks.Mark> Marks()
+        {
+            bool plan = Plans.Open; // before the chat's lock
+            lock (s_Lock)
+            {
+                if (s_Marked.Count > 0 && !(s_Busy || s_PlanBusy || s_Ending || plan || Undo.Made == s_MadeBefore && Asked())) s_Marked.Clear();
+                return MapMarks.All(s_Marked, s_Queue.ConvertAll(w => w.text));
+            }
+        }
+
+        /// <summary>Another city: the points of old prompts are not in it.</summary>
+        public static void Unmark() { lock (s_Lock) s_Marked.Clear(); }
 
         /// <summary>Puts a prompt back that could not start. The queue then waits for the player.</summary>
         public static void Requeue(string text) { lock (s_Lock) { s_Queue.Insert(0, new Waiting { id = Guid.NewGuid().ToString("N"), text = text }); s_Sent++; s_Hold = true; Changed(); } }

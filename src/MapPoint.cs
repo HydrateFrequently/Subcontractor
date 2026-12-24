@@ -1,6 +1,10 @@
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Colossal.Mathematics;
 using Colossal.UI.Binding;
+using Game;
+using Game.Rendering;
 using Game.Simulation;
 using Game.Tools;
 using Unity.Mathematics;
@@ -17,12 +21,58 @@ namespace CityMcp
         public readonly ValueBinding<bool> shift = new ValueBinding<bool>("cityMcp", "shift", false);
         /// <summary>The last point as "number:x, z". The number makes a second click on the same spot count too.</summary>
         public readonly ValueBinding<string> point = new ValueBinding<string>("cityMcp", "point", "");
+        /// <summary>The names to draw over the map: [["Point A", left %, top %, sent], ...]. The rings are drawn by MarkOverlaySystem.</summary>
+        public readonly ValueBinding<string> marks = new ValueBinding<string>("cityMcp", "marks", "[]");
+        /// <summary>The marked places, on the ground or on the water above it.</summary>
+        public static readonly List<(string name, float3 at, bool sent)> Now = new List<(string, float3, bool)>();
         private int m_Count;
+        private float m_Next;
 
         public void Tick()
         {
             var k = Keyboard.current;
             shift.Update(k != null && k.shiftKey.isPressed && Application.isFocused && MainThreadSystem.InCity);
+            float now = Time.realtimeSinceStartup;
+            if (now >= m_Next)
+            {
+                m_Next = now + 0.2f;
+                Now.Clear();
+                if (!MainThreadSystem.InCity) Chat.Unmark();
+                else
+                {
+                    var all = Chat.Marks();
+                    if (all.Count > 0) Place(all);
+                }
+            }
+            marks.Update(Labels());
+        }
+
+        private static void Place(List<MapMarks.Mark> all)
+        {
+            var ground = City.Sys<TerrainSystem>().GetHeightData();
+            var water = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
+            deps.Complete();
+            foreach (var m in all)
+            {
+                var p = new float3(m.x, 0, m.z);
+                p.y = TerrainUtils.SampleHeight(ref ground, p) + math.max(0f, WaterUtils.SampleDepth(ref water, p));
+                Now.Add((m.name, p, m.sent));
+            }
+        }
+
+        /// <summary>Where each name is on the screen now, for the window's browser: it follows the camera, so this runs each frame.</summary>
+        private static string Labels()
+        {
+            var cam = Now.Count > 0 ? Camera.main : null;
+            if (cam == null) return "[]";
+            var parts = new List<string>();
+            foreach (var (name, at, sent) in Now)
+            {
+                var v = cam.WorldToViewportPoint(at);
+                if (v.z <= 0f || v.x < -0.05f || v.x > 1.05f || v.y < -0.05f || v.y > 1.05f) continue; // behind the camera, or off the screen
+                parts.Add(string.Format(CultureInfo.InvariantCulture, "[\"{0}\",{1:0.00},{2:0.00},{3}]", name, v.x * 100f, (1f - v.y) * 100f, sent ? 1 : 0));
+            }
+            return "[" + string.Join(",", parts) + "]";
         }
 
         public void Click()
@@ -48,6 +98,31 @@ namespace CityMcp
             var water = new WaterSurfacesData(depths, default, false);
             if (WaterUtils.Raycast(ref water, ref ground, line, false, out float wet, out _) && WaterUtils.SampleDepth(ref depths, MathUtils.Position(line, wet)) > 0.2f) t = math.min(t, wet);
             return t > 1f ? (float2?)null : MathUtils.Position(line, t).xz;
+        }
+    }
+
+    /// <summary>A ring and a dot at each marked point: blue while it is in the text box, yellow while the agent works with it, as the areas of a plan.</summary>
+    public partial class MarkOverlaySystem : GameSystemBase
+    {
+        private OverlayRenderSystem m_Overlay;
+
+        protected override void OnCreate() { base.OnCreate(); m_Overlay = World.GetOrCreateSystemManaged<OverlayRenderSystem>(); }
+
+        protected override void OnUpdate()
+        {
+            if (MapPoint.Now.Count == 0 || !MainThreadSystem.InCity) return;
+            var cam = Camera.main;
+            if (cam == null) return;
+            float3 eye = cam.transform.position;
+            var buffer = m_Overlay.GetBuffer(out var deps);
+            deps.Complete();
+            foreach (var (_, at, sent) in MapPoint.Now)
+            {
+                var color = sent ? new Color(1f, 0.8f, 0.2f, 0.95f) : new Color(0.35f, 0.8f, 1f, 0.95f);
+                float size = math.clamp(math.distance(eye, at) * 0.025f, 8f, 160f); // about as large on the screen from near and far
+                buffer.DrawCircle(color, new Color(0f, 0f, 0f, 0f), size * 0.12f, OverlayRenderSystem.StyleFlags.Projected, new float2(0f, 1f), at, size);
+                buffer.DrawCircle(color, at, size * 0.2f);
+            }
         }
     }
 }

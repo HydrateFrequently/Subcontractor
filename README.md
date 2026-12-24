@@ -127,6 +127,7 @@ Demolished things, roads included, terrain and money do not come back, and refun
 
 ## Points on the map
 While the cursor is in the text box, hold **Shift** and click the map: the prompt gets a line with that place, such as `Point A 120, -340` (x to the east, z to the north, in metres). The next clicks become Point B, Point C and so on, and each new prompt starts at A again. Then write what to do with them, for example "Build a highway from A through B to C". The game's own tool does not react to these clicks.
+Each point is marked on the map with a ring and its name: blue while it is in the text box, yellow once it is sent. Delete the point from the text and its marker goes too. The markers of a sent prompt stay until the agent has finished it, and with a plan until the plan is built or ended; when the agent asks you something first, they stay for your answer.
 
 ## Chat window
 - **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.

@@ -19,6 +19,8 @@ const heading$ = bindValue(G, "heading", -1); // where the camera looks, in degr
 const shift$ = bindValue(G, "shift", false); // Shift is down, in a city
 const point$ = bindValue(G, "point", ""); // the last place clicked with Shift: "number:x, z"
 
+const marks$ = bindValue(G, "marks", "[]"); // the points on the map, on the screen: [["Point A", left %, top %, sent], ...]
+
 const { Scrollable, FloatingButton, Tooltip } = window["cs2/ui"] || {}; // the game's own: the scroll bar, the round buttons at the top left, and the hint at the mouse
 
 // The button and the window sit in different places of the game's screen, so whether the window is open is kept here.
@@ -334,8 +336,10 @@ const MAX = 4000; // characters in a prompt
 // Shift+click on the map writes a line like "Point A 120, -340" into the prompt. The letters go on from the last one in the text: A to Z, then AA.
 let pointSeen = null; // the last click that was written, so that opening the window again does not write it twice
 const letters = (n) => (n > 26 ? letters(Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + (n - 1) % 26);
+const POINT = /\bPoint ([A-Z]{1,2}) -?\d{1,5}, -?\d{1,5}\b/g; // as in MapMarks.cs
+let pointsTold = null; // the points of the text box, as the mod knows them: it marks them on the map
 const withPoint = (text, at) => {
-  const last = [...text.matchAll(/^Point ([A-Z]{1,2}) -?\d+, -?\d+/gm)].reduce((n, m) => Math.max(n, [...m[1]].reduce((v, c) => v * 26 + c.charCodeAt(0) - 64, 0)), 0);
+  const last = [...text.matchAll(POINT)].reduce((n, m) => Math.max(n, [...m[1]].reduce((v, c) => v * 26 + c.charCodeAt(0) - 64, 0)), 0);
   const t = text + (text && !text.endsWith("\n") ? "\n" : "") + "Point " + letters(last + 1) + " " + at + "\n";
   return t.length > MAX ? text : t; // never half a point
 };
@@ -423,6 +427,7 @@ function Window({ onClose }) {
   const [sized, grow, ungrow] = useResize(box);
   const [, count] = React.useState(0), redraw = () => count((n) => n + 1);
   const [focus, setFocus] = React.useState(false);
+  React.useEffect(() => { const p = (text.match(POINT) || []).join("\n"); if (p !== pointsTold) { pointsTold = p; trigger(G, "draftPoints", p); } }, [text]);
   // While Shift is down and the text box is in use, an invisible sheet takes the clicks on the map, so that the game's own tool does not.
   const shift = useValue(shift$), point = useValue(point$), field_ = React.useRef(null);
   const [held, setHeld] = React.useState(false); // after the first click until Shift is up, also if that click took the focus from the text box
@@ -549,6 +554,12 @@ function Window({ onClose }) {
       clock && !s.busy && !sure ? hint("Load the backup of " + clock, h("div", { className: "citymcp-act citymcp-backup", onClick: () => setSure(s.backup) }, icon("undo"), "Backup " + clock)) : null) : null)));
 }
 
+/** The names beside the points on the map. The rings are drawn by the game; this text stays readable from every distance. */
+function Marks() {
+  const raw = useValue(marks$), list = React.useMemo(() => JSON.parse(raw), [raw]);
+  return list.length ? h("div", { className: "citymcp-marks" }, list.map(([name, x, y, sent], i) => h("div", { key: i, className: "citymcp-mark" + (sent ? " citymcp-mark-sent" : ""), style: { left: x + "%", top: y + "%" } }, name))) : null;
+}
+
 function Chat() {
   return useShown() ? h(Window, { onClose: () => show(false) }) : null;
 }
@@ -562,4 +573,4 @@ function Toggle() {
 }
 
 export const hasCSS = true;
-export default (registry) => { registry.append("GameTopLeft", Toggle); registry.append("Game", Chat); };
+export default (registry) => { registry.append("GameTopLeft", Toggle); registry.append("Game", Marks); registry.append("Game", Chat); };
