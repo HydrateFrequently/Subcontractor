@@ -1,0 +1,209 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace RampSolver
+{
+    /// <summary>A place with its height.</summary>
+    public struct P
+    {
+        public double x, y, z;
+        public P(V v, double y) { x = v.x; this.y = y; z = v.z; }
+        public V Flat => new V(x, z);
+    }
+
+    /// <summary>One road between two nodes as the game builds it: a curve with four points. Traffic of a one-way road runs from a to d.</summary>
+    public sealed class Bit
+    {
+        public string track;
+        public Kind kind;
+        public int lanes;
+        public bool twoWay;
+        public P a, b, c, d;
+        /// <summary>Numbers of its nodes. The curve ends beside the node where a road gets a lane more or parts.</summary>
+        public int from, to;
+        public double length;
+        /// <summary>Metres that the curve is beside the planned line at most.</summary>
+        public double off;
+        public V At(double t) { double u = 1 - t, i = u * u * u, j = 3 * u * u * t, k = 3 * u * t * t, l = t * t * t; return new V(a.x * i + b.x * j + c.x * k + d.x * l, a.z * i + b.z * j + c.z * k + d.z * l); }
+    }
+
+    /// <summary>
+    /// Cuts the lines of a finished plan into roads. Nodes are where ramps leave and join, where a lane begins or ends, and on bridges where a pillar
+    /// can stand: the game puts pillars at the nodes, so none is over another road.
+    /// </summary>
+    public sealed class Pieces
+    {
+        public readonly List<Bit> bits = new List<Bit>();
+        public readonly List<P> nodes = new List<P>();
+        private const double kLongest = 140, kShortest = 24, kSame = 13, kFit = 0.35;
+
+        private sealed class Stop { public double s; public int node; }
+        private readonly Plan m_Plan;
+        private readonly int m_Most;
+        private readonly Dictionary<Track, List<Stop>> m_Stops = new Dictionary<Track, List<Stop>>();
+        private readonly List<int> m_Into = new List<int>(); // a node that became part of another one
+
+        /// <summary>most: the most lanes that a one-way highway of this city can have.</summary>
+        public Pieces(Plan plan, int most = 5)
+        {
+            m_Plan = plan; m_Most = most; var roads = plan.tracks.Where(t => t.kind != Kind.Fixed).ToList();
+            foreach (var t in roads) m_Stops[t] = new List<Stop>();
+            foreach (var m in plan.mouths)
+            {
+                int n = Node(); Put(m.ramp, m.leaves ? m.ramp.first : m.ramp.Last, n);
+                Put(m.host, m.side == Side.On ? (m.leaves ? m.host.Last : m.host.first) : m.station, n);
+            }
+            Ends(roads);
+            // Where a lane more begins or ends.
+            foreach (var m in plan.mouths)
+            {
+                if (m.side == Side.On || m.host.kind == Kind.Ramp) continue;
+                double s = m.station + (m.leaves ? -1 : 1) * plan.limits.extra;
+                if (s > m.host.first + kShortest && s < m.host.Last - kShortest && !m_Stops[m.host].Any(x => Math.Abs(x.s - s) < kShortest)) Put(m.host, s, Node());
+            }
+            foreach (var t in roads) Cut(t);
+            Places();
+        }
+
+        private int Node() { m_Into.Add(m_Into.Count); return m_Into.Count - 1; }
+        private int Root(int n) { while (m_Into[n] != n) n = m_Into[n]; return n; }
+
+        /// <summary>Puts a node on a track, or joins it to the one that is there already.</summary>
+        private void Put(Track t, double s, int node)
+        {
+            var near = m_Stops[t].FirstOrDefault(x => Math.Abs(x.s - s) < kSame);
+            if (near != null) { m_Into[Root(node)] = Root(near.node); return; }
+            m_Stops[t].Add(new Stop { s = s, node = node });
+        }
+
+        /// <summary>The ends that no ramp's mouth has given a node: they meet other ends, or stand on another road.</summary>
+        private void Ends(List<Track> roads)
+        {
+            var open = new List<Tuple<Track, bool>>();
+            foreach (var t in roads) foreach (bool start in new[] { true, false }) if (!m_Stops[t].Any(x => Math.Abs(x.s - (start ? t.first : t.Last)) < 1)) open.Add(Tuple.Create(t, start));
+            foreach (var e in open)
+            {
+                var t = e.Item1; var at = t.p[e.Item2 ? 0 : t.Count - 1]; int n = Node(); double s = e.Item2 ? t.first : t.Last;
+                m_Stops[t].Add(new Stop { s = s, node = n });
+                foreach (var o in roads)
+                {
+                    if (o == t && !t.level || o != t && !m_Plan.joints.Any(j => j.Has(t, o) && (j.at - at).Length < j.reach + 5)) continue;
+                    if (o == t) { if (!e.Item2) m_Into[Root(n)] = Root(m_Stops[t].First(x => Math.Abs(x.s - t.first) < 1).node); continue; } // a ring closes
+                    bool end = false;
+                    if (!o.level) foreach (var x in m_Stops[o]) if ((x.s < o.first + 1 || x.s > o.Last - 1) && (o.At(x.s, out _) - at).Length < kSame) { m_Into[Root(n)] = Root(x.node); end = true; }
+                    if (end || t.kind == Kind.Main && o.kind == Kind.Main) continue;
+                    int k = 0; for (int i = 1; i < o.Count; i++) if ((o.p[i] - at).Length < (o.p[k] - at).Length) k = i;
+                    double there = o.Station(k) + (at - o.p[k]).Dot(V.Along(o.heading[k]));
+                    if ((o.At(there, out _) - at).Length < o.width / 2 + 3 && (o.level || there > o.first + kSame && there < o.Last - kSame)) Put(o, there, n);
+                }
+            }
+        }
+
+        /// <summary>Lanes that ramps add at a place of a road, and how far its middle moves to the right for them.</summary>
+        private int Lanes(Track t, double s, out double right, int deep = 0)
+        {
+            int n = t.lanes; right = 0;
+            if (deep < 5)
+                foreach (var m in m_Plan.mouths)
+                {
+                    if (m.host != t || m.side == Side.On) continue;
+                    double far = t.kind == Kind.Ramp ? 1e6 : m_Plan.limits.extra + kShortest / 2;
+                    if (m.leaves ? s > m.station || s < m.station - far : s < m.station || s > m.station + far) continue;
+                    int more = Math.Min(Lanes(m.ramp, m.leaves ? m.ramp.first + 1 : m.ramp.Last - 1, out _, deep + 1), m_Most - n); if (more <= 0) continue;
+                    n += more; right += (m.side == Side.Left ? -1 : 1) * more * m_Plan.limits.lane / 2;
+                }
+            return n;
+        }
+
+        private void Cut(Track t)
+        {
+            var stops = m_Stops[t].OrderBy(x => x.s).ToList(); var free = Solver.Free(m_Plan, t);
+            if (t.level && stops.Count > 2)
+            {
+                // A ring has no beginning: it starts at the first road that meets it.
+                stops.RemoveAt(stops.Count - 1); stops.RemoveAt(0); int at = t.Index(stops[0].s), n = t.Count - 1; double by = stops[0].s; var was = free;
+                t = t.Turned(at); free = Enumerable.Range(0, n + 1).Select(i => was[(at + i) % n]).ToArray();
+                foreach (var x in stops) x.s -= by; stops.Add(new Stop { s = t.Last, node = stops[0].node });
+            }
+            for (int i = 0; i + 1 < stops.Count; i++)
+            {
+                double a = stops[i].s, b = stops[i + 1].s; int n = stops[i].node; double right; int lanes = Lanes(t, (a + b) / 2, out right);
+                while (b - a > 1)
+                {
+                    // Beside a ramp, until the two are apart, a road stays one piece: the game makes that stretch one surface.
+                    double least = a + kShortest, end = b;
+                    foreach (var m in m_Plan.mouths)
+                    {
+                        double from = m.host == t && m.side != Side.On ? m.station : m.ramp == t && m.side != Side.On ? m.leaves ? t.first : t.Last : 1e9; if (from > 1e8) continue;
+                        if (m.leaves && Math.Abs(from - a) < 2) least = Math.Max(least, a + 60);
+                        if (!m.leaves && Math.Abs(from - b) < 2) end = b - 60;
+                    }
+                    double cut = b;
+                    if (!(b - a < kLongest && Good(t, a, b, right, free, true)))
+                        for (double s = Math.Min(a + kLongest, end - (end == b ? kShortest : 0)); ; s -= t.step)
+                        {
+                            if (s < least) { cut = Best(t, a, b, right, free); break; }
+                            if (Good(t, a, s, right, free, false)) { cut = s; break; }
+                        }
+                    int next = cut == b ? stops[i + 1].node : Node();
+                    bits.Add(Make(t, a, cut, right, lanes, n, next)); n = next; a = cut;
+                }
+            }
+        }
+
+        /// <summary>Where nothing is quite right: the place that is the least wrong.</summary>
+        private double Best(Track t, double a, double b, double right, bool[] free)
+        {
+            double best = b, least = b - a > kLongest * 1.4 ? 1e9 : Make(t, a, b, right, 1, 0, 0).off;
+            for (double s = Math.Min(a + kLongest, b - kShortest); s >= a + kShortest; s -= t.step)
+            {
+                // A pillar on a road is worse than a line that is a little off.
+                double bad = Make(t, a, s, right, 1, 0, 0).off + (free[t.Index(s)] ? 0 : 3) + (s - a < 45 ? 0.6 : 0) + 0.2; if (bad < least) { least = bad; best = s; }
+            }
+            return best;
+        }
+
+        /// <summary>A piece from a to b follows the line closely, is not too long for a bridge, and ends where a pillar can stand.</summary>
+        private bool Good(Track t, double a, double b, double right, bool[] free, bool last)
+        {
+            int i = t.Index(a), k = t.Index(b); double high = 0; for (int x = i; x <= k; x++) high = Math.Max(high, t.y[x] - m_Plan.Ground(t, x));
+            if (high > 3 && b - a > m_Plan.limits.bridge + 1) return false;
+            if (!last && high > 3 && !free[k]) return false;
+            return Make(t, a, b, right, 1, 0, 0).off < kFit;
+        }
+
+        private static Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
+        {
+            var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, from = from, to = to, length = b - a };
+            double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a, near = Math.Min(t.step * 2, l / 4);
+            // As long as the line itself where it is moved to the side of a bend.
+            double k = 0; int n = Math.Max(4, (int)(l / 5)); V was = p; for (int i = 1; i <= n; i++) { var x = t.Beside(a + l * i / n, right, out _); k += (x - was).Length; was = x; }
+            k /= 3; double y0 = t.Height(a), y1 = t.Height(b), s0 = (t.Height(a + near) - y0) / near, s1 = (y1 - t.Height(b - near)) / near;
+            bit.a = new P(p, y0); bit.d = new P(q, y1); bit.b = new P(p + V.Along(h0) * k, y0 + s0 * k); bit.c = new P(q - V.Along(h1) * k, y1 - s1 * k);
+            for (int i = 1; i < 6; i++) { double best = 1e9; var c = bit.At(i / 6.0); for (int j = -4; j <= 4; j++) best = Math.Min(best, (t.Beside(a + l * Math.Max(0, Math.Min(1, i / 6.0 + j * 0.01)), right, out _) - c).Length); bit.off = Math.Max(bit.off, best); }
+            return bit;
+        }
+
+        /// <summary>Numbers the nodes from 0. Each is in the middle of the ends that meet there, except on a road that carries on, whose line it is on.</summary>
+        private void Places()
+        {
+            var number = new Dictionary<int, int>(); var ends = new List<List<P>>(); var through = new List<List<P>>();
+            Func<int, P, bool, int> Give = (n, at, main) => { n = Root(n); int k; if (!number.TryGetValue(n, out k)) { number[n] = k = ends.Count; ends.Add(new List<P>()); through.Add(new List<P>()); } (main ? through : ends)[k].Add(at); return k; };
+            foreach (var b in bits) { b.from = Give(b.from, b.a, b.kind == Kind.Road); b.to = Give(b.to, b.d, b.kind == Kind.Road); }
+            for (int k = 0; k < ends.Count; k++) { var l = through[k].Count > 1 ? through[k] : ends[k].Concat(through[k]).ToList(); nodes.Add(new P(new V(l.Average(p => p.x), l.Average(p => p.z)), l.Average(p => p.y))); }
+            // A ramp that ends at a normal road ends in its middle.
+            foreach (var b in bits) if (b.kind == Kind.Ramp) { if (through[b.from].Count > 1) b.a = nodes[b.from]; if (through[b.to].Count > 1) b.d = nodes[b.to]; }
+        }
+
+        /// <summary>Whether traffic gets from one road to another. The names are those of tracks; a two-way road can be driven both ways.</summary>
+        public bool Drives(string from, string to, bool toEnd = true)
+        {
+            var seen = new HashSet<int>(); var next = new Queue<int>();
+            var first = bits.Where(b => b.track == from).ToList(); if (first.Count == 0) return false;
+            next.Enqueue(first[0].from); seen.Add(first[0].from);
+            while (next.Count > 0) { int n = next.Dequeue(); foreach (var b in bits) { if (b.from == n && seen.Add(b.to)) next.Enqueue(b.to); if (b.twoWay && b.to == n && seen.Add(b.from)) next.Enqueue(b.from); } }
+            var last = bits.Last(b => b.track == to); return seen.Contains(last.to);
+        }
+    }
+}

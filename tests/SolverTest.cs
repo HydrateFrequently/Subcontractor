@@ -55,6 +55,24 @@ internal static class SolverTest
         }
     }
 
+    /// <summary>Cut into roads, it still follows the lines, hangs together, and every direction can be driven.</summary>
+    private static void Cut(string what, Recipe r, Plan p)
+    {
+        if (r.name == "Single point" || r.name == "Diverging diamond") return; // their crossings on one level are not cut into roads yet
+        var c = new Pieces(p);
+        foreach (var b in c.bits)
+        {
+            Check(b.length > 12, $"{what}: a piece of {b.track} is {b.length:0} m short"); Check(b.length < 200, $"{what}: a piece of {b.track} is {b.length:0} m long");
+            Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
+            foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 9 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
+        }
+        foreach (string w in p.ways)
+        {
+            int i = w.IndexOf(" to ", StringComparison.Ordinal); if (i < 0) continue; string from = w.Substring(0, i), to = w.Substring(i + 4); if (r.name == "Half diamond" && (from == "road") == (to == "A+")) continue;
+            foreach (string t in to == "road" ? p.tracks.Where(x => x.kind == Kind.Road && (x.name == "road" || x.name == "road out")).Take(1).Select(x => x.name) : new[] { to }) Check(c.Drives(from == "road" ? p.tracks.First(x => x.name == "road" || x.name == "road in").name : from, t), $"{what}: no way from {from} to {to}");
+        }
+    }
+
     private static int Main(string[] args)
     {
         var watch = Stopwatch.StartNew();
@@ -74,7 +92,7 @@ internal static class SolverTest
                     string what = $"{x.name}, {g:0.#} degrees, " + (c == 0 ? "straight" : $"bend of {c:0} m"); var w = Stopwatch.StartNew(); Plan first = null;
                     var q = Solver.Run(Place(x, g, c, 24), x, p => first = first ?? p);
                     if (q.Best == null) q = Solver.Run(Place(x, g, c, 80), x);
-                    Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best != null) Sound(what, q.Best);
+                    Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best != null) { Sound(what, q.Best); Cut(what, x, q.Best); }
                     if (w.ElapsedMilliseconds > 8000) lock (s_Lock) slow.Add($"{what}: {w.ElapsedMilliseconds / 1000.0:0.0} s");
                 });
             }

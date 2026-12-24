@@ -87,22 +87,30 @@ namespace RampSolver
             return null;
         }
 
+        /// <summary>For each place of a track whether a pillar can stand there: not on a road below, and not right beside it.</summary>
+        public static bool[] Free(Plan p, Track up)
+        {
+            var free = Enumerable.Repeat(true, up.Count).ToArray();
+            foreach (var m in p.meetings)
+            {
+                if (m.same || m.Over != up) continue;
+                var low = m.Under; double near = low.width / 2 + p.limits.pillar; int a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - 1), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + 1);
+                var il = m.aOver ? m.ib : m.ia; int from = Math.Max(0, il.Min() - 4), to = Math.Min(low.Count - 1, il.Max() + 4);
+                for (int i = a; i <= b; i++) for (int j = from; j <= to; j++) if ((up.p[i] - low.p[j]).Length < near) { free[i] = false; break; }
+            }
+            return free;
+        }
+
         /// <summary>A bridge needs a place for a pillar at least every so many metres, and none may stand on a road below.</summary>
         private static string Spans(Plan p)
         {
-            foreach (var g in p.meetings.Where(m => !m.same).GroupBy(m => m.Over))
+            foreach (var t in p.meetings.Where(m => !m.same).Select(m => m.Over).Distinct())
             {
-                var free = Enumerable.Repeat(true, g.Key.Count).ToArray();
-                foreach (var m in g)
-                {
-                    var up = m.Over; var low = m.Under; double near = low.width / 2 + p.limits.pillar; int a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - 1), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + 1);
-                    var il = m.aOver ? m.ib : m.ia; int from = Math.Max(0, il.Min() - 4), to = Math.Min(low.Count - 1, il.Max() + 4);
-                    for (int i = a; i <= b; i++) for (int j = from; j <= to; j++) if ((up.p[i] - low.p[j]).Length < near) { free[i] = false; break; }
-                }
+                var free = Free(p, t);
                 for (int i = 0, run = 0; i < free.Length; i++)
                 {
                     run = free[i] ? 0 : run + 1;
-                    if ((run + 1) * g.Key.step > p.limits.bridge) return $"{g.Key.name} has no place for a pillar over {Math.Round((run + 1) * g.Key.step)} m at {g.Key.p[i]}";
+                    if ((run + 1) * t.step > p.limits.bridge) return $"{t.name} has no place for a pillar over {Math.Round((run + 1) * t.step)} m at {t.p[i]}";
                 }
             }
             return null;

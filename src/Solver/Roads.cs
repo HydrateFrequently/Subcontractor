@@ -107,7 +107,8 @@ namespace RampSolver
                 if (!a || all) if (plan.Reach(on, h.host, b + far, false, new[] { L(c, n), L(c + V.Along(n) * 150, g + slant) }, new[] { 110.0, 150 }, l, 0.5, out why) == null) return why;
                 plan.Join(c, 40, "road", off, on);
                 // The loop: with the road for a bit, then to the right all the way round.
-                double side = site.roadWidth / 2 * (a ? -1 : 1); var p = h.road.Beside(-start, side, out double way); double s = h.Beside(start) + (a ? -200 : 200);
+                // It meets the road at an angle that a junction can have.
+                var p = h.road.At(-start, out double way); double meet = 40 * kPi / 180; way += a ? -meet : meet; double s = h.Beside(start) + (a ? -200 : 200);
                 Track t;
                 if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, 170, false);
                 else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, -170, false);

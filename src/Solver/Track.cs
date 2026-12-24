@@ -163,6 +163,14 @@ namespace RampSolver
             return t;
         }
 
+        /// <summary>A ring that begins at another of its places.</summary>
+        public Track Turned(int at)
+        {
+            int n = p.Length - 1; var t = (Track)MemberwiseClone(); t.p = new V[n + 1]; t.heading = new double[n + 1]; t.y = y == null ? null : new double[n + 1];
+            for (int i = 0; i <= n; i++) { int k = (at + i) % n; t.p[i] = p[k]; if (y != null) t.y[i] = y[k]; t.heading[i] = heading[k] + (at + i >= n ? heading[n] - heading[0] : 0); }
+            return t;
+        }
+
         /// <summary>The part between two distances, with the same distances.</summary>
         public Track Part(double from, double to)
         {
