@@ -231,6 +231,14 @@ namespace CityMcp
             float2 lo = j.ask.points[0], hi = lo;
             foreach (var p in j.ask.points) { lo = math.min(lo, p); hi = math.max(hi, p); }
             var box = new Bounds2(lo - 900f, hi + 900f);
+            // The new road goes on from the grade that the old one has at its end.
+            float? Grade(List<Open> ends)
+            {
+                var l = ends.Where(o => o.edge != Entity.Null && EM.HasComponent<Curve>(o.edge)).ToList();
+                if (l.Count == 0) return null;
+                return l.Average(o => { var c = EM.GetComponentData<Curve>(o.edge).m_Bezier; bool last = EM.GetComponentData<Edge>(o.edge).m_End == o.node; var d = last ? c.d - c.c : c.b - c.a; return math.clamp(d.y / math.max(0.5f, math.length(d.xz)), -0.2f, 0.2f) * (last ? 1f : -1f); });
+            }
+            j.ask.gradeA = Grade(j.start); j.ask.gradeB = -Grade(j.end);
             var land = j.land = new Fit.Land { ground = City.Ground, water = Site.Water };
             foreach (var r in Site.Roads(box, new HashSet<Entity>(j.Ends.Select(o => o.edge)))) land.roads.Add(new Fit.Road { curve = r.curve, body = r.body, width = r.width, name = City.PrefabOf(r.e), id = Fmt.Id(r.e) });
             using (var all = City.Objects(box))
@@ -320,12 +328,12 @@ namespace CityMcp
         private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j)
         {
             // A ramp partway: first the same ramp a bit further along the highway.
-            int sent = 0;
+            int sent = 0; var clock = System.Diagnostics.Stopwatch.StartNew();
             if (j.Sides.Any())
                 foreach (float by in Partway.Shifts)
                     foreach (bool from in new[] { true, false })
                     {
-                        if ((from ? j.leave == null : j.join == null) || sent >= Partway.kAsk) continue;
+                        if ((from ? j.leave == null : j.join == null) || sent >= Partway.kAsk || clock.Elapsed.TotalSeconds > kSeconds / 2.0) continue;
                         var moved = await MainThreadSystem.City(() =>
                         {
                             Job o; try { o = Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; }
@@ -338,27 +346,78 @@ namespace CityMcp
                         sent++;
                         var said = await Send(moved, true);
                         if (said.ok) return (moved, null, said);
+                        Differ(moved.plan, "a ramp partway, not checked by the rules, the game says " + string.Join("; ", said.errors ?? new List<string>()));
                         lock (s_Kept) s_Kept.Remove(moved);
                     }
             var others = await MainThreadSystem.City(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
-            int next = 0, asked = 0;
-            while (next < others.Count)
+            var gone = j.Sides.SelectMany(s => s.gone).Select(Fmt.Id).ToList();
+            var refused = new List<(Fit.Plan plan, float2 at)>(); var doubted = new List<Fit.Plan>();
+            int next = 0, asked = 0, ruled = 0, alike = 0, nowhere = 0;
+            while (next < others.Count && clock.Elapsed.TotalSeconds < kSeconds)
             {
                 var found = await MainThreadSystem.City(() =>
                 {
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    while (next < others.Count && clock.ElapsedMilliseconds < 12) { var p = Fit.Try(j.land, others[next++], out Fit.Miss _); if (p != null) return p; }
+                    var part = System.Diagnostics.Stopwatch.StartNew();
+                    while (next < others.Count && part.ElapsedMilliseconds < 12)
+                    {
+                        var p = Fit.Try(j.land, others[next++], out Fit.Miss _);
+                        if (p == null) continue;
+                        if (refused.Any(x => Fit.Same(x.plan, p, x.at))) { alike++; continue; }
+                        // An end that moves takes its interchange along, so only the line itself can be checked now.
+                        var limits = GameLimits.Of(j.kind.entity);
+                        var broken = p.ask.Moved ? Fit.Curves(p).SelectMany(c => GameRules.Edge(c, limits, j.land)).ToList() : GameLimits.Check(j.Sides.SelectMany(s => s.courses).Concat(Lay(j, p)), j.land, gone);
+                        if (broken.Count == 0) return p;
+                        ruled++; if (!p.ask.Moved && doubted.Count < kDoubts) doubted.Add(p);
+                    }
                     return null;
                 });
                 if (found == null) continue;
                 if (found.ask.Moved) return (null, found, null);
                 var k = await MainThreadSystem.City(() => Keep(j, found));
-                var r = await Send(k, true);
-                if (r.ok) return (k, null, r);
+                var r = await Send(k, true); asked++;
+                if (r.ok) { Count("found"); return (k, null, r); }
                 lock (s_Kept) s_Kept.Remove(k);
-                if (++asked >= 5) break;
+                Differ(found, "the rules allow it, the game says " + string.Join("; ", r.errors ?? new List<string>()));
+                int before = refused.Count;
+                foreach (string e in r.errors ?? new List<string>()) if (Place(e) is float2 at) refused.Add((found, at));
+                // An error without a place is not about this line (the area of the job, its money), so another line gets the same.
+                if (refused.Count == before && ++nowhere >= kDoubts) break;
             }
+            // The copied rules may be too strict: before giving up, the game itself says about the first few that they threw out.
+            foreach (var p in doubted)
+            {
+                if (clock.Elapsed.TotalSeconds > kSeconds + 2f) break;
+                var k = await MainThreadSystem.City(() => Keep(j, p));
+                var r = await Send(k, true); asked++;
+                if (r.ok)
+                {
+                    string why = await MainThreadSystem.City(() => string.Join("; ", GameLimits.Check(k.courses, j.land, gone).Select(b => $"{b.rule} at {b.at.x:0},{b.at.z:0} by {b.by:0.00} {b.other}")));
+                    Differ(p, "the game allows it, the rules say " + why); Count("found among those the rules threw out");
+                    return (k, null, r);
+                }
+                lock (s_Kept) s_Kept.Remove(k);
+            }
+            Count("nothing found");
             return default;
+
+            void Count(string end) { if (Mod.Diagnostics) Mod.log.Info($"highway search: {end}; {next} of {others.Count} tried, {ruled} thrown out by the rules, {alike} like a refused one, {asked} checked by the game, {clock.Elapsed.TotalSeconds:0.0} s"); }
+        }
+
+        /// <summary>The whole search takes no longer than this. The rules are worked out in no time; it is the game's own check that needs frames.</summary>
+        private const double kSeconds = 20.0;
+        private const int kDoubts = 3;
+
+        /// <summary>Where an error of the game is, from its text such as "OverlapExisting at 12,-34 (...)", or null.</summary>
+        private static float2? Place(string error)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(error, @"^\w+ at (-?\d+),(-?\d+)");
+            return m.Success ? new float2(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : (float2?)null;
+        }
+
+        /// <summary>The copied rules and the game disagree: what about, so that the rules can be tuned from the log of a run.</summary>
+        private static void Differ(Fit.Plan p, string what)
+        {
+            if (Mod.Diagnostics) Mod.log.Info($"game rules differ: {what} | {p.ask.change}, {p.route.Length:0} m, bends {p.route.radius:0} m, {p.steepest * 100f:0.0}%, {p.ask.points[0].x:0},{p.ask.points[0].y:0} to {p.ask.points[p.ask.points.Count - 1].x:0},{p.ask.points[p.ask.points.Count - 1].y:0}, heights {string.Join(" ", p.y.Select(y => y.ToString("0.0")))}");
         }
 
         private static object Short(Kept k, Fit.Plan p, BuildResult said) => new
