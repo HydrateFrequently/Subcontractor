@@ -919,6 +919,9 @@ a=b.Agent(G(),types.SimpleNamespace(model=None)); a.prompt("x",job_id="j123"); t
     k = b.Tokens(); u0 = {"input_tokens": 2, "cache_creation_input_tokens": 3581, "cache_read_input_tokens": 649, "output_tokens": 4}
     fed = [k.feed({"type": "message_start", "message": {"id": "m1", "usage": u0}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 30}}), k.feed({"type": "message_start", "message": {"id": "m2", "usage": {"input_tokens": 100, "cache_read_input_tokens": 4000, "output_tokens": 1}}}), k.feed({"type": "message_delta", "usage": {"output_tokens": 70}}), k.feed({"type": "content_block_delta"}), k.feed({"type": "message_delta", "usage": {"output_tokens": "9", "input_tokens": -5}})]
     ok("tokens: running totals per answer, repeats not counted twice", k.totals() == (4232 + 4100, 100, 649 + 4000) and fed == [True, True, False, True, True, False, False], (k.totals(), fed))
+    ok("tokens: turns and the longest one; thinking only when it is told", k.turns() == {"turns": 2, "longest": 70}, k.turns())
+    k.feed({"type": "message_start", "message": {"id": "m9", "usage": {**u0, "output_tokens_details": {"thinking_tokens": 3}}}}); k.feed({"type": "message_delta", "usage": {**u0, "output_tokens": 90, "output_tokens_details": {"thinking_tokens": 60}}})
+    ok("  and with it", k.turns() == {"turns": 3, "longest": 90, "thinking": 60}, k.turns())
     # the real tool list, read from its source: the game's DLLs are needed to run it
     import re; src = (here.parent / "src/Tools.cs").read_text(); real = dict(re.findall(r'T\("(\w+)",\s*(?:true|false),\s*"(?:[^"\\]|\\.)*",\s*"((?:[^"\\]|\\.)*)"', src))
     sets = {k: set(re.findall(r'"(\w+)"', v)) for k, v in re.findall(r'HashSet<string> (s_\w+) = new HashSet<string>(?:\(s_\w+\))? \{([^}]*)\}', src)}

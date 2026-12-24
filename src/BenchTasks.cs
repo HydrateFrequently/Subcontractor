@@ -55,6 +55,7 @@ namespace CityMcp
             await Part("Even slope", new float2(450f, 250f), SlopeTask);
             // Last, so that the places of the parts before stay as they were. Flat along the highway, so that it has no cuttings: the joint asked for must be accepted.
             await Part("Ramps partway", new float2(1100f, 500f), c => RampTask(c, false), c => new[] { new Bounds2(c + new float2(-1000f, 240f), c + new float2(1000f, 360f)) });
+            await Networks();
         }
 
         // ---- the tasks ----
