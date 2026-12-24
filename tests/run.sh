@@ -13,6 +13,8 @@ build -out:layout.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/u
 build -out:fit.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FitTest.cs" "$s/Fit.cs" "$s/Layout.cs" "$s/NetTypes.cs" &
 build -out:trees.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/TreesTest.cs" "$s/TreeSpot.cs" &
 build -out:partway.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/PartwayTest.cs" "$s/Partway.cs" "$s/Layout.cs" "$s/NetTypes.cs" &
+build -out:made.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/MadeTest.cs" "$s/Made.cs" "$s/Partway.cs" "$s/Layout.cs" "$s/NetTypes.cs" &
+build -out:blueprint.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/BlueprintTest.cs" "$s/Blueprints.cs" "$s/Layout.cs" "$s/NetTypes.cs" &
 build -out:bench.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/BenchTest.cs" "$s/BenchReport.cs" "$s/SaveName.cs" &
 build -out:canvas.exe -r:Unity.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/CanvasTest.cs" "$s/Canvas.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} public void Info(object o) {} } public static class Mod { public static L log = new L(); public static bool Diagnostics => false; } }' > mod.cs
@@ -20,7 +22,7 @@ build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Enti
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
-bad=0; for x in shape split gaps layout fit trees partway bench canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
+bad=0; for x in shape split gaps layout fit trees partway made blueprint bench canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
 echo "== other mods"; mapfile -d '' mods < <(find "${CS2_MODS:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/pdx_mods}" \( -name Traffic.dll -o -name TrafficManager.dll \) -print0 2>/dev/null)
 mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1

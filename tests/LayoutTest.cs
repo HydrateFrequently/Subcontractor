@@ -18,7 +18,26 @@ static class L { static int bad; static void Ok(string n, bool c, object x=null)
    Ramp(At(k,-200),At(r,200),At(k,-120)); // right turns
    if (loops) Ramp(At(k,60),At(l,-60),At(k,150)); else Ramp(At(k,-60),At(l,60),At(k,0)); }
   return new Layout(P); }
+ // The game's single-point interchange as the logs describe it: 368 m, ramps of 24 m that all meet at one place of the road above. none: lanes read as 0.
+ static Layout Spui(bool none) { P=new List<Layout.Piece>(); int n=none?0:3; Action<float3,float2,float3,float2,int,float> bend=(a,u,b,v,l,w)=>P.Add(new Layout.Piece{ curve=Layout.Join(a,u,b,v), highway=true, oneway=true, lanes=l, width=w });
+  foreach (int s in new[]{1,-1}) { float2 d=new float2(0,s); Func<float,float,float,float3> At=(x,z,y)=>V(x*s,z*s,y); float2 e=new float2(s,0);
+   for (int i=0;i<4;i++) bend(At(12,-184+i*92,0),d,At(12,-92+i*92,0),d,n,16);
+   // Off on the right, up, and round to both sides; on again from both sides.
+   bend(At(12,-92,0),d,At(30,-24,8),d,none?0:1,8); bend(At(30,-24,8),d,At(54,0,8),e,none?0:1,8); bend(At(30,-24,8),d,At(6,0,8),-e,none?0:1,8);
+   bend(At(54,0,8),-e,At(30,24,8),d,none?0:1,8); bend(At(6,0,8),e,At(30,24,8),d,none?0:1,8); bend(At(30,24,8),d,At(12,92,0),d,none?0:1,8); }
+  foreach (var x in new[]{new[]{-154f,-54},new[]{-54f,-6},new[]{-6f,6},new[]{6f,54},new[]{54f,154}}) { Add(V(x[0],0,8),V(x[1],0,8),true,false,none?0:4); P[P.Count-1].width=20; } return new Layout(P); }
+ // A roundabout over the highway, with its slip roads.
+ static Layout Round(bool none) { P=new List<Layout.Piece>(); int n=none?0:3, one=none?0:1; Action<float3,float2,float3,float2,int,float> bend=(a,u,b,v,l,w)=>P.Add(new Layout.Piece{ curve=Layout.Join(a,u,b,v), highway=true, oneway=true, lanes=l, width=w });
+  Func<int,float3> ring=i=>V(105*(float)Math.Cos(i*Math.PI/4),105*(float)Math.Sin(i*Math.PI/4),8); Func<int,float2> along=i=>new float2(-(float)Math.Sin(i*Math.PI/4),(float)Math.Cos(i*Math.PI/4));
+  for (int i=0;i<8;i++) bend(ring(i),along(i),ring(i+1),along(i+1),one*2,12);
+  foreach (int s in new[]{1,-1}) { var d=new float2(0,s); for (int i=0;i<4;i++) bend(V(12*s,(-300+i*150)*s),d,V(12*s,(-150+i*150)*s),d,n,16); int o=s>0?0:4; bend(V(12*s,-150*s),d,ring(7+o),along(7+o),one,8); bend(ring(1+o),along(1+o),V(12*s,150*s),d,one,8); }
+  foreach (int s in new[]{1,-1}) Add(V(ring(0).x*s,ring(0).z,8),V(260*s,0,8),true,false,none?0:4); return new Layout(P); }
  static int Main() {
+  foreach (bool none in new[]{false,true}) { string z=none?", no lanes read":""; var q=Spui(none); var way=q.Throughs(true); q.Bends(way[0],out float h,out float rr,out float st); Ok("SPUI: its highway is straight"+z,way.Count==1&&h>1e5&&st<1e-4&&Math.Abs(way[0].centre.x)<1&&q.loose.Count==0,h+" "+rr+" "+st); Ok("SPUI: its last ramp pieces do not count, no weaving"+z,rr>30&&q.Weave()==null&&q.Missing().Count==0,rr+" "+q.Missing().Count);
+   q=Round(none); way=q.Throughs(true); q.Bends(way[0],out h,out rr,out st); Ok("roundabout interchange: its highway is straight"+z,way.Count==1&&h>1e5&&st<1e-4&&q.pieces.Count(p=>p.ring)==8,h+" "+rr+" "+st+" "+way.Count+" "+q.pieces.Count(p=>p.ring));
+   var c0=Cross(true); foreach (var p in c0.pieces) if (none) p.lanes=0; c0.Bends(c0.Throughs(true)[0],out h,out rr,out st); Ok("cloverleaf: its highway is straight"+z,h>1e5&&rr<200,h+" "+rr);
+   var pose0=new Layout.Pose(way[0],new float2(500,800),new float2(1,0),20,20); var mo=Layout.Mouths(way[0],pose0); Ok("mouths of a planned interchange: the highway's first"+z,mo.Count==4&&mo[0].pair&&math.distance(mo[0].At,new float2(800,800))<0.1f&&mo[0].dir.x>0.999f&&math.distance(mo[1].At,new float2(200,800))<0.1f&&Math.Abs(mo[0].Gap-24)<0.1f&&Math.Abs(mo[0].Y-20)<0.01f&&!mo[2].pair&&Math.Abs(mo[2].Y-28)<0.01f&&math.dot(mo[0].leave.xz-mo[0].enter.xz,Layout.Right(mo[0].dir))>0,string.Join(" ",mo.Select(m=>m.At))); }
+  { P=new List<Layout.Piece>(); Hw(V(12,-300),V(12,0)); Hw(V(12,60),V(12,300)); Hw(V(-12,300),V(-12,-300)); Ok("a highway with a gap has no way through",new Layout(P).Highway(0,2,16)==null); }
   var d=Diamond(); Ok("diamond: arms", d.arms.Count==4&&d.loose.Count==0, d.arms.Count); Ok("diamond: two highway arms with two carriageways", d.arms.Count(a=>a.highway&&a.Pair&&Math.Abs(a.Gap-20)<0.1)==2);
   Ok("diamond: no weaving", d.Weave()==null); Ok("diamond: every direction", d.Missing().Count==0, d.Missing().Count);
   var t=d.Throughs(true); Ok("diamond: one way through", t.Count==1&&t[0].others.Count==2, t.Count); Ok("diamond: centre", math.length(t[0].centre)<0.5f, t[0].centre); Ok("diamond: not for a two-way highway", d.Throughs(false).Count==0);
