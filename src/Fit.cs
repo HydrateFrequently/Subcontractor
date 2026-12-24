@@ -12,13 +12,17 @@ namespace CityMcp
     /// </summary>
     internal static class Fit
     {
-        public const float kPiece = 80f, kOverWater = 6f, kSpare = 1f, kCut = 6f, kFill = 12f, kOff = 150f;
+        public const float kPiece = 80f, kOverWater = 6f, kSpare = 1f, kOff = 150f;
         /// <summary>Steeper than this is not offered as a solution.</summary>
         public const float kSteep = 0.06f;
         /// <summary>Over a mountain a road at 4% stood 93 m above the ground (standard test, 2026-12-24): costly, and no player builds it unasked.</summary>
         public const float kTall = 40f;
 
-        public sealed class Road { public Bezier4x3 curve; public Bounds1 body; public float width; public string name, id; internal float2 lo, hi; internal bool known; }
+        /// <summary>
+        /// A road to cross. planned: it does not stand yet, but it is part of the same plan and is crossed like any other. owner: whose piece it is;
+        /// an Ask with the same owner does not look at it.
+        /// </summary>
+        public sealed class Road { public Bezier4x3 curve; public Bounds1 body; public float width; public string name, id; public bool planned; public object owner; internal float2 lo, hi; internal bool known; }
         public sealed class House { public float2 at, front, half; public float bottom, top; public bool placed; public string name, id; public object key; }
 
         public sealed class Land
@@ -46,6 +50,12 @@ namespace CityMcp
             public List<Flat> flats;
             /// <summary>The line is chosen already (exact arcs between two fixed ends, or a found way over the land): only heights and obstacles are worked out.</summary>
             public Layout.Route given;
+            /// <summary>The grade of the road that goes on at an open end, along the way from the first point to the last, or null when it is not known.</summary>
+            public float? gradeA, gradeB;
+            /// <summary>The points between the ends are corners of a worked-out line and not places that somebody asked for, so the line need not pass near them.</summary>
+            public bool exact;
+            /// <summary>Whose road this is, see Road.owner.</summary>
+            public object owner;
             /// <summary>How far an end was moved from where it is: the road can then only be built after that.</summary>
             public float2 movedA, movedB;
             public bool Moved => math.any(movedA != 0f) || math.any(movedB != 0f);
@@ -63,6 +73,10 @@ namespace CityMcp
             public Layout.Route route;
             public float[] along, y, land;
             public float steepest, highest, deepest;
+            /// <summary>Near a fixed end the grade changes faster than looks good, because nothing else reaches the height of the end.</summary>
+            public bool sharp;
+            /// <summary>There was no way to keep it nearly level at the places of later interchanges.</summary>
+            public bool notLevel;
             public List<Crossing> crossings = new List<Crossing>();
             /// <summary>Zoned buildings that it is built over.</summary>
             public List<House> gone = new List<House>();
@@ -72,16 +86,22 @@ namespace CityMcp
         /// <summary>Why it does not fit: bend, line, steep or building; where, and by how many metres.</summary>
         public sealed class Miss { public string kind, text; public float2 at; public float by; }
 
+        /// <summary>Not deeper than this into the ground: at three times 4 m the game makes a tunnel of a road, and nobody asked for one.</summary>
+        public const float kDeep = 11f;
+
         private static Miss No(string kind, float2 at, float by, string text) => new Miss { kind = kind, at = at, by = by, text = text };
 
         public static Plan Try(Land land, Ask a, out Miss miss)
         {
             miss = null;
-            var route = new Layout.Route(a.points, a.first, a.last, a.floor, a.later);
-            if (route.Length > 12000f) { miss = No("line", a.points[0], 0f, $"This is {route.Length / 1000f:0.0} km. At most 12 km in one call."); return null; }
-            if (route.radius < a.floor) { miss = No("bend", route.bend, a.floor - route.radius, $"There is no room for bends of {a.floor:0} m or more: the widest that fits is {route.radius:0} m, near {route.bend.x:0},{route.bend.y:0}."); return null; }
-            if (route.off > kOff) { miss = No("line", route.missed, route.off, $"With bends of {a.floor:0} m or more the road cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}."); return null; }
-            var along = route.Nodes(kPiece);
+            var route = Line(a);
+            if (route.Length > 12000f) { miss = No("line", route.At(0f, out float2 _), 0f, $"This is {route.Length / 1000f:0.0} km. At most 12 km in one call."); return null; }
+            if (a.given == null)
+            {
+                if (!Wide(route, a, out float2 tight, out float radius, out float floor)) { miss = No("bend", tight, floor - radius, $"There is no room for bends of {floor:0} m or more: the widest that fits is {radius:0} m, near {tight.x:0},{tight.y:0}."); return null; }
+                if (!a.exact && route.off > kOff) { miss = No("line", route.missed, route.off, $"With bends of {a.floor:0} m or more the road cannot pass nearer than {route.off:0} m to {route.missed.x:0},{route.missed.y:0}."); return null; }
+            }
+            var along = route.Nodes(Piece(a, route.radius));
             int n = along.Length - 1;
             // mean: the ground there. dry: the same for the heights, but nothing over water, or the bed of a channel would pull the road down.
             var mean = new float[n + 1]; var dry = new float[n + 1]; var low = new float[n + 1]; var high = new float[n + 1];
@@ -97,78 +117,104 @@ namespace CityMcp
             }
 
             float2 start = route.At(0f, out float2 out0), end = route.At(route.Length, out float2 in1);
-            int piece = 0;
+            // Everything that it meets, once: the heights are then worked out over and under it without looking again.
+            var wet = new List<Meet>(); var hits = new List<Meet>();
+            int piece = 0, block = 0; var beside = new List<Road>();
             for (float s = 0f; s <= route.Length; s += 5f)
             {
                 var p = route.At(s, out float2 d);
                 while (piece < n - 1 && s > along[piece + 1]) piece++;
-                float need = float.MinValue, most = float.MaxValue, rest = route.Length - s;
+                float need = float.MinValue, rest = route.Length - s;
                 // Near an open end it may still be low over the water: its height is given there.
                 float clear = kOverWater;
                 if (a.ya != null) clear = math.min(clear, math.lerp(1f, kOverWater, math.saturate(s / 250f)));
                 if (a.yb != null) clear = math.min(clear, math.lerp(1f, kOverWater, math.saturate(rest / 250f)));
                 for (int side = -1; side <= 1; side++) { var w = land.water(p + Layout.Right(d) * (side * a.reach)); if (w != null) need = math.max(need, w.Value + clear - a.below); }
-                foreach (var r in land.roads)
+                if (need > float.MinValue) wet.Add(new Meet { s = s, piece = piece, need = need });
+                // The roads near the next 50 m of it, so that not every road is looked at every 5 m.
+                if (block++ % 10 == 0) { beside.Clear(); var middle = route.At(math.min(s + 25f, route.Length), out float2 _); foreach (var r in land.roads) if (Near(r, middle, a.reach + 27f)) beside.Add(r); }
+                foreach (var r in beside)
                 {
-                    if (!Near(r, p, a.reach)) continue;
+                    if (!Near(r, p, a.reach) || r.owner != null && r.owner == a.owner) continue;
                     float t; if (MathUtils.Distance(r.curve.xz, p, out t) > a.reach + r.width / 2f) continue;
                     var q = MathUtils.Position(r.curve, t);
-                    if (Behind(a, s, rest, q.xz, start, out0, end, in1)) continue;
+                    if (Behind(a, s, rest, q.xz, start, out0, end, in1) || Joined(a, r, s, start, a.ya) || Joined(a, r, rest, end, a.yb)) continue;
                     float under = q.y + r.body.min - a.above - kSpare;
-                    if (under >= mean[piece] - 1f && under >= mean[piece + 1] - 1f) most = math.min(most, under); // a high bridge: go below it
-                    else need = math.max(need, q.y + r.body.max - a.below + kSpare);
+                    // under a high bridge: only when it does not have to be dug for
+                    hits.Add(new Meet { s = s, piece = piece, road = r, at = q, need = q.y + r.body.max - a.below + kSpare, most = under >= mean[piece] - 1f && under >= mean[piece + 1] - 1f ? under : float.MaxValue });
                 }
-                if (need > float.MinValue) Limit(low, along, piece, s, need, a, n, true);
-                if (most < float.MaxValue) Limit(high, along, piece, s, most, a, n, false);
             }
-
-            var y = Layout.Grade(along, dry, low, high, a.slope, a.ya, a.yb, kCut, kFill, out int bad, out float lack);
-            if (bad >= 0)
-            {
-                var p = route.At(along[bad], out float2 _);
-                miss = No("steep", p, lack, $"Too steep: at {p.x:0},{p.y:0} the road is {lack:0.0} m from the height it needs, at {a.slope * 100f:0.0}% at most.");
-                return null;
-            }
-            var plan = new Plan { ask = a, route = route, along = along, y = y, land = mean };
-            for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
-            for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - mean[i]); plan.deepest = math.max(plan.deepest, mean[i] - y[i]); }
-
-            // Near an open end that is high itself the road cannot be low yet.
-            int top = -1; float much = 0f;
+            foreach (var h in wet) Limit(low, along, h.piece, h.s, h.need, a, n, true);
+            var tall = new float[n + 1];
             for (int i = 0; i <= n; i++)
             {
-                var q = route.At(along[i], out float2 _);
-                var w = land.water(q);
-                float up = y[i] - math.max(mean[i], w ?? float.MinValue), may = a.tall;
-                if (a.ya != null) may = math.max(may, up + a.ya.Value - a.slope * along[i] - y[i] + 1f);
-                if (a.yb != null) may = math.max(may, up + a.yb.Value - a.slope * (route.Length - along[i]) - y[i] + 1f);
-                if (up > may && up > much) { top = i; much = up; }
+                // Near an open end that is high itself the road cannot be low yet.
+                float up = math.max(mean[i], land.water(route.At(along[i], out float2 _)) ?? float.MinValue);
+                tall[i] = up + a.tall;
+                if (a.ya != null) tall[i] = math.max(tall[i], a.ya.Value - a.slope * (along[i] - 150f) + 1f);
+                if (a.yb != null) tall[i] = math.max(tall[i], a.yb.Value - a.slope * (route.Length - along[i] - 150f) + 1f);
+                float down = mean[i] - kDeep;
+                if (a.ya != null) down = math.min(down, a.ya.Value + a.slope * (along[i] - 150f) - 1f);
+                if (a.yb != null) down = math.min(down, a.yb.Value + a.slope * (route.Length - along[i] - 150f) - 1f);
+                low[i] = math.max(low[i], down);
             }
-            if (top >= 0)
+            var steep = new float[n]; for (int i = 0; i < n; i++) steep[i] = a.slope;
+            // Sight lines go with the square of the speed, and so do bends: a ramp with tight bends may also change its grade faster.
+            float change = Profile.kChange * math.clamp(350f / math.max(a.floor, 1f), 1f, 4f);
+            var levels = Levels(route, a.flats, null); var all = a.later == null || a.later.Count == 0 ? levels : Levels(route, a.flats, a.later);
+            int bad = -1; float lack = 0f; bool sharp = false;
+            Func<bool, bool, List<Profile.Level>, float[]> heights = (over, free, flat) =>
             {
-                var p = route.At(along[top], out float2 _);
-                miss = No("high", p, much - a.tall, $"Too high: at {p.x:0},{p.y:0} the road would stand {much:0} m above the ground, and bridges stay under {a.tall:0} m. The ground falls away faster than {a.slope * 100f:0.0}% there.");
-                return null;
+                var lo = (float[])low.Clone(); var hi = (float[])high.Clone();
+                foreach (var h in hits) if (over || h.most == float.MaxValue) Limit(lo, along, h.piece, h.s, h.need, a, n, true);
+                foreach (var h in hits) if (!over && h.most < float.MaxValue) Limit(hi, along, h.piece, h.s, h.most, a, n, false);
+                // To go under a bridge it may be dug deeper.
+                for (int i = 0; i <= n; i++) if (hi[i] < lo[i] && lo[i] <= mean[i] - 1f) lo[i] = float.MinValue;
+                if (!free) for (int i = 0; i <= n; i++) if (tall[i] > lo[i]) hi[i] = math.min(hi[i], tall[i]);
+                return Profile.Best(along, dry, lo, hi, steep, change, a.ya, a.yb, a.gradeA, a.gradeB, flat, null, out bad, out lack, out sharp);
+            };
+            var y = heights(false, false, all); bool dropped = false;
+            if (y == null)
+            {
+                // First without the level places that only a later interchange wants, then over what it was to go under.
+                int first = bad; float by = lack; bool bridges = hits.Any(h => h.most < float.MaxValue);
+                if (all.Count > levels.Count) { y = heights(false, false, levels); dropped = y != null; }
+                if (y == null && bridges) y = heights(true, false, all);
+                if (y == null && bridges && all.Count > levels.Count) { y = heights(true, false, levels); dropped = y != null; }
+                if (y == null)
+                {
+                    var high1 = heights(false, true, levels) ?? (bridges ? heights(true, true, levels) : null);
+                    if (high1 == null)
+                    {
+                        var p = route.At(along[first], out float2 _);
+                        miss = No("steep", p, by, $"Too steep: at {p.x:0},{p.y:0} the road is {by:0.0} m from the height it needs, at {a.slope * 100f:0.0}% at most and without a kink in its slope.");
+                        return null;
+                    }
+                    int top = 0; for (int i = 1; i <= n; i++) if (high1[i] - tall[i] > high1[top] - tall[top]) top = i;
+                    var q = route.At(along[top], out float2 way); float much = high1[top] - math.max(mean[top], land.water(q) ?? float.MinValue);
+                    miss = No("high", q, much - a.tall, $"Too high: at {q.x:0},{q.y:0} the road would stand {much:0} m above the ground, and bridges stay under {a.tall:0} m. The ground falls away faster than {a.slope * 100f:0.0}% there.");
+                    return null;
+                }
             }
+            var plan = new Plan { ask = a, route = route, along = along, y = y, land = mean, sharp = sharp, notLevel = dropped };
+            for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
+            for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - mean[i]); plan.deepest = math.max(plan.deepest, mean[i] - y[i]); }
 
             // What it crosses, and the buildings in its way.
             var met = new Dictionary<Road, Crossing>();
             var hit = new HashSet<House>();
-            for (float s = 0f; s <= route.Length; s += 5f)
+            foreach (var m in hits)
+            {
+                float h = plan.At(m.s);
+                bool over = h > m.at.y;
+                float spare = over ? h + a.below - (m.at.y + m.road.body.max) : m.at.y + m.road.body.min - (h + a.above);
+                Crossing c;
+                if (!met.TryGetValue(m.road, out c) || spare < c.spare) met[m.road] = new Crossing { road = m.road, at = m.at.xz, over = over, spare = spare };
+            }
+            if (land.houses.Count > 0) for (float s = 0f; s <= route.Length; s += 5f)
             {
                 var p = route.At(s, out float2 _);
                 float h = plan.At(s);
-                foreach (var r in land.roads)
-                {
-                    if (!Near(r, p, a.reach)) continue;
-                    float t; if (MathUtils.Distance(r.curve.xz, p, out t) > a.reach + r.width / 2f) continue;
-                    var q = MathUtils.Position(r.curve, t);
-                    if (Behind(a, s, route.Length - s, q.xz, start, out0, end, in1)) continue;
-                    bool over = h > q.y;
-                    float spare = over ? h + a.below - (q.y + r.body.max) : q.y + r.body.min - (h + a.above);
-                    Crossing c;
-                    if (!met.TryGetValue(r, out c) || spare < c.spare) met[r] = new Crossing { road = r, at = q.xz, over = over, spare = spare };
-                }
                 foreach (var b in land.houses)
                 {
                     if (hit.Contains(b)) continue;
@@ -183,6 +229,87 @@ namespace CityMcp
             plan.crossings = met.Values.ToList();
             plan.gone = hit.ToList();
             return plan;
+        }
+
+        /// <summary>A place where the road meets water or another road. most: how high it may be to go under it, or MaxValue.</summary>
+        private struct Meet { public float s; public int piece; public float need, most; public Road road; public float3 at; }
+
+        private static Layout.Route Line(Ask a) => a.given ?? new Layout.Route(a.points, a.first, a.last, a.floor, a.later /* lead: pass compact */);
+
+        /// <summary>The smallest radius that is fine at a place.</summary>
+        public static float Floor(Ask a, float2 at)
+        {
+            float f = a.floor;
+            if (a.compact != null) foreach (var c in a.compact) if (math.distance(c.at, at) <= c.reach) f = math.min(f, c.floor);
+            return f;
+        }
+
+        /// <summary>Is every bend as wide as it has to be at its place? If not: where, what it is, and what it has to be.</summary>
+        private static bool Wide(Layout.Route route, Ask a, out float2 at, out float radius, out float floor)
+        {
+            at = route.bend; radius = route.radius; floor = a.floor;
+            if (radius >= a.floor) return true;
+            if (a.compact == null || a.compact.Count == 0) return false;
+            // The route only knows its tightest bend, so the others are measured on the line, over 20 m.
+            float worst = 1f; float2 d0; route.At(0f, out d0);
+            for (float s = 20f; s <= route.Length; s += 10f)
+            {
+                float2 d1, d2; route.At(s - 20f, out d1); route.At(s, out d2);
+                float turn = math.acos(math.clamp(math.dot(d1, d2), -1f, 1f));
+                if (turn < 0.005f) continue;
+                float2 _; var p = route.At(s - 10f, out _); float r = 20f / turn, f = Floor(a, p);
+                if (r / f < worst - 0.04f) { worst = r / f; at = p; radius = r; floor = f; }
+            }
+            return worst == 1f;
+        }
+
+        /// <summary>
+        /// How far apart nodes may be: the game cuts a bridge that is longer than 80 m in two, and the carriageway on the outside of a bend is
+        /// longer than the middle. Without this one carriageway has twice as many pillars as the other (CourseSplitSystem). Route.Nodes takes up to 1% more.
+        /// </summary>
+        private static float Piece(Ask a, float radius) => kPiece / 1.01f * (1f - math.min(0.3f, a.reach / math.max(radius, 1f)));
+
+        /// <summary>The level places as metres along the line. A place far from the line counts for nothing.</summary>
+        private static List<Profile.Level> Levels(Layout.Route route, IList<Flat> flats, IList<float2> later)
+        {
+            var r = new List<Profile.Level>();
+            Action<float2, float, float> add = (at, half, slope) =>
+            {
+                float best = 400f, where = -1f;
+                for (float s = 0f; s <= route.Length; s += 10f) { float2 _; float d = math.distance(route.At(s, out _), at); if (d < best) { best = d; where = s; } }
+                if (where >= 0f) r.Add(new Profile.Level { from = where - half, to = where + half, slope = slope });
+            };
+            if (flats != null) foreach (var f in flats) add(f.at, f.half, f.slope);
+            if (later != null) foreach (var q in later) add(q, Layout.Route.kStraight / 2f, Profile.kLevel);
+            return r;
+        }
+
+        /// <summary>
+        /// Two pieces of one plan that start at the same place part from each other there: they lie side by side for a while and do not cross.
+        /// So near that end the other one does not count, but it does further on.
+        /// </summary>
+        private static bool Joined(Ask a, Road r, float s, float2 end, float? y)
+        {
+            if (!r.planned || s > kShared + a.reach) return false;
+            foreach (var q in new[] { r.curve.a, r.curve.d }) if (math.distance(q.xz, end) < a.reach + 2f && (y == null || math.abs(q.y - y.Value) < 3f)) return true;
+            return false;
+        }
+        private const float kShared = 90f;
+
+        /// <summary>Would the one road be refused where the other was? They pass the place at nearly the same line and height.</summary>
+        public static bool Same(Plan a, Plan b, float2 at)
+        {
+            float2 pa, pb; float ha, hb;
+            if (!Pass(a, at, out pa, out ha) || !Pass(b, at, out pb, out hb)) return false;
+            return math.distance(pa, pb) < 4f && math.abs(ha - hb) < 1f;
+        }
+
+        private static bool Pass(Plan p, float2 at, out float2 where, out float y)
+        {
+            float best = p.ask.reach + 60f, on = -1f; where = default(float2); y = 0f;
+            for (float s = 0f; s <= p.route.Length; s += 4f) { float2 _; var q = p.route.At(s, out _); float d = math.distance(q, at); if (d < best) { best = d; on = s; where = q; } }
+            if (on >= 0f) y = p.At(on);
+            return on >= 0f;
         }
 
         private static bool Near(Road r, float2 p, float reach)
@@ -228,14 +355,36 @@ namespace CityMcp
             float2 from = a.points[0], to = a.points[a.points.Count - 1], u = math.normalizesafe(to - from), across = Layout.Right(u);
             float length = math.distance(from, to);
             var slopes = new List<float> { a.slope };
+            // A chosen line has no other ways: the caller chooses the next one.
+            if (a.given != null) { foreach (float s in new[] { 0.05f, kSteep }) if (s > a.slope + 0.001f && s <= steepest + 0.0001f) { var x = a.Copy(); x.slope = s; x.cost = (s - a.slope) * 4500f; x.change = $"up to {s * 100f:0}% steep"; r.Add(x); } return r; }
             foreach (float s in new[] { 0.05f, kSteep }) if (s > a.slope + 0.001f && s <= steepest + 0.0001f) slopes.Add(s);
             foreach (float s in slopes)
             {
                 float more = (s - a.slope) * 4500f;
                 string with = s > a.slope ? $"up to {s * 100f:0}% steep" : null;
                 if (with != null) { var x = a.Copy(); x.slope = s; x.cost = more; x.change = with; r.Add(x); }
-                foreach (float side in new[] { 60f, 120f, 200f, 300f, 450f, 600f })
-                    foreach (float f in new[] { 0.5f, 0.33f, 0.67f })
+                // Bends laid exactly from the one end to the other: they fit where a bend that is only tried does not.
+                if (a.first != null && a.last != null && a.points.Count == 2)
+                    foreach (float wide in new[] { 1f, 1.3f, 1.7f, 2.2f })
+                        foreach (var way in Exact(from, a.first.Value, to, a.last.Value, a.floor * wide))
+                        {
+                            float extra = -length; for (int i = 0; i + 1 < way.Count; i++) extra += math.distance(way[i], way[i + 1]);
+                            var x = a.Copy(); x.points = way; x.exact = true; x.slope = s; x.cost = 30f + more + math.max(0f, extra) * 0.2f;
+                            x.change = $"with bends of {a.floor * wide:0} m laid exactly between the two ends" + (with != null ? ", " + with : "");
+                            r.Add(x);
+                        }
+                foreach (float side in new[] { 40f, 60f, 90f, 120f, 160f, 200f, 250f, 300f, 375f, 450f, 600f })
+                {
+                    // All of the middle part to one side, round something long.
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        if (length < 1200f || side > length / 3f) continue;
+                        var x = a.Copy(); var via = math.round(from + u * (length * 0.3f) + across * (side * sign)); var next = math.round(from + u * (length * 0.7f) + across * (side * sign));
+                        x.points = new List<float2> { from, via, next, to }; x.slope = s; x.cost = side * 1.2f + more + (a.points.Count > 2 ? 100f : 0f);
+                        x.change = $"by way of {via.x:0},{via.y:0} and {next.x:0},{next.y:0}" + (with != null ? ", " + with : "");
+                        r.Add(x);
+                    }
+                    foreach (float f in new[] { 0.5f, 0.33f, 0.67f, 0.2f, 0.8f })
                         for (int sign = -1; sign <= 1; sign += 2)
                         {
                             if (side > length) continue;
@@ -244,6 +393,7 @@ namespace CityMcp
                             x.change = $"by way of {via.x:0},{via.y:0}" + (with != null ? ", " + with : "");
                             r.Add(x);
                         }
+                }
                 for (int e = 0; e < 2; e++)
                 {
                     if (e == 0 ? !moveA : !moveB) continue;
@@ -263,6 +413,50 @@ namespace CityMcp
                 }
             }
             return r.OrderBy(x => x.cost).ToList();
+        }
+
+        /// <summary>
+        /// The corners of the lines that leave from in one direction and arrive at to in another with a bend of exactly this radius at each end
+        /// and a straight part between them (the shortest such lines are Dubins paths). Up to four: each bend can go left or right.
+        /// </summary>
+        public static List<List<float2>> Exact(float2 from, float2 leave, float2 to, float2 arrive, float radius)
+        {
+            var found = new List<List<float2>>();
+            float r = radius * 1.003f; // a hair wider, so that rounding does not make it too tight
+            for (int s0 = -1; s0 <= 1; s0 += 2)
+                for (int s1 = -1; s1 <= 1; s1 += 2)
+                {
+                    float2 c0 = from + Layout.Right(leave) * (r * s0), c1 = to + Layout.Right(arrive) * (r * s1), w = c1 - c0, u;
+                    float h = r * (s1 - s0), d2 = math.lengthsq(w);
+                    if (d2 < 1f || d2 <= h * h) continue;
+                    // The straight part touches both circles: w is its length along u and h across it.
+                    u = math.normalize((w * math.sqrt(d2 - h * h) - Layout.Right(w) * h) / d2);
+                    float t0 = Turn(leave, u) * s0, t1 = Turn(u, arrive) * s1;
+                    if (t0 < -0.002f) t0 += 2f * math.PI; if (t1 < -0.002f) t1 += 2f * math.PI;
+                    if (t0 > 3.5f || t1 > 3.5f) continue; // nearly a loop
+                    var p = new List<float2> { from };
+                    Corners(p, from, leave, t0, s0, r);
+                    Corners(p, c1 - Layout.Right(u) * (r * s1), u, t1, s1, r);
+                    p.Add(to); found.Add(p);
+                }
+            return found;
+        }
+
+        /// <summary>By how much a turns to the right to become b.</summary>
+        private static float Turn(float2 a, float2 b) => math.atan2(math.dot(b, Layout.Right(a)), math.dot(b, a));
+
+        /// <summary>The corners of an arc, no more than 100 degrees in one. Returns where it ends.</summary>
+        private static float2 Corners(List<float2> to, float2 at, float2 dir, float turn, int side, float r)
+        {
+            if (turn < 0.01f) return at;
+            int k = (int)math.ceil(turn / 1.75f); float part = turn / k, cut = r * math.tan(part / 2f);
+            for (int i = 0; i < k; i++)
+            {
+                at += dir * cut; to.Add(at);
+                dir = math.normalize(dir * math.cos(part) + Layout.Right(dir) * (math.sin(part) * side));
+                at += dir * cut;
+            }
+            return at;
         }
     }
 }

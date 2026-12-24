@@ -59,19 +59,23 @@ namespace CityMcp
             if (last != null) { lo[n - 1] = hi[n - 1] = last.Value; }
 
             // What cannot be is found first: it is quicker, and the solver tries many roads that cannot be.
-            int at; double lack;
-            if (!Possible(len, lo, hi, steep, far, gradeFirst, gradeLast, out at, out lack))
+            int at; double lack; double[] way;
+            if (!Possible(len, lo, hi, steep, far, gradeFirst, gradeLast, out at, out lack, out way))
             {
                 // From the other side it may be a road or the water in the way, which says more than the end does.
                 if (at == n - 1 && last != null)
                 {
-                    int back; double less;
-                    if (!Possible(Turned(len), Turned(lo), Turned(hi), Turned(steep), Turned(far), -gradeLast, -gradeFirst, out back, out less) && back < n - 1) { at = n - 1 - back; lack = less; }
+                    int back; double less; double[] none;
+                    if (!Possible(Turned(len), Turned(lo), Turned(hi), Turned(steep), Turned(far), -gradeLast, -gradeFirst, out back, out less, out none) && back < n - 1) { at = n - 1 - back; lack = less; }
                 }
-                if (lack > 1.0) { bad = at; miss = (float)lack; return null; } // less than that is within the steps of the check
+                if (lack > 1.0) { bad = at; miss = (float)lack; return null; }
+                // Less than that is within the steps of the check: with a little more room it gives a start, and the search says whether it can be.
+                var lower = new double[n]; var upper = new double[n]; int a0; double l0;
+                for (int i = 0; i < n; i++) { lower[i] = lo[i] - 1.5; upper[i] = hi[i] + 1.5; }
+                if (!Possible(len, lower, upper, steep, far, gradeFirst, gradeLast, out a0, out l0, out way)) { bad = at; miss = (float)lack; return null; }
             }
 
-            var y = new Solver(len, ground, lo, hi, steep, most, far, first, last, gradeFirst, gradeLast, w).Run();
+            var y = new Solver(len, ground, lo, hi, steep, most, far, first, last, gradeFirst, gradeLast, way, w).Run();
             var r = new float[n];
             for (int i = 0; i < n; i++) r[i] = (float)y[i];
             double worst = 0.05;
@@ -101,13 +105,15 @@ namespace CityMcp
         /// <summary>
         /// Can it be done at all? Follows the road and keeps, for each grade that it can have, the lowest and highest place it can be at. The
         /// rules are such that everything between the two is possible as well. at: the first node that cannot be reached, lack: by how much.
+        /// way: heights that keep the rules, or nearly: where the search starts.
         /// </summary>
-        private static bool Possible(double[] len, double[] lo, double[] hi, double[] steep, double[] far, float? gradeFirst, float? gradeLast, out int at, out double lack)
+        private static bool Possible(double[] len, double[] lo, double[] hi, double[] steep, double[] far, float? gradeFirst, float? gradeLast, out int at, out double lack, out double[] way)
         {
             int n = lo.Length, m = 2 * kSteps + 1;
             const double none = double.PositiveInfinity;
             var g = new double[m]; var a = new double[m]; var b = new double[m]; var g2 = new double[m]; var a2 = new double[m]; var b2 = new double[m];
-            at = -1; lack = 0.0;
+            at = -1; lack = 0.0; way = null;
+            var grade = new double[n * m]; var least = new double[n * m]; var most = new double[n * m];
             for (int i = 0; i < n - 1; i++)
             {
                 double left = none, l = len[i];
@@ -148,9 +154,28 @@ namespace CityMcp
                         }
                     }
                     a2[k] = x; b2[k] = z;
+                    int c = (i + 1) * m + k; grade[c] = g2[k]; least[c] = x; most[c] = z;
                 }
                 if (left > 0.0) { at = i + 1; lack = left < 1e5 ? left : Math.Max(1.0, (Math.Abs((gradeFirst ?? 0f) - (gradeLast ?? 0f)) - far[i]) * l); return false; }
                 var t = g; g = g2; g2 = t; t = a; a = a2; a2 = t; t = b; b = b2; b2 = t;
+            }
+            // Back from the end, through the middle of what is possible.
+            way = new double[n]; int now = -1; double room = -none;
+            for (int k = 0; k < m; k++) { int c = (n - 1) * m + k; double r = most[c] - least[c]; if (r >= 0.0 && (r > room + 1e-6 || r > room - 1e-6 && Math.Abs(k - kSteps) < Math.Abs(now - kSteps))) { room = r; now = k; } }
+            if (now < 0) { way = null; return true; }
+            way[n - 1] = Math.Max(least[(n - 1) * m + now], Math.Min(most[(n - 1) * m + now], (least[(n - 1) * m + now] + most[(n - 1) * m + now]) / 2.0));
+            for (int i = n - 2; i >= 0; i--)
+            {
+                double was = grade[(i + 1) * m + now]; way[i] = way[i + 1] - was * len[i];
+                if (i == 0) break;
+                int best = now; room = -none;
+                for (int k = 0; k < m; k++)
+                {
+                    int c = i * m + k; if (least[c] > most[c]) continue;
+                    double r = Math.Min(Math.Min(way[i] - least[c], most[c] - way[i]), 1.0) - Math.Max(0.0, Math.Abs(grade[c] - was) - far[i]) * 1000.0;
+                    if (r > room) { room = r; best = k; }
+                }
+                now = best;
             }
             return true;
         }
@@ -172,7 +197,7 @@ namespace CityMcp
 
             private void Hinge(int r, double side, double where, double price) { row[count] = r; sign[count] = side; at[count] = side * where; cost[count] = price; count++; }
 
-            public Solver(double[] len, float[] ground, double[] lo, double[] hi, double[] steep, double[] most, double[] far, float? first, float? last, float? gradeFirst, float? gradeLast, Weights w)
+            public Solver(double[] len, float[] ground, double[] lo, double[] hi, double[] steep, double[] most, double[] far, float? first, float? last, float? gradeFirst, float? gradeLast, double[] start, Weights w)
             {
                 n = lo.Length; m = 3 * n; int max = 12 * n;
                 row = new int[max]; sign = new double[max]; at = new double[max]; cost = new double[max]; t = new double[max]; s = new double[max]; z = new double[max]; gain = new double[max]; push = new double[max]; dt = new double[max]; dz = new double[max];
@@ -186,7 +211,6 @@ namespace CityMcp
                 for (int i = 1; i < n; i++) { under[i] = Math.Max(under[i], under[i - 1] - steep[i - 1] * len[i - 1]); above[i] = Math.Max(above[i], above[i - 1] - steep[i - 1] * len[i - 1]); bank[i] = Math.Max(bank[i], bank[i - 1] - steep[i - 1] * len[i - 1] / 2.0); }
                 for (int i = n - 2; i >= 0; i--) { under[i] = Math.Max(under[i], under[i + 1] - steep[i] * len[i]); above[i] = Math.Max(above[i], above[i + 1] - steep[i] * len[i]); bank[i] = Math.Max(bank[i], bank[i + 1] - steep[i] * len[i] / 2.0); }
 
-                double sum = 0.0; int k = 0;
                 for (int i = 0; i < n; i++)
                 {
                     double l = (i > 0 ? len[i - 1] : 0.0) / 2.0 + (i < n - 1 ? len[i] : 0.0) / 2.0, part = l / kPer;
@@ -197,7 +221,6 @@ namespace CityMcp
                         if (under[i] > -1e6) Hinge(r, -1.0, under[i], w.outside * part); if (land && above[i] > -1e6) { Hinge(r, 1.0, above[i], w.outside * part); Hinge(r, 1.0, bank[i], w.raised * part); }
                         if (!float.IsNaN(ground[i])) { double much = w.ground * part + (i == 0 || i == n - 1 ? w.end : 0.0); Hinge(r, 1.0, ground[i], 2.0 * much); lin[r] -= much; }
                     }
-                    if (!float.IsNaN(ground[i])) { sum += ground[i]; k++; }
                     if (i < n - 1) { r = n + i; from[r] = i; c0[r] = -1.0 / len[i]; c1[r] = 1.0 / len[i]; Hinge(r, 1.0, steep[i], kRule * 100.0); Hinge(r, -1.0, -steep[i], kRule * 100.0); }
                     if (i == 0 && gradeFirst == null || i == n - 1 && gradeLast == null) continue;
                     r = 2 * n + i;
@@ -210,10 +233,8 @@ namespace CityMcp
                     if (far[i] > most[i] * 1.01) { Hinge(r, 1.0, most[i], w.bend * 200.0); Hinge(r, -1.0, -most[i], w.bend * 200.0); }
                     Hinge(r, 1.0, far[i], kRule * 1000.0); Hinge(r, -1.0, -far[i], kRule * 1000.0);
                 }
-                // It starts with a straight line.
-                double mean = k > 0 ? sum / k : 0.0, a = first ?? last ?? mean, b = last ?? first ?? mean, all = 0.0, done = 0.0;
-                for (int i = 0; i < n - 1; i++) all += len[i];
-                for (int i = 0; i < n; i++) { y[i] = a + (b - a) * done / all; if (i < n - 1) done += len[i]; }
+                for (int i = 0; i < n; i++) y[i] = start[i];
+                if (fixedA) y[0] = first.Value; if (fixedB) y[n - 1] = last.Value;
             }
 
             private void Rows(double[] of, double[] to, bool with)
@@ -229,14 +250,13 @@ namespace CityMcp
             public double[] Run()
             {
                 Rows(y, val, true);
-                double goal = 5.0;
+                double goal = 1000.0; // high enough to round off every corner at first
                 for (int h = 0; h < count; h++)
                 {
-                    double v = sign[h] * val[row[h]] - at[h], q = goal / cost[h];
-                    t[h] = (v + 2.0 * q + Math.Sqrt(v * v + 4.0 * q * q)) / 2.0; s[h] = q * t[h] / (t[h] - q); // both products are goal
-                    if (!(s[h] > 0.0)) s[h] = Math.Max(1e-9, t[h] - v);
-                    z[h] = goal / s[h];
-                    if (z[h] >= cost[h]) z[h] = cost[h] * 0.999999;
+                    // The distances at which both products are the same, written so that a small one is not the difference of two large ones.
+                    double v = sign[h] * val[row[h]] - at[h], q = goal / cost[h], r = Math.Sqrt(v * v + 4.0 * q * q) + Math.Abs(v), big = q + r / 2.0, small = q + 2.0 * q * q / r;
+                    t[h] = v > 0.0 ? big : small; s[h] = v > 0.0 ? small : big;
+                    z[h] = Math.Min(goal / s[h], cost[h] * (1.0 - 1e-12));
                 }
                 double off = 1.0;
                 for (int step = 0; step < 60; step++)
