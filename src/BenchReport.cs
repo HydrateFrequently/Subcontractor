@@ -28,6 +28,8 @@ namespace CityMcp
         public const int Version = 1;
 
         public int version = Version;
+        /// <summary>tools: without AI. agent: a real agent with a fixed prompt. Only runs of the same kind are compared.</summary>
+        public string kind = "tools";
         public string at;
         /// <summary>False when it was stopped or broke off: it is then not used for the comparison with the next run.</summary>
         public bool finished;
@@ -122,7 +124,7 @@ namespace CityMcp
         public string Text(BenchReport old)
         {
             var b = new StringBuilder();
-            b.Append("Standard test without AI, ").Append(at).Append('\n').Append(Line()).Append(".\n");
+            b.Append(kind == "agent" ? "Standard test with an agent, " : "Standard test without AI, ").Append(at).Append('\n').Append(Line()).Append(".\n");
             Block(b, "FAILED", checks.Where(c => c.status == Fail).Select(One));
             Block(b, "NOT RUN", checks.Where(c => c.status == NotRun).Select(One));
             if (old == null) Block(b, "SINCE THE LAST RUN", new[] { "There is no finished run to compare with." });

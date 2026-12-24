@@ -40,7 +40,7 @@ namespace CityMcp
 
         private static string Root => Path.Combine(Config.Dir, "bench");
 
-        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, status = s_Status, last = s_Last, in_city = MainThreadSystem.InCity && !TestCity } : null;
+        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, status = s_Status, last = s_Last, agent = Chat.Connected && Direct.By == "" && !Agents.Codex, in_city = MainThreadSystem.InCity && !TestCity } : null;
 
         internal static void Status(string s) { s_Status = s; Chat.Touch(); }
 
@@ -49,15 +49,17 @@ namespace CityMcp
         {
             if (!Mod.Diagnostics) return;
             if (what == "stop") { if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
-            if (what != "run" || Running) return;
+            bool agent = what == "agent";
+            if (what != "run" && !agent || Running) return;
             var gm = GameManager.instance;
             string no = Chat.Busy ? "the agent is working" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
+            if (no == null && agent) no = !Chat.Connected || Direct.By != "" || Agents.Codex ? "the test with an agent needs the Subcontractor app with Claude Code" : Chat.Queued ? "a prompt of yours is still waiting" : null;
             if (no != null) { Chat.Note("The standard test did not start: " + no + "."); return; }
             Running = true;
             s_Stop = new CancellationTokenSource();
             Mcp.Reserved = "The standard test is running, so nothing else may change the city now. Nothing was done.";
             var token = s_Stop.Token;
-            using (ExecutionContext.SuppressFlow()) Task.Run(() => Run(token));
+            using (ExecutionContext.SuppressFlow()) Task.Run(() => Run(token, agent));
         }
 
         /// <summary>A city is about to be loaded, or the menu. Main thread.</summary>
@@ -84,9 +86,9 @@ namespace CityMcp
             return f();
         });
 
-        private static async Task Run(CancellationToken stop)
+        private static async Task Run(CancellationToken stop, bool agent)
         {
-            var report = new BenchReport { at = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+            var report = new BenchReport { at = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), kind = agent ? "agent" : "tools" };
             string dir = null, said;
             try
             {
@@ -102,7 +104,8 @@ namespace CityMcp
                 await Main<object>(() => { City.Sys<SimulationSystem>().selectedSpeed = 0f; return null; }, stop);
                 await City.WarmIndex();
                 await Setup(report, stop);
-                await new BenchTasks(report, dir, stop).All();
+                var tasks = new BenchTasks(report, dir, stop);
+                await (agent ? tasks.Agent() : tasks.All());
                 report.finished = !stop.IsCancellationRequested;
                 if (!report.finished) report.problem = "stopped";
             }
@@ -116,7 +119,7 @@ namespace CityMcp
                 if (dir == null) said = "The standard test did not run: " + report.problem;
                 else
                 {
-                    var old = Previous(dir);
+                    var old = Previous(dir, report.kind);
                     File.WriteAllText(Path.Combine(dir, "report.json"), report.Json());
                     File.WriteAllText(Path.Combine(dir, "report.txt"), report.Text(old));
                     said = "Standard test: " + report.Line() + ". Report: ModsData/CityMcp/bench/" + Path.GetFileName(dir) + "/report.txt";
@@ -134,12 +137,12 @@ namespace CityMcp
         }
 
         /// <summary>The newest finished run before this one.</summary>
-        private static BenchReport Previous(string dir)
+        private static BenchReport Previous(string dir, string kind)
         {
             foreach (var d in new DirectoryInfo(Root).GetDirectories().Where(d => d.FullName != new DirectoryInfo(dir).FullName).OrderByDescending(d => d.Name, StringComparer.Ordinal))
             {
                 string file = Path.Combine(d.FullName, "report.json");
-                try { if (File.Exists(file)) { var r = BenchReport.Read(File.ReadAllText(file)); if (r != null) return r; } }
+                try { if (File.Exists(file)) { var r = BenchReport.Read(File.ReadAllText(file)); if (r != null && r.kind == kind) return r; } }
                 catch (IOException) { }
             }
             return null;
