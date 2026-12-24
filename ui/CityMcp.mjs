@@ -432,7 +432,8 @@ function Window({ onClose }) {
     // Back into the text box, with the cursor behind the new line.
     requestAnimationFrame(() => { const f = field_.current; if (f) { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { } } });
   }, [point]);
-  const sheet = !open && shift && (focus || held) ? h("div", { className: "citymcp-sheet", onMouseDown: (e) => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) { setHeld(true); trigger(G, "mapPoint"); } } }) : null;
+  const sheet = !open && !s.picking && shift && (focus || held) ? // never while a Pick or drawing tool is open: its clicks stay its own
+     h("div", { className: "citymcp-sheet", onMouseDown: (e) => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) { setHeld(true); trigger(G, "mapPoint"); } } }) : null;
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, icon(mode), s.picking === mode ? "Done" : label);
   const api = s.api || {};
   const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
