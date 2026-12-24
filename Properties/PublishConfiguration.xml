@@ -26,7 +26,7 @@ It acts only when asked, can be kept inside a selected area, and follows the gam
 - Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
 ## Subcontracting Office
-A prompt is a contract, and only a Subcontracting Office signs new ones. Build one before the first prompt: Police &amp; Administration menu, Administration tab, which unlocks at milestone 3. It needs power, has an upkeep, and there is one per city. Until then the agent can only look.
+A prompt is a contract, and only a Subcontracting Office signs new ones. Build one before the first prompt: Police &amp; Administration menu, Administration tab, which unlocks at milestone 3. It needs power, has an upkeep, and there is one per city. Until then the agent can only look. The game's Options have a switch, on the Subcontractor page, that turns this rule off.
 
 ## Protesters
 The mod's own protest against AI planning: protesters stand in front of the office and at the game's data centre while the agent works, and for a game hour after (at least 5 real minutes), each holding up a protest sign. They look like the city's own cims but are not citizens: no home, no trip, no statistics, never saved. The city's citizens chirp about it. 8 after the first prompt, 8 more for each prompt after it, at most 96 at each place, counted per city. The buildings themselves are not changed.
