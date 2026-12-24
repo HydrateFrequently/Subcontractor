@@ -88,8 +88,9 @@ namespace CityMcp
             if (s_All.Count > kMax)
             {
                 string keep = Keep;
-                int i = s_All.FindIndex(x => keep == null || x.tag == null || !x.tag.StartsWith(keep));
-                s_All.RemoveAt(i < 0 ? 0 : i);
+                // The oldest that is not the running plan's, and never the one that was just added. When all are the plan's, all stay: undoing an area needs them.
+                int i = s_All.FindIndex(0, s_All.Count - 1, x => keep == null || x.tag == null || !x.tag.StartsWith(keep));
+                if (i >= 0) s_All.RemoveAt(i);
             }
             return true;
         }
@@ -106,7 +107,11 @@ namespace CityMcp
         public static void Clear() { lock (s_Lock) { s_City++; s_All.Clear(); } }
 
         /// <summary>Takes back one entry. Steps that fail stay in it, so that they can be tried again.</summary>
-        public static async Task<Report> Revert(Entry e)
+        /// <summary>How many steps an entry holds now: what is added after that can be taken back alone (Revert with from).</summary>
+        public static int Mark(Entry e) { lock (s_Lock) return e?.steps.Count ?? 0; }
+
+        /// <summary>from: only the steps from that number on, for one item of a list that shares its entry with the items before it.</summary>
+        public static async Task<Report> Revert(Entry e, int from = 0)
         {
             var undone = new List<string>();
             var failed = new List<string>();
@@ -114,7 +119,7 @@ namespace CityMcp
             int cost = 0;
             s_Current.Value = null; // taking back is not a change of its own
             Step[] steps;
-            lock (s_Lock) steps = e.steps.AsEnumerable().Reverse().ToArray();
+            lock (s_Lock) steps = e.steps.Skip(from).Reverse().ToArray();
             foreach (var s in steps)
             {
                 UndoResult r;
@@ -126,7 +131,8 @@ namespace CityMcp
                 else failed.Add(s.what + ": " + r.why);
                 if (halt) break;
             }
-            lock (s_Lock) if (e.steps.Count == 0) s_All.Remove(e);
+            // Not listed any more: a step that is added later, by the rest of the same call, lists it again.
+            lock (s_Lock) if (e.steps.Count == 0) { s_All.Remove(e); e.listed = false; }
             return new Report { undone = undone, failed = failed, left = left, cost = cost };
         }
 

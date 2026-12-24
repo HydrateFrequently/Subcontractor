@@ -757,6 +757,7 @@ namespace CityMcp
         private static async Task<object> BuildRoad(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
+            int mark = Undo.Mark(Undo.Current); // in a list, the items before this one share its undo entry
             var pts = (a["points"] as JArray)?.OfType<JObject>().ToArray();
             if (pts == null || pts.Length < 2 || pts.Length > 50) throw new ToolError("\"points\" needs 2 to 50 points.");
             float snap = math.clamp(Fmt.F(a, "snap", 10f), 0f, 50f);
@@ -875,7 +876,7 @@ namespace CityMcp
             bool back = built && !ok && done > 0 && !Work.Token.IsCancellationRequested;
             if (back)
             {
-                var r = await Undo.Revert(Undo.Current);
+                var r = await Undo.Revert(Undo.Current, mark); // this road only, not what the same call built before it
                 cost += r.cost;
                 if (r.failed.Count > 0) stuck = r.failed; else { done = 0; created = null; }
             }
