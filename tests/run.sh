@@ -10,6 +10,8 @@ build -out:shape.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/us
 build -out:split.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/SplitTest.cs" "$s/Split.cs" "$s/Shape.cs" &
 build -out:gaps.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/GapTest.cs" "$s/Gaps.cs" "$s/Shape.cs" &
 build -out:layout.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/LayoutTest.cs" "$s/Layout.cs" "$s/Dubins.cs" "$s/NetTypes.cs" &
+build -out:dubins.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/DubinsTest.cs" "$s/Layout.cs" "$s/Dubins.cs" "$s/NetTypes.cs" &
+build -out:routesearch.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/RouteSearchTest.cs" "$s/RouteSearch.cs" "$s/Layout.cs" "$s/Dubins.cs" "$s/NetTypes.cs" &
 build -out:fit.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FitTest.cs" "$s/Fit.cs" "$s/Layout.cs" "$s/Dubins.cs" "$s/NetTypes.cs" &
 build -out:trees.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/TreesTest.cs" "$s/TreeSpot.cs" &
 build -out:partway.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/PartwayTest.cs" "$s/Partway.cs" "$s/Layout.cs" "$s/Dubins.cs" "$s/NetTypes.cs" &
@@ -20,7 +22,7 @@ build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Enti
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
-bad=0; for x in shape split gaps layout fit trees partway bench canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
+bad=0; for x in shape split gaps dubins layout routesearch fit trees partway bench canvas fmt geo; do echo "== $x"; mono $x.exe || bad=1; done
 echo "== other mods"; mapfile -d '' mods < <(find "${CS2_MODS:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/pdx_mods}" \( -name Traffic.dll -o -name TrafficManager.dll \) -print0 2>/dev/null)
 mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1
