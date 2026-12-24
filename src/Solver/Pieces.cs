@@ -196,6 +196,14 @@ namespace RampSolver
             foreach (var b in bits) if (b.kind == Kind.Ramp) { if (through[b.from].Count > 1) b.a = nodes[b.from]; if (through[b.to].Count > 1) b.d = nodes[b.to]; }
         }
 
+        /// <summary>For traffic on the left: everything back out of the mirror.</summary>
+        public void Mirror()
+        {
+            Func<P, P> f = p => new P(new V(-p.x, p.z), p.y);
+            foreach (var b in bits) { b.a = f(b.a); b.b = f(b.b); b.c = f(b.c); b.d = f(b.d); }
+            for (int i = 0; i < nodes.Count; i++) nodes[i] = f(nodes[i]);
+        }
+
         /// <summary>Whether traffic gets from one road to another. The names are those of tracks; a two-way road can be driven both ways.</summary>
         public bool Drives(string from, string to, bool toEnd = true)
         {

@@ -114,6 +114,24 @@ internal static class SolverTest
             Check(type == r.name && one.tried == two.tried && one.plans.Count == two.plans.Count && (one.Best == null ? one.Why == two.Why : one.Best.score == two.Best.score), "a case read again gives another answer");
             Check(one.Best != null && one.Best.used["loop_radius"] >= 55 && one.Best.used["loop_radius"] <= 70, "a given range is kept: " + one.Why);
         });
+        // Traffic on the left: solved in a mirror, and right again after it. The roads end soon after the last ramp.
+        work.Add(() =>
+        {
+            var r = Solver.Recipes.First(x => x.name == "Trumpet"); var s = Place(r, 80, 1500, 24); var q = Solver.Run(s.Mirrored().Mirrored(), r); var one = Solver.Run(s, r); Check(Math.Abs(q.Best.score - one.Best.score) < 1e-6, "twice mirrored is the same");
+            var left = Solver.Choose(s.Mirrored(), "end", null).First().Value.Best; Check(left != null, "a trumpet with traffic on the left");
+            double before = left.tracks.First(t => t.name == "A+").Length; left.Trim(60); double after = left.tracks.First(t => t.name == "A+").Length; Check(after < before - 500 && after > 300, $"roads are trimmed: {before:0} to {after:0} m");
+            var c = new Pieces(left); foreach (string w in left.ways) { var x = w.Split(new[] { " to " }, StringSplitOptions.None); Check(c.Drives(x[0], x[1]), "trimmed, no way " + w); }
+            double most = c.nodes.Max(k => Math.Abs(k.x)); c.Mirror(); Check(Math.Abs(c.nodes.Max(k => Math.Abs(k.x)) - most) < 1e-9, "mirrored roads keep their place");
+        });
+        work.Add(() =>
+        {
+            var s = Place(Solver.Recipes.First(x => x.name == "Trumpet"), 90, 0, 30);
+            Check(Settings.Set(s, "loop_radius", new[] { 80.0 }) == null && Settings.Set(s, "joint_angle", new[] { 8.0 }) == null && Math.Abs(s.limits.stubAngle - 8 * Math.PI / 180) < 1e-9, "settings are taken");
+            Check(Settings.Set(s, "loop_radius", new[] { 8000.0 }) != null && Settings.Set(s, "nonsense", new[] { 1.0 }) != null && Settings.Set(s, "ramp_slope", new[] { 50.0 }) != null, "wrong settings are refused");
+            int shown = 0; var m = new Morph(); var l = Solver.Choose(s, "end", "trumpet", p => { lock (m) { m.Show(p); shown++; } }); Check(l.Count == 2 && l[0].Value.Best != null && shown > 0, "both trumpets are tried: " + l.Count);
+            for (int i = 0; i < 200; i++) m.Step(0.05); var a = m.lines.First(x => x.name == "loop"); Check(a.seen > 0.99, "the picture appears"); m.Show(null); for (int i = 0; i < 200; i++) m.Step(0.05); Check(m.lines.Count == 0, "the picture goes away");
+            Check(Settings.List(null).Count() > 10 && Settings.List(l[0].Key).Count() >= 5, "settings are listed");
+        });
         // What cannot be built says why.
         work.Add(() => { var r = Solver.Recipes.First(x => x.name == "Cloverleaf"); var s = Place(r, 90, 0, 12); s.inside = new[] { new V(-100, -100), new V(100, -100), new V(100, 100), new V(-100, 100) }; s.mustStayInside = true; var q = Solver.Run(s, r); Check(q.Best == null && q.Why.Contains("outside"), "too little land: " + q.Why); });
         int n = 0; string part = args.FirstOrDefault(a => a.Contains("/")); if (part != null) { var f = part.Split('/'); int of = int.Parse(f[1]), which = int.Parse(f[0]); work = work.Where((x, i) => i % of == which).ToList(); }

@@ -19,8 +19,27 @@ namespace RampSolver
         private static List<Recipe> s_All;
         public static IReadOnlyList<Recipe> Recipes => s_All ?? (s_All = Crossings.All().Concat(Ends.All()).Concat(Roads.All()).Concat(Rings.All()).ToList());
 
+        /// <summary>
+        /// Tries every type for this kind of junction, or those whose name has the word in it, and gives each one's answer, the best first. Types that
+        /// weave, leave out directions or cannot be built yet only when they were asked for. seen: the best plan so far, each time it changes.
+        /// </summary>
+        public static List<KeyValuePair<Recipe, Answer>> Choose(Site site, string joins, string word, Action<Plan> seen = null, Func<bool> stop = null)
+        {
+            var all = Recipes.Where(r => r.joins == joins).ToList(); bool exact = !string.IsNullOrEmpty(word);
+            if (exact) { var same = all.Where(r => string.Equals(r.name, word, StringComparison.OrdinalIgnoreCase) || r.name.StartsWith(word + ",", StringComparison.OrdinalIgnoreCase)).ToList(); all = same.Count > 0 ? same : all.Where(r => r.name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0).ToList(); }
+            else all = all.Where(r => !r.weaves && r.missing == 0).ToList();
+            all.RemoveAll(r => r.drawn);
+            var found = new List<KeyValuePair<Recipe, Answer>>(); double least = 1e9; var gate = new object();
+            System.Threading.Tasks.Parallel.ForEach(all, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, r =>
+            {
+                var a = Run(site, r, p => { lock (gate) if (p.score < least) { least = p.score; seen?.Invoke(p); } }, stop);
+                lock (gate) found.Add(new KeyValuePair<Recipe, Answer>(r, a));
+            });
+            return found.OrderBy(f => f.Value.Best == null ? 1e9 : f.Value.Best.score).ThenBy(f => f.Key.name).ToList();
+        }
+
         /// <summary>Looks for the best values of one recipe. seen: each better plan as it is found, for a preview.</summary>
-        public static Answer Run(Site site, Recipe recipe, Action<Plan> seen = null)
+        public static Answer Run(Site site, Recipe recipe, Action<Plan> seen = null, Func<bool> stop = null)
         {
             var r = new Answer(); double angle = site.Angle * 180 / Math.PI;
             // At an end the angle is the one between A+ and the way in; at a crossing either direction of the second road will do.
@@ -29,7 +48,7 @@ namespace RampSolver
             if (angle < recipe.least - 0.01 || angle > recipe.most + 0.01) { r.refused[FormattableString.Invariant($"{recipe.name} takes angles from {recipe.least:0} to {recipe.most:0} degrees, and this is {angle:0}")] = 1; return r; }
             var random = new Random(site.seed); double[] best = null; double least = 1e9; var first = new Dictionary<string, string>();
             var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) { whole = k.whole } : k).ToArray();
-            for (int n = 0; n < site.tries; n++)
+            for (int n = 0; n < site.tries && !(stop != null && stop()); n++)
             {
                 // First the usual values, then anywhere, and in the end closer and closer around the best so far.
                 double near = best == null ? 1 : n < site.tries / 3 ? 1 : 0.35 * (1 - (double)n / site.tries) + 0.03;

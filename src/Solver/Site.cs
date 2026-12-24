@@ -56,6 +56,18 @@ namespace RampSolver
             return r;
         }
 
+        /// <summary>The same place in a mirror: how a place with traffic on the left looks to the solver, which knows only the right.</summary>
+        public Site Mirrored()
+        {
+            var r = new Site { a = Mirrored(a), b = Mirrored(b), road = road?.Mirrored(), roadWidth = roadWidth, limits = limits, mustStayInside = mustStayInside, tries = tries, seed = seed, flow = flow, size = size, height = height };
+            if (land != null) { var l = land; r.land = v => l(new V(-v.x, v.z)); }
+            foreach (var t in through) r.through.Add(t.Mirrored());
+            foreach (var g in given) r.given[g.Key] = g.Value;
+            r.inside = inside?.Select(v => new V(-v.x, v.z)).ToArray();
+            return r;
+        }
+        private static Highway Mirrored(Highway h) => h == null ? null : new Highway { middle = h.middle.Mirrored(), lanes = h.lanes, gap = h.gap, stays = h.stays };
+
         public Plan Begin(string type)
         {
             var p = new Plan(limits) { type = type, land = land };
@@ -76,6 +88,8 @@ namespace RampSolver
         /// <summary>Directions it leaves out on purpose.</summary>
         public int missing;
         public bool weaves;
+        /// <summary>Its crossings on one level cannot be cut into roads yet, so it is only drawn.</summary>
+        public bool drawn;
     }
 
     /// <summary>A plan, or why there is none.</summary>

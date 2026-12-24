@@ -49,7 +49,7 @@ namespace RampSolver
 
         public Track Add(Track t, double rank) { tracks.Add(t); ranks[t.name] = (x, i) => rank; return t; }
         public Track Add(Track t, Func<Track, int, double> rank) { tracks.Add(t); ranks[t.name] = rank; return t; }
-        public double Rank(Track t, int i) => t.kind == Kind.Fixed && !ranks.ContainsKey(t.name) ? -1 : ranks[t.name](t, i);
+        public double Rank(Track t, int i) => t.kind == Kind.Fixed && !ranks.ContainsKey(t.name) ? (land != null && t.y[i] - land(t.p[i]) > 5 ? 50 : -1) : ranks[t.name](t, i);
         public void Join(V at, double reach, params string[] names) => joints.Add(new Joint { at = at, reach = reach, names = names });
 
         public double Slope(Track t) => t.level ? 0 : t.kind == Kind.Main ? limits.highwaySlope : t.kind == Kind.Ramp ? limits.rampSlope : limits.roadSlope;
@@ -164,12 +164,35 @@ namespace RampSolver
         public Mouth Out(Track ramp) => mouths.FirstOrDefault(m => m.ramp == ramp && m.leaves);
         public Mouth In(Track ramp) => mouths.FirstOrDefault(m => m.ramp == ramp && !m.leaves);
 
+        /// <summary>
+        /// Ends the highways and roads a little after the last thing that needs them: a ramp, an extra lane, or a bridge that has to come down.
+        /// node: where such a road may end, for one that is there already: gets the road, a distance and a direction, and gives the next such distance.
+        /// </summary>
+        public void Trim(double arm, Func<Track, double, int, double> node = null)
+        {
+            foreach (var t in tracks.ToList())
+            {
+                if (t.kind != Kind.Main && t.kind != Kind.Road || t.level) continue;
+                double lo = 1e9, hi = -1e9; Action<double> need = s => { if (s < lo) lo = s; if (s > hi) hi = s; };
+                foreach (var m in mouths) if (m.host == t) { need(m.station); if (m.side != Side.On) need(m.station + (m.leaves ? -1 : 1) * limits.extra); }
+                foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
+                foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
+                if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) if (t.y != null && t.floor == null && Math.Abs(t.y[i] - Ground(t, i)) > 0.3) need(t.Station(i));
+                if (lo > hi) continue;
+                lo -= arm; hi += arm; if (node != null && t.floor != null) { lo = node(t, lo, -1); hi = node(t, hi, 1); }
+                Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));
+            }
+        }
+
         /// <summary>Takes away the part of a road that nothing uses, for a highway that ends here.</summary>
         public Track Cut(Track t, double from, double to)
         {
             var c = t.Part(from, to); if (c == null) return null;
             tracks[tracks.IndexOf(t)] = c;
             foreach (var m in mouths) { if (m.host == t) m.host = c; if (m.ramp == t) m.ramp = c; }
+            // Places along it are counted from its beginning.
+            int off = (int)Math.Round((c.first - t.first) / t.step);
+            foreach (var m in meetings) { if (m.a == t) { m.a = c; m.ia = m.ia.Select(i => Math.Max(0, Math.Min(c.Count - 1, i - off))).ToArray(); } if (m.b == t) { m.b = c; m.ib = m.ib.Select(i => Math.Max(0, Math.Min(c.Count - 1, i - off))).ToArray(); } }
             return c;
         }
 

@@ -163,6 +163,13 @@ namespace RampSolver
             return t;
         }
 
+        /// <summary>Mirrored, and driven the same way.</summary>
+        public Track Mirrored()
+        {
+            var t = (Track)MemberwiseClone(); t.p = p.Select(v => new V(-v.x, v.z)).ToArray(); t.heading = heading.Select(h => Math.PI - h).ToArray();
+            return t;
+        }
+
         /// <summary>A ring that begins at another of its places.</summary>
         public Track Turned(int at)
         {
