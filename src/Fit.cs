@@ -40,6 +40,12 @@ namespace CityMcp
             /// <summary>The highest that a bridge may stand above the ground or the water.</summary>
             public float tall = kTall;
             public List<float2> later = new List<float2>();
+            /// <summary>Places where tighter bends than floor are fine: beside interchanges (R, 2026-12-24). Null: none.</summary>
+            public List<Near> compact;
+            /// <summary>Places where the road stays nearly level because an interchange stands or comes there. Null: none.</summary>
+            public List<Flat> flats;
+            /// <summary>The line is chosen already (exact arcs between two fixed ends, or a found way over the land): only heights and obstacles are worked out.</summary>
+            public Layout.Route given;
             /// <summary>How far an end was moved from where it is: the road can then only be built after that.</summary>
             public float2 movedA, movedB;
             public bool Moved => math.any(movedA != 0f) || math.any(movedB != 0f);

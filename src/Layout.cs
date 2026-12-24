@@ -24,6 +24,8 @@ namespace CityMcp
             public float width = 16f;
             /// <summary>Part of a roundabout.</summary>
             public bool ring;
+            /// <summary>For interchanges that the mod makes itself: what the road is for. The game side picks the road type.</summary>
+            public Role role;
             public float Length => MathUtils.Length(curve.xz);
         }
 
