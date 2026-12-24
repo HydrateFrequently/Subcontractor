@@ -19,6 +19,8 @@ namespace CityMcp
         /// <summary>What a change of the agent made. An entity that is gone never matches again: its number is given out with a new version.</summary>
         public static void Made(IEnumerable<Entity> made) { lock (s_Made) foreach (var e in made) s_Made.Add(e); }
 
+        public static bool IsMade(Entity e) { lock (s_Made) return s_Made.Contains(e); }
+
         /// <summary>Another city.</summary>
         public static void Forget() { lock (s_Made) s_Made.Clear(); }
 

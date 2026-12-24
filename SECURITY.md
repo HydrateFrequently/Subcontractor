@@ -75,6 +75,9 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - While a big build runs, other connected programs can only look until it ends or you press **Stop**.
 - 1 to 4 helpers at once; each one uses your Claude plan's limits.
 
+## Older roads and buildings
+`bulldoze` and `replace_road` refuse road segments and placed or signature buildings that the agent did not build since the city was loaded, unless the call says `player_agreed`. That flag is the agent's word that you agreed, not a lock: it lowers the risk of a mistake, it cannot stop an agent that is told by text in a save to set it. Plan helpers cannot set it at all.
+
 ## Blueprints
 `save_blueprint` writes one small JSON file per interchange to `ModsData/CityMcp/blueprints`, with the road types and shapes only, nothing about the city or its place. The name may hold only letters, digits, spaces and `- _ ( )`, so it cannot lead to another folder. A replaced or removed blueprint is moved to `blueprints/removed`, never deleted. Files there are read as untrusted: size, number of roads and every value are checked. Plan helpers cannot use it.
 

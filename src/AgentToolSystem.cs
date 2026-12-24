@@ -148,6 +148,8 @@ namespace CityMcp
         public bool Holding => m_Held;
         private Exception m_Failed;
         private readonly List<Entity> m_Created = new List<Entity>();
+        /// <summary>Of m_Created, what counts as the agent's own (Older): a new road only where it lies on a course of this change.</summary>
+        private readonly HashSet<Entity> m_Own = new HashSet<Entity>();
         private NativeList<ControlPoint> m_Points;
         private NativeList<NetToolSystem.UpgradeState> m_Upgrades;
         private EntityQuery m_DefinitionQuery, m_TempQuery, m_IconQuery;
@@ -442,11 +444,34 @@ namespace CityMcp
             m_Phase = Phase.Idle;
         }
 
+        /// <summary>
+        /// Fills m_Own. A new road counts as the agent's only where it lies along a course of this change: one that is new, or that changes a road the
+        /// agent made before. The pieces of an older road that a new road crosses and splits are made new by the game too, but they stay older.
+        /// </summary>
+        private void Own()
+        {
+            var own = new List<Bezier4x2>();
+            using (var defs = m_DefinitionQuery.ToEntityArray(Allocator.Temp))
+                foreach (var d in defs)
+                {
+                    if (!EntityManager.HasComponent<NetCourse>(d) || !EntityManager.HasComponent<CreationDefinition>(d)) continue;
+                    var c = EntityManager.GetComponentData<CreationDefinition>(d);
+                    if ((c.m_Flags & CreationFlags.Delete) != 0) continue;
+                    if (c.m_Original == Entity.Null || Older.IsMade(c.m_Original)) own.Add(EntityManager.GetComponentData<NetCourse>(d).m_Curve.xz);
+                }
+            foreach (var e in m_Created)
+            {
+                if (!EntityManager.HasComponent<Edge>(e) || !EntityManager.HasComponent<Curve>(e)) { m_Own.Add(e); continue; }
+                var mid = MathUtils.Position(EntityManager.GetComponentData<Curve>(e).m_Bezier.xz, 0.5f);
+                foreach (var b in own) if (MathUtils.Distance(b, mid, out float _) < 2f) { m_Own.Add(e); break; }
+            }
+        }
+
         private void Inspect()
         {
             var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null, anarchy = AnarchySystem.On == true ? true : (bool?)null };
             if (r.anarchy == true && !m_Op.dryRun && Mod.Diagnostics) Mod.log.Info($"Build {m_Op.kind} with Anarchy on");
-            m_Created.Clear();
+            m_Created.Clear(); m_Own.Clear();
             int made = 0;
             using (var entities = m_TempQuery.ToEntityArray(Allocator.Temp))
             using (var temps = m_TempQuery.ToComponentDataArray<Temp>(Allocator.Temp))
@@ -466,6 +491,7 @@ namespace CityMcp
                 }
             }
             if (m_Op.brief) r.created_count = made;
+            Own();
             var errors = new SortedSet<string>();
             var warnings = new SortedSet<string>();
             using (var prefabs = m_IconQuery.ToComponentDataArray<PrefabRef>(Allocator.Temp))
@@ -572,7 +598,8 @@ namespace CityMcp
                     if (trees.kept > 0) m_Result.trees_left_protected = trees.kept;
                 }
                 catch (Exception e) { Mod.log.Error(e, "trees on new roads"); }
-            if (!m_Op.dryRun) Older.Made(m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)));
+            // The agent's own work only: not what undo builds again (no undo entry), and not the pieces of an older road that a new one split.
+            if (!m_Op.dryRun && m_Op.undo != null) Older.Made(m_Created.Where(e => m_Own.Contains(e) && EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)));
             if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
             m_Zoned = 0;
         }

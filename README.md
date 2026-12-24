@@ -202,6 +202,8 @@ The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData
 - A backup save named `Subcontractor backup <date>` is made before the first change after a city is loaded, and again after 30 idle minutes.
   Backups are never deleted automatically.
 - Building uses the game's own validation and costs. A rejected step changes nothing. An unknown or wrongly written argument, such as a misspelt `dry_run`, is refused. A road of several segments is checked in full first, and when one still fails, the others are removed again.
+- Roads and placed buildings that were there before the agent's work (everything, after a save is loaded) are demolished or changed to another road type only when the agent says you agreed. That is checked in the mod, not only asked of the agent, and it is told to ask you first. Pieces of an older road that a new road splits stay older. Helpers of a plan have a stricter rule: only what the plan built or lists.
+- With **Stay inside** on, renaming something or a district outside the selected area is refused too.
 - **Stop** and **Disconnect** end running work before its next step.
 - The agent can make 20 saves per game start, at least 30 seconds apart.
 - The agent never moves your camera, mouse or keyboard focus. It reads the game's live data directly, and can ask for a map image drawn from that data when layout matters.

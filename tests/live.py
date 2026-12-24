@@ -78,7 +78,8 @@ try:
         if r.get("ok"): house = made(r)[0] if made(r) else None; mine += made(r); break
     ok("place a service building beside the road", house is not None, r)
     road2 = next(i for i in roads() if i != straight)
-    r = t("replace_road", prefab=other, ids=[road2]); ok(f"replace a segment with {other}", r["ok"], r)
+    if road2 not in mine: r0 = t("replace_road", prefab=other, ids=[road2]); ok("a road from before the agent's work is changed only with player_agreed, and the agent is told to ask", "Ask the player first" in str(r0) and "player_agreed" in str(r0), r0)
+    r = t("replace_road", prefab=other, ids=[road2], player_agreed=True); ok(f"replace a segment with {other}", r["ok"], r)
     # Road services. The names come from the game, and locked ones are skipped.
     svc = [r["prefab"] for r in rows(t("search_prefabs", category="road_service", limit=100))]; print("road services unlocked:", ", ".join(svc) or "none"); ok("road services are listed", svc)
     info = lambda i: t("get_entity", id=i).get("road_services") or {}
@@ -109,7 +110,7 @@ try:
     before = roads(); r = t("build_road", prefab=small, points=[P(-120, -60), P(-40, -60)]); ok("a road to undo", r["ok"] and len(roads()) > len(before), r)
     u0 = t("undo_last"); ok("undo removes the road", u0["ok"] and set(roads()) == set(before), (u0, sorted(set(roads()) ^ set(before))))
     far2 = P(0, L(e) / 2 + 60); r = t("build_road", prefab=small, points=[P(-120, -60), P(-40, -60), {"x": far2["x"], "z": far2["z"]}]); ok("a road with a bad end builds nothing", not r["ok"] and set(roads()) == set(before), r)
-    was = roads()[straight]["prefab"]; r = t("replace_road", prefab=other if was != other else small, ids=[straight]); now = t("get_entity", id=straight).get("prefab"); r2 = t("undo_last"); ok("undo brings the road type back", r["ok"] and now != was and r2["ok"] and was in [x["prefab"] for x in roads().values()], (was, now, r2)); straight = max(roads(), key=lambda i: roads()[i]["length"])
+    was = roads()[straight]["prefab"]; r = t("replace_road", prefab=other if was != other else small, ids=[straight], player_agreed=True); now = t("get_entity", id=straight).get("prefab"); r2 = t("undo_last"); ok("undo brings the road type back", r["ok"] and now != was and r2["ok"] and was in [x["prefab"] for x in roads().values()], (was, now, r2)); straight = max(roads(), key=lambda i: roads()[i]["length"])
     zone = next((x["prefab"] for x in rows(t("search_prefabs", category="zone", limit=50))), None); cells = lambda: t("query_area", selection=True, include=["zones"])["zone_cells_total_and_occupied"]
     if zone: z0 = cells(); r = t("set_zoning", prefab=zone, selection=True); z1 = cells(); r2 = t("undo_last"); time.sleep(1); z2 = cells(); ok("undo brings the zoning back", r["ok"] and z1 != z0 and r2["ok"] and z2 == z0, (z0, z1, z2, r2))
     tax = t("get_budget")["tax_rates"]["Residential"]; t("set_tax", area="Residential", rate=tax - 1 if tax > 0 else tax + 1); r = t("undo_last"); ok("undo brings the tax back", t("get_budget")["tax_rates"]["Residential"] == tax, r)
@@ -119,7 +120,7 @@ try:
     far = t("build_road", prefab=small, points=[P(-70, -130), P(10, -130), P(10, 9999)]); ok("a road that fails leaves it too", not far["ok"] and set(roads()) == set(keep), far)
     r = t("build_road", prefab=small, points=[P(-110, -130), P(-110, -170)]); u1 = t("undo_last"); ok("a side road is undone, and the player's road is whole", r["ok"] and u1["ok"] and abs(sum(x["length"] for x in roads().values()) - sum(x["length"] for x in keep.values())) < 2, (r, u1, roads()))
     r1 = t("build_road", prefab=small, points=[P(-70, -130), P(10, -130)]); r2 = t("build_road", prefab=small, points=[P(-70, -130), P(-70, -90)]); a1 = t("undo_last"); a2 = t("undo_last"); ok("a street and its side street are undone one after the other", r1["ok"] and r2["ok"] and a1["ok"] and a2["ok"] and abs(sum(x["length"] for x in roads().values()) - sum(x["length"] for x in keep.values())) < 2, (a1, a2))
-    r1 = t("replace_road", prefab=other, ids=[next(iter(set(keep) & set(made({"created": his}))), next(iter(roads())))]); r2 = t("undo_last"); ok("undo of a road type with neighbours", r1["ok"] and r2["ok"], (r1, r2))
+    r1 = t("replace_road", prefab=other, ids=[next(iter(set(keep) & set(made({"created": his}))), next(iter(roads())))], player_agreed=True); r2 = t("undo_last"); ok("undo of a road type with neighbours", r1["ok"] and r2["ok"], (r1, r2))
     tax = t("get_budget")["tax_rates"]["Commercial"]; t("set_tax", area="Commercial", rate=tax + 1); t("set_tax", area="Commercial", rate=tax + 2); t("undo_last", forget=True); r = t("undo_last"); ok("a tax that the player changed later stays", t("get_budget")["tax_rates"]["Commercial"] == tax + 2 and "changed again" in json.dumps(r), r); t("set_tax", area="Commercial", rate=tax); t("undo_last", forget=True)
     before = roads(); r = t("build_road", prefab=small, points=[P(30, -130), P(110, -130)], dryRun=True); ok("a misspelt dry run builds nothing", not r["ok"] and set(roads()) == set(before), r)
     # Districts
@@ -252,7 +253,7 @@ try:
     box = []
     def work():
         try:
-            for k in range(400): box.append(t("replace_road", prefab=small if k % 2 else other, ids=ids))
+            for k in range(400): box.append(t("replace_road", prefab=small if k % 2 else other, ids=ids, player_agreed=True))
         except BaseException as ex: box.append(ex)
     w = threading.Thread(target=work, daemon=True); w.start(); w.join(90); ok("Disconnect ends the session", box and isinstance(box[-1], c.b.Unauthorized), box[-1:] )
     print("\n>> Connect again, for the clean-up.", flush=True); c.connect()
@@ -261,9 +262,9 @@ finally:
         for _ in range(3):
             left = [b["id"] for b in rows(t("query_area", selection=True, include=["buildings"], limit=200)["buildings"])] + list(roads())
             if not left: break
-            t("bulldoze", ids=left[:200])
+            t("bulldoze", ids=left[:200], player_agreed=True)
         for i in mine:
-            if t("get_entity", id=i).get("prefab"): t("bulldoze", ids=[i])
+            if t("get_entity", id=i).get("prefab"): t("bulldoze", ids=[i], player_agreed=True)
         ok("everything is removed", not roads())
         s = t("get_mod_stats"); ok("stats read", "worst_frame_ms" in s); print("main thread:", s)
     except Exception as ex: ok("clean-up", False, repr(ex))
