@@ -255,12 +255,14 @@ try:
         except ValueError: pass
         return bool(r.get("isError")), v
     cmd("wait you are zoning"); e, r = tool(g, "build"); w = r.get("work_id"); ok("long work answers pending, with the reason", not e and r["pending"] is True and w and r["waiting_for"] == "the player: you are zoning", r)
-    ok("the window shows the reason", cmd("show")["waiting"] == "you are zoning"); cmd("nowait")
+    ok("the window shows the reason", cmd("show")["waiting"] == "you are zoning"); ok("  and the note says it stops when the reply ends, so the agent waits for it", "only while your reply lasts" in r["note"] and "is stopped" in r["note"] and "also after your reply ends" not in r["note"], r); cmd("nowait")
     ok("another session cannot read it", tool(g0, "wait_for_work", work_id=w)[0]); ok("an unknown id is refused", tool(g, "wait_for_work", work_id="w999")[0] and tool(g, "wait_for_work")[0])
     for _ in range(10):
         e, r = tool(g, "wait_for_work", work_id=w)
         if r == "all" or e: break
     ok("the result comes later", r == "all", r); ok("and only once", tool(g, "wait_for_work", work_id=w)[0])
+    cmd("drop"); cmd("send queue me"); m = g.call("/chat/next"); cmd("wait you are zoning"); e, r = tool(g, "build"); w = r.get("work_id"); g.event("done"); time.sleep(0.4); cmd("nowait")
+    e2, r2 = tool(g, "wait_for_work", work_id=w); ok("queued work is stopped when the reply ends, as its note says", w and r2 != "all", (r, r2))
     # a tool that works long by itself: one open call, with progress when the client can take it
     def stream(g, ms, token="t1", accept="application/json, text/event-stream", drop=False):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=20); t = time.time()

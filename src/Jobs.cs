@@ -44,10 +44,13 @@ namespace CityMcp
             return Pending(id, tool, tell);
         }
 
+        /// <summary>What happens to queued work: it is stopped when the agent's reply ends (Pairing.EndWork), so the agent waits for it first.</summary>
+        internal const string Queued = "Queued: it is built as soon as the player is free, but only while your reply lasts. Call wait_for_work until it has a result before you end your reply: when your reply ends, work that is not done yet is stopped. Never report it as built before wait_for_work says so.";
+
         private static object Pending(string id, string tool, Work.Teller tell)
         {
             string why = Work.Waiting;
-            return new { pending = true, work_id = id, tool, now = tell?.text, waiting_for = string.IsNullOrEmpty(why) ? null : "the player: " + why, next = "call wait_for_work", note = "Queued: it will be built as soon as the player is free, also after your reply ends, unless the player presses Stop. Never report it as not built." };
+            return new { pending = true, work_id = id, tool, now = tell?.text, waiting_for = string.IsNullOrEmpty(why) ? null : "the player: " + why, next = "call wait_for_work", note = Queued };
         }
 
         /// <summary>The result of the work, its error, or pending once more.</summary>
