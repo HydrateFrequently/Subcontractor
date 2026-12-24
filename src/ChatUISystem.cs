@@ -57,6 +57,11 @@ namespace CityMcp
             AddBinding(new TriggerBinding("cityMcp", "deselect", () => Selection.Set(null)));
             AddBinding(new TriggerBinding("cityMcp", "stay", Selection.ToggleStay));
             AddBinding(new TriggerBinding<string>("cityMcp", "restore", Saves.RestoreBackup));
+            if (Mod.Diagnostics)
+            {
+                Chat.Bench = Bench.Snapshot;
+                AddBinding(new TriggerBinding<string>("cityMcp", "bench", Bench.Button));
+            }
         }
 
         private static void Send(string text) => TrySend(text);
@@ -82,6 +87,7 @@ namespace CityMcp
 
         private static bool TrySend(string text)
         {
+            if (Bench.Running) { Chat.Note("The standard test is running, so the prompt was not sent. Send it again when the test has ended."); return true; }
             PayFee();
             TellCity();
             Chat.CityName = MainThreadSystem.InCity ? City.Sys<Game.City.CityConfigurationSystem>().cityName ?? "" : "";
@@ -126,7 +132,7 @@ namespace CityMcp
             PayFee();
             Office.Tick();
             if (Chat.Connected && MainThreadSystem.InCity) City.Warm(); // so that the first prompt can have the prefab list
-            string next = Chat.NextQueued();
+            string next = Bench.Running ? null : Chat.NextQueued();
             if (next != null && !TrySend(next)) Chat.Requeue(next);
             TellCity();
             if (Rules.Version != m_RulesSeen) { m_RulesSeen = Rules.Version; m_Rules.Update(Rules.Snapshot()); }

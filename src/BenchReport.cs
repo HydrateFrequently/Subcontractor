@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace CityMcp
+{
+    /// <summary>One thing that the standard test looked at. status: pass, fail, or not run (what it needs was not there).</summary>
+    public sealed class BenchCheck
+    {
+        public string id, name, status, detail;
+        /// <summary>A number to compare between runs, such as a price, and its unit.</summary>
+        public double? value;
+        public string unit;
+    }
+
+    /// <summary>How long a group of checks took, and how often a tool refused in it.</summary>
+    public sealed class BenchPart { public string name, place; public long ms; public int calls, refusals; }
+
+    /// <summary>The result of one run of the standard test, its text for the player, and what changed since the run before. No game types, so it can be tested outside the game.</summary>
+    public sealed class BenchReport
+    {
+        public const string Pass = "pass", Fail = "fail", NotRun = "not run";
+        /// <summary>Goes up when the tasks change so much that older runs cannot be compared.</summary>
+        public const int Version = 1;
+
+        public int version = Version;
+        public string at;
+        /// <summary>False when it was stopped or broke off: it is then not used for the comparison with the next run.</summary>
+        public bool finished;
+        public string problem;
+        /// <summary>What can make two runs differ: the build, the map, other mods.</summary>
+        public Dictionary<string, string> setup = new Dictionary<string, string>();
+        public List<BenchCheck> checks = new List<BenchCheck>();
+        public List<BenchPart> parts = new List<BenchPart>();
+        /// <summary>What only the player can judge.</summary>
+        public List<string> look = new List<string>();
+
+        public BenchCheck Add(string id, string name, bool ok, string detail, double? value = null, string unit = null) => Put(id, name, ok ? Pass : Fail, detail, value, unit);
+        public BenchCheck Skip(string id, string name, string why) => Put(id, name, NotRun, why, null, null);
+
+        private BenchCheck Put(string id, string name, string status, string detail, double? value, string unit)
+        {
+            if (value != null && (double.IsNaN(value.Value) || double.IsInfinity(value.Value))) value = null;
+            var c = new BenchCheck { id = id, name = name, status = status, detail = detail, value = value, unit = unit };
+            checks.RemoveAll(x => x.id == id);
+            checks.Add(c);
+            return c;
+        }
+
+        public int Count(string status) => checks.Count(c => c.status == status);
+
+        public string Json() => JsonConvert.SerializeObject(this, Formatting.Indented);
+
+        /// <summary>An earlier report, or null when the file is not one that can be compared.</summary>
+        public static BenchReport Read(string json)
+        {
+            try
+            {
+                var r = JsonConvert.DeserializeObject<BenchReport>(json, new JsonSerializerSettings { MaxDepth = 32 });
+                if (r == null || !r.finished || r.version != Version || r.checks == null || r.setup == null || r.parts == null) return null;
+                r.checks.RemoveAll(c => c?.id == null);
+                r.parts.RemoveAll(p => p?.name == null);
+                return r;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        private static string N(double d) => d.ToString(Math.Abs(d) >= 100 || d == Math.Floor(d) ? "N0" : "0.##", CultureInfo.InvariantCulture);
+        private static string Seconds(long ms) => (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
+
+        /// <summary>What is different from the run before, the worst first. Empty when nothing is.</summary>
+        public List<string> Changes(BenchReport old)
+        {
+            var bad = new List<string>(); var good = new List<string>(); var other = new List<string>();
+            foreach (var key in setup.Keys.Union(old.setup.Keys))
+            {
+                setup.TryGetValue(key, out string now); old.setup.TryGetValue(key, out string was);
+                if (now != was) other.Add($"{key}: was {was ?? "not recorded"}, now {now ?? "not recorded"}");
+            }
+            foreach (var c in checks)
+            {
+                var o = old.checks.FirstOrDefault(x => x.id == c.id);
+                if (o == null) { other.Add($"New check: {c.name} ({c.status})"); continue; }
+                if (c.status != o.status) (c.status == Pass ? good : bad).Add($"{(c.status == Pass ? "Better" : c.status == Fail ? "WORSE" : "Not run now")}: {c.name} (was {o.status}, now {c.status})");
+                if (c.value != null && o.value != null && c.unit == o.unit && Math.Abs(c.value.Value - o.value.Value) > Math.Max(0.05, Math.Abs(o.value.Value) * 0.01))
+                    other.Add($"{c.name}: was {N(o.value.Value)} {c.unit}, now {N(c.value.Value)} {c.unit}".Replace(" ,", ","));
+            }
+            foreach (var o in old.checks) if (checks.All(c => c.id != o.id)) bad.Add($"Missing now: {o.name} (was {o.status})");
+            foreach (var p in parts)
+            {
+                var o = old.parts.FirstOrDefault(x => x.name == p.name);
+                if (o == null) continue;
+                // Small differences are only the computer being busy.
+                if (Math.Abs(p.ms - o.ms) > 2000 && (p.ms > o.ms * 1.5 || o.ms > p.ms * 1.5)) other.Add($"Time for {p.name}: was {Seconds(o.ms)}, now {Seconds(p.ms)}");
+                if (p.refusals != o.refusals) other.Add($"Refused calls in {p.name}: were {o.refusals}, now {p.refusals}");
+            }
+            return bad.Concat(good).Concat(other).ToList();
+        }
+
+        /// <summary>One line for the chat.</summary>
+        public string Line()
+        {
+            string s = $"{Count(Pass)} passed, {Count(Fail)} failed";
+            if (Count(NotRun) > 0) s += $", {Count(NotRun)} not run";
+            return s + (finished ? "" : ". It did not finish: " + (problem ?? "unknown reason").TrimEnd('.'));
+        }
+
+        private static void Block(StringBuilder b, string title, IEnumerable<string> lines)
+        {
+            var all = lines.ToList();
+            if (all.Count == 0) return;
+            b.Append('\n').Append(title).Append('\n');
+            foreach (var l in all) b.Append("  ").Append(l).Append('\n');
+        }
+
+        private static string One(BenchCheck c) => c.name + (string.IsNullOrEmpty(c.detail) ? "" : ": " + c.detail);
+
+        public string Text(BenchReport old)
+        {
+            var b = new StringBuilder();
+            b.Append("Standard test without AI, ").Append(at).Append('\n').Append(Line()).Append(".\n");
+            Block(b, "FAILED", checks.Where(c => c.status == Fail).Select(One));
+            Block(b, "NOT RUN", checks.Where(c => c.status == NotRun).Select(One));
+            if (old == null) Block(b, "SINCE THE LAST RUN", new[] { "There is no finished run to compare with." });
+            else
+            {
+                var changes = Changes(old);
+                Block(b, "SINCE THE LAST RUN (" + old.at + ")", changes.Count > 0 ? changes : new List<string> { "Nothing changed." });
+            }
+            Block(b, "LOOK AT THIS YOURSELF", look);
+            Block(b, "PASSED", checks.Where(c => c.status == Pass).Select(One));
+            Block(b, "SETUP", setup.Select(s => s.Key + ": " + s.Value));
+            Block(b, "TIME AND PLACES", parts.Select(p => $"{p.name}: {Seconds(p.ms)}, {p.calls} calls, {p.refusals} refused" + (p.place == null ? "" : ", at " + p.place)));
+            return b.ToString();
+        }
+    }
+}

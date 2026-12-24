@@ -23,7 +23,7 @@ namespace CityMcp
         /// <summary>Waits for a backup save before the first change of a building session.</summary>
         public static async Task BeforeWrite()
         {
-            if (!Mod.config.backupSave) return;
+            if (!Mod.config.backupSave || Bench.TestCity) return; // the test city is made anew for each run
             var city = await MainThreadSystem.City(() => Game.PSI.Telemetry.GetCurrentSession());
             Task t;
             lock (s_Lock)

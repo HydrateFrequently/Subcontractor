@@ -62,6 +62,9 @@ namespace CityMcp
         public static void AskAgents() { lock (s_Lock) Push(new JObject { ["type"] = "agents" }); }
         public static void AskCodex() { lock (s_Lock) Push(new JObject { ["type"] = "codex" }); }
 
+        /// <summary>The standard test's state for the settings page. Null unless diagnostics is on.</summary>
+        public static Func<object> Bench;
+
         public static void Touch() => Changed();
         private static void Changed() { Interlocked.Increment(ref s_Version); }
 
@@ -496,7 +499,7 @@ namespace CityMcp
         {
             var plan = Plans.Snapshot(); // before the chat's lock: the plan's lock is taken first everywhere, and the plan calls the chat
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy || s_PlanBusy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan, helpers = Models.HelperSnapshot(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
+                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy || s_PlanBusy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan, helpers = Models.HelperSnapshot(), bench = Bench?.Invoke(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
         }
     }
 }
