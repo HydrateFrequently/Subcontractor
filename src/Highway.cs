@@ -268,6 +268,12 @@ namespace CityMcp
             j.ask.gradeA = Grade(j.start); j.ask.gradeB = -Grade(j.end);
             var land = j.land = new Fit.Land { ground = City.Ground, water = Site.Water };
             foreach (var r in Site.Roads(box, new HashSet<Entity>(j.Ends.Select(o => o.edge)))) land.roads.Add(new Fit.Road { curve = r.curve, body = r.body, width = r.width, name = City.PrefabOf(r.e), id = Fmt.Id(r.e) });
+            Houses(land, box);
+        }
+
+        /// <summary>The buildings in a rectangle, for the calculator.</summary>
+        internal static void Houses(Fit.Land land, Bounds2 box)
+        {
             using (var all = City.Objects(box))
                 foreach (var e in all)
                 {

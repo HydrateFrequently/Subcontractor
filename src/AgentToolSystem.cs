@@ -253,6 +253,7 @@ namespace CityMcp
             Bench.Preload();
             Undo.Clear();
             Highway.Forget();
+            Network.Forget();
             Plans.CityChanged();
             PlanGame.Loaded();
             Reborn.Clear();

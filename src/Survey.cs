@@ -123,6 +123,10 @@ namespace CityMcp
             var lines = SurveyMap.Join(Chains(main, 0.85f), 100f).Where(x => x.Length > 150f).OrderByDescending(x => x.Length).ToList();
             var points = new JArray(s.points.Select(p => Point(s, p.name, p.at, main)));
             var things = InTheWay(box, out int zoned);
+            // The smallest ready-made ones that do not weave: how much room a junction takes.
+            var sizes = new JObject();
+            foreach (string joins in new[] { "highway_crosses", "highway_ends", "road_crosses" })
+                sizes[joins] = new JArray(Interchange.Designs(joins, null, null, 3000f, true, out _).Where(d => d.weave == null).OrderBy(d => d.size).Take(2).Select(d => $"{d.title ?? d.name} {d.size:0}"));
             // Shorter lists and rougher outlines until it is short enough.
             JObject o = null;
             for (int k = 0; k < 4; k++)
@@ -133,7 +137,7 @@ namespace CityMcp
                 if (lines.Count > 0) o["highways"] = Some(lines.Select(x => Line(x, 9 - 2 * k)), 10 - 2 * k);
                 if (s.land.Count > 0) o["land"] = Some(s.land.Select((p, i) => Land(s, p, i, kCorners - 2 * k)), kPieces);
                 if (s.gaps.Count > 0) o["water_gaps"] = Some(s.gaps.Select(Gap), 8 - 2 * k);
-                // lead: sizes from Interchange.Designs
+                o["interchanges_m"] = sizes;
                 if (things.Count > 0) o["in_the_way"] = Some(things, 10 - 2 * k);
                 if (zoned > 0) o["zoned_buildings"] = zoned;
                 if (ends.Count == 0 && highways.Count == 0) o["note"] = "no highway here yet";

@@ -60,6 +60,17 @@ namespace CityMcp
             internal Rough rough;
         }
 
+        /// <summary>A way for an interchange to stand on a highway that is there, worked out by the game side: it knows the segments.</summary>
+        public sealed class Standing
+        {
+            public Design design; public Layout.Through through; public Layout.Pose pose;
+            public float2 at;
+            /// <summary>All its roads with the joins to the highway, and the ids of what they replace.</summary>
+            public List<Bezier4x3> curves = new List<Bezier4x3>(); public List<float> widths = new List<float>(); public List<string> replaces = new List<string>();
+            public float score, moved;
+            public object game;
+        }
+
         /// <summary>One end of a stretch at a node. dir: out of the node.</summary>
         public sealed class Arm { public Stretch stretch; public bool start; public float2 dir; }
 
@@ -75,6 +86,12 @@ namespace CityMcp
             public Mouth given; public float? grade;
             /// <summary>It stands on a highway that is there: options come from the game side.</summary>
             public bool existing;
+            public List<Standing> standing = new List<Standing>();
+            /// <summary>The same for places that are further off: they are only offered.</summary>
+            public List<Standing> further = new List<Standing>();
+            /// <summary>An open end on plain highway, away from any interchange: no tighter bends there.</summary>
+            public bool open;
+            internal readonly List<KeyValuePair<Design, float2>> banned = new List<KeyValuePair<Design, float2>>();
             /// <summary>The types to choose from, and whether the player named the type.</summary>
             public List<Design> designs = new List<Design>(); public bool named;
             public List<Option> options;
@@ -101,7 +118,7 @@ namespace CityMcp
             public readonly List<Fit.Plan> refused = new List<Fit.Plan>(); public readonly List<float2> refusedAt = new List<float2>();
             /// <summary>Its curves in the direction of travel: first the carriageway from a to b, then the one back, each from its own start.</summary>
             public List<Bezier4x3> out1, back;
-            internal Option oa, ob; internal List<Fit.Road> roads = new List<Fit.Road>(); internal string worlds;
+            internal readonly Arm armA = new Arm { start = true }, armB = new Arm(); internal List<Fit.Road> roads = new List<Fit.Road>(); internal string worlds;
             public string Name => a.name + "-" + b.name;
         }
 
@@ -191,8 +208,8 @@ namespace CityMcp
                     if (i == stops.Count - 1) where = c.route.Length; else if (i == 0) where = 0f;
                     c.route.At(where, out d);
                     if (stops[i].chain == null) { stops[i].chain = c; stops[i].along = where; }
-                    if (i > 0) stops[i].legs.Add(new Arm { stretch = c.stretches[i - 1], start = false, dir = -d });
-                    if (i < stops.Count - 1) stops[i].legs.Add(new Arm { stretch = c.stretches[i], start = true, dir = d });
+                    if (i > 0) { var x = c.stretches[i - 1]; x.armB.stretch = x; x.armB.dir = -d; stops[i].legs.Add(x.armB); }
+                    if (i < stops.Count - 1) { var x = c.stretches[i]; x.armA.stretch = x; x.armA.dir = d; stops[i].legs.Add(x.armA); }
                 }
             }
             net.chains = chains.Where(c => c.stretches.Count > 0).ToList();
@@ -243,7 +260,7 @@ namespace CityMcp
         public static List<Option> Lay(Net net, Node n, float[] shifts, out string why)
         {
             why = null; bool fast = n.joins.StartsWith("highway", StringComparison.Ordinal), both = n.joins.EndsWith("crosses", StringComparison.Ordinal);
-            if (n.designs.Count == 0) { why = "there is no interchange for it in this city"; return new List<Option>(); }
+            if (n.designs == null || n.designs.Count == 0) { why = "there is no interchange for it in this city"; return new List<Option>(); }
             var rough = new List<Rough>();
             float least = n.designs.Where(d => d.made).Select(d => d.size).DefaultIfEmpty(float.MaxValue).Min();
             foreach (var pair in Pairs(n))
@@ -291,6 +308,31 @@ namespace CityMcp
             {
                 string no; var o = Stand(net, n, x, 0f, new Option(), out no);
                 if (o == null) { why = no; continue; }
+                r.Add(o);
+            }
+            return r.OrderBy(o => o.score).ToList();
+        }
+
+        /// <summary>The same for an interchange on a highway that is there: every leg gets one of the ends beside the highway.</summary>
+        private static List<Option> Settle(Net net, Node n, out string why)
+        {
+            why = null; var r = new List<Option>(); 
+            foreach (var x in n.accepted ? n.standing.Concat(n.further) : n.standing)
+            {
+                var ends = Layout.Mouths(x.through, x.pose); var arms = new List<Layout.Arm> { x.through.a, x.through.b }; arms.AddRange(x.through.others);
+                int[] match = null; float best = 0.3f;
+                if (n.legs.Count == 0) match = new int[0];
+                for (int i = 2; i < ends.Count; i++)
+                {
+                    if (n.legs.Count == 1) { float d = math.dot(ends[i].dir, n.legs[0].dir); if (d > best) { best = d; match = new[] { i }; } }
+                    if (n.legs.Count == 2) for (int k = 2; k < ends.Count; k++) if (k != i) { float d = math.min(math.dot(ends[i].dir, n.legs[0].dir), math.dot(ends[k].dir, n.legs[1].dir)); if (d > best) { best = d; match = new[] { i, k }; } }
+                }
+                if (match == null) { why = "the new highway would leave on the wrong side"; continue; }
+                var o = new Option { design = x.design, through = x.through, pose = x.pose, at = x.at, moved = x.moved, game = x.game, replaces = x.replaces, score = x.score + 0.12f * x.moved + (1f - best) * 60f };
+                o.mouths = match.Select(i => ends[i]).ToArray(); o.arms = match.Select(i => arms[i]).ToArray();
+                o.grades = o.arms.Select(y => (Slope(x.design.layout, y.leave, x.pose) + Slope(x.design.layout, y.enter, x.pose)) / 2f).ToArray();
+                for (int i = 0; i < ends.Count; i++) if (!match.Contains(i)) { o.rest.Add(ends[i]); o.restArms.Add(arms[i]); }
+                for (int i = 0; i < x.curves.Count; i++) o.roads.Add(new Fit.Road { curve = x.curves[i], width = x.widths[i], body = new Bounds1(net.road.below, net.road.above), name = x.design.name, planned = true, owner = o });
                 r.Add(o);
             }
             return r.OrderBy(o => o.score).ToList();
@@ -530,7 +572,7 @@ namespace CityMcp
         {
             var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, owner = s, compact = new List<Near>() };
             q.points.AddRange(Via(s, a, b)); q.points.Add(b.at);
-            foreach (var t in new[] { a, b }) if (t.mouth != null) q.compact.Add(new Near { at = t.at, reach = kNear + 100f, floor = kCompact });
+            foreach (var t in new[] { a, b }) if (t.mouth != null && !(t.mouth == s.a.given && s.a.open) && !(t.mouth == s.b.given && s.b.open)) q.compact.Add(new Near { at = t.at, reach = kNear + 100f, floor = kCompact });
             return q;
         }
 
@@ -608,17 +650,22 @@ namespace CityMcp
                     if (!n.Junction && !n.existing || n.failed || n.given != null) continue;
                     net.say("Choosing an interchange for " + n.name);
                     string why = n.problem;
-                    if (!n.existing && n.options == null) n.options = Lay(net, n, n.accepted ? s_Along.Concat(s_Far).ToArray() : s_Along, out why);
+                    if (n.options == null)
+                    {
+                        n.options = n.existing ? Settle(net, n, out why) : Lay(net, n, n.accepted ? s_Along.Concat(s_Far).ToArray() : s_Along, out why);
+                        n.options.RemoveAll(o => n.banned.Any(b => b.Key == o.design && math.distance(b.Value, o.at) < 100f)); if (why == null) why = n.problem;
+                    }
                     int free = 0; string first = null;
-                    if (n.options != null) foreach (var o in n.options) { string no = Blocked(net, n, o); if (no == null) { free++; break; } else if (first == null) first = no; }
+                    foreach (var o in n.options) { string no = Blocked(net, n, o); if (no == null) { free++; break; } else if (first == null) first = no; }
                     if (free > 0) continue;
-                    n.problem = $"no interchange fits within 600 m: {first ?? why ?? "nothing there is free"}"; none = n; break;
+                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}"; none = n; break;
                 }
                 if (none == null) break;
                 if (!none.existing && !none.accepted) { string _; var far = Lay(net, none, s_Far, out _).FirstOrDefault(o => Blocked(net, none, o) == null); if (far != null) none.offer = FormattableString.Invariant($"{far.design.name} {far.moved:0} m from there, at {far.at.x:0},{far.at.y:0}"); }
-                none.failed = true;
+                if (none.existing && !none.accepted && none.further.Count > 0) { var far = none.further.OrderBy(x => x.score + x.moved * 0.12f).First(); none.offer = FormattableString.Invariant($"{far.design.name} {far.moved:0} m from there, at {far.at.x:0},{far.at.y:0}"); }
+                none.failed = true; none.chosen = null;
                 // The others see a different network now: what leaves them may have changed.
-                foreach (var n in net.nodes) if (!n.existing) n.options = null;
+                foreach (var n in net.nodes) n.options = null;
             }
 
             float bestCost = float.MaxValue; List<Option> bestOptions = null; Dictionary<Stretch, Fit.Plan> bestPlans = null;
@@ -669,7 +716,7 @@ namespace CityMcp
             Stretch s = null; Node n = null; float near = 60f;
             foreach (var x in net.stretches.Where(x => x.plan != null)) foreach (var c in x.out1.Concat(x.back)) { float t, d = MathUtils.Distance(c.xz, at, out t); if (d < near) { near = d; s = x; } }
             foreach (var x in net.nodes.Where(x => x.chosen != null)) foreach (var r in x.chosen.roads) { float t, d = MathUtils.Distance(r.curve.xz, at, out t); if (d < near - 1f) { near = d; n = x; } }
-            if (n != null) { var o = n.chosen; n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null; if (n.options.Count == 0) { n.problem = "the game refuses every interchange tried there"; n.failed = true; } return n.name; }
+            if (n != null) { var o = n.chosen; n.banned.Add(new KeyValuePair<Design, float2>(o.design, o.at)); n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null; if (n.options.Count == 0) n.problem = "the game refuses every interchange tried there"; return n.name; }
             if (s != null) { s.refused.Add(s.plan); s.refusedAt.Add(at); return s.Name; }
             return null;
         }
@@ -744,6 +791,9 @@ namespace CityMcp
             return r.Where(x => x.to - x.from >= 20f).ToList();
         }
 
+        /// <summary>What an interchange type costs a choice beyond what is its own: see Interchange.Rank for the order.</summary>
+        public static float Rank(int rank) => new[] { 0f, 15f, 40f, 55f, 70f, 90f, 400f }[math.clamp(rank, 0, 6)];
+
         private static JArray P(float2 p) => new JArray(Math.Round(p.x), Math.Round(p.y));
 
         /// <summary>The plan in as few words as an agent needs to judge it.</summary>
@@ -792,7 +842,7 @@ namespace CityMcp
             {
                 var n = net.nodes.FirstOrDefault(y => string.Equals(y.name, x, StringComparison.OrdinalIgnoreCase) && y.offer != null);
                 var s = net.stretches.FirstOrDefault(y => string.Equals(y.Name, x, StringComparison.OrdinalIgnoreCase) && y.offer != null);
-                if (n != null) { n.accepted = true; n.failed = false; n.problem = n.offer = null; foreach (var m in net.nodes) if (!m.existing) m.options = null; }
+                if (n != null) { n.accepted = true; n.failed = false; n.problem = n.offer = null; foreach (var m in net.nodes) m.options = null; }
                 else if (s != null) { s.accepted = true; s.offer = null; }
                 else no.Add(x);
             }
