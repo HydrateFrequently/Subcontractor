@@ -36,25 +36,23 @@ namespace CityMcp
         /// <summary>Why nobody but the standard test may change the city now, or null.</summary>
         public static volatile string Reserved;
 
+        /// <summary>
+        /// What the player cannot change: how the tools work, and what protects the city. How to build is in guides/How to build.md, which the player can change.
+        /// Claude Code cuts this after 4096 characters without an error (measured with 2.1.300 to 2.1.357), so it has to stay shorter, also with diagnostics on.
+        /// </summary>
         internal static string Instructions =>
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. \"Point A 120, -340\" in a prompt is a spot the player clicked on the map: x, z. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
             "Find the names of things to build with search_prefabs: by category (road, building, zone, utility...) or by words; it lists only what is unlocked, with cost and lot size. Search once per kind of thing and keep the names. Look at the area with query_area first. " +
-            "For an interchange on an existing highway use place_interchange: one call picks, turns and joins it; do not work it out by hand first. " +
-            (Mod.Diagnostics ? "Highways and ramps: road_calculator is the built-in calculator for them. Give it the two ends, or for a ramp the highway it leaves or joins partway; it says whether a road fits, with a number to build, and otherwise one solution that does. Ask it where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " : "") +
-            "For another standard road layout, look for a ready-made one (search_prefabs category stamp) and place it with place_building at x, z and rotation when it fits; its answer lists the open road ends to connect. Line its open ends up with the roads they join: InvalidShape means a sharp or folded join where its roads meet a road already there, so turn or move it to meet that road straighter rather than demolishing roads. Build by hand when none fits or the player wants that. Zones come once per theme: use the city's theme (get_city theme; search_prefabs lists it first) unless the player asks for another. " +
+            (Mod.Diagnostics ? "Highways and ramps: ask road_calculator whether a road fits, also where an interchange has to stand before you place or move one because of the road between. Never try points until one is accepted. " : "") +
             "A big build with several purposes over hundreds of metres (a suburb, a district): call propose_plan (when you have it) with the main roads and up to 12 areas instead of building it yourself, then end your reply; the player builds the plan, and helpers fill in the areas. When the selection has numbered parts, the areas name parts by number (join neighbours if one purpose needs more room, leave out parts with nothing to do) and the main roads run along the borders between parts where the land allows. Highway work with more than one interchange or stretch is a plan too: sketch the pieces in highways, areas may stay empty. Everything smaller, also in a big selection: build directly. " +
-            "Let the game work out coordinates instead of doing it yourself: build_grid for a street grid, build_shape for a circle, polygon or spiral ramp, parallel on build_road for two or more evenly spaced roads side by side (one line of points for all of them; gap 96 leaves room for lots on both sides), smooth on a point for a curve that flows on. A side street starts with entity and t on the road and ends with rel, so many metres forward and left of it. Trees along a road are the road service Trees; row_to on place_building makes a row of trees or props anywhere else. " +
             "Build directly: each build checks itself (a road that fails half way is removed again) and undo_last takes it back. Use dry_run only for a price the player asks about, or before what undo cannot bring back, such as terraforming. Demolished roads cannot be brought back by undo either: before you bulldoze roads that were there before your work, ask the player, unless their message itself asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step of yours rereads the whole chat, so do much per step: call look-ups that do not depend on each other together in one step, give get_entity several ids, and build several roads or buildings in one call with more, or roads, zoning and buildings together with do_steps. " +
-            "A failed build returns the game's own error names. A road that fails half way is removed again. In a list of ids, the ones that worked stay. undo_last takes back your own latest changes; use it when the player wants something undone, instead of demolishing by hand. One zone cell is 8 m. Building costs the city money. " +
+            "A failed build returns the game's own error names. In a list of ids, the ones that worked stay. undo_last takes back your own latest changes; use it when the player wants something undone, instead of demolishing by hand. One zone cell is 8 m. " +
             "The player keeps playing while you work: never try to take over their view, tools or game speed. Building goes on while they have a road, placement, zoning or bulldoze tool open, and waits while they are in the middle of something. When an answer says pending, call wait_for_work with its work_id before you report the work as done. If it keeps waiting, tell the player what it waits for, and that it is queued and will still be built: never that nothing is built. " +
-            "Buildings take water, sewage and power from the pipes and cables along the road they face, so lay these along roads and never into a building or its lot. " +
-            "After building water, sewage or power, check that it works before you call it fixed: the building has power (get_entity), it delivers (its output, or the city's supply and use), and nothing it needs is missing. Warning icons lag behind, so their absence alone proves nothing; say what you could not check. " +
-            "Crosswalks, traffic lights, stop signs, turn bans, trees and similar on roads are road services: use set_road_service, also to remove them. " +
             "Lanes, priorities, light phases, speed limits and vehicle rules need the player's Traffic or Traffic Manager mod: get_lanes says whether they are on. " +
             "Unsafe connections, linked junctions and bus boarding: only when the player asks for them. " +
-            "Angry cims with signs in front of the Subcontracting Office and the city's data centres are this mod's own protest against AI planning: 8 for every prompt sent in this city, at most 96 at each place; they come while you work and stay for a game hour after (at least 5 real minutes). They are made by the mod, not citizens: they cannot be moved, asked or removed, and are not saved. get_city tells how many and when it ends. They are part of the game, not a problem to fix or another mod's doing. " +
+            "Angry cims with signs at the Subcontracting Office and the city's data centres are this mod's own protest against AI planning, made by the mod: part of the game, not citizens and not a problem to fix. They cannot be moved, asked or removed. get_city tells how many and when it ends. " +
             "Changes of the terrain cannot be undone, and water can flood the city: do these only when the player asks for them. " +
             "When the player selected an area, changes outside it are refused with OutsideSelectedArea, unless they switch Stay inside off. " +
             "OverlapExisting means that something is in the way. Only the player can allow overlaps, by turning on the Anarchy mod; no other check is lifted by it. " +
@@ -82,7 +80,7 @@ namespace CityMcp
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
                         ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.4.0" },
-                        ["instructions"] = Instructions
+                        ["instructions"] = chat ? Instructions : Instructions + Guides.Style() // the chat sends the guides with the prompt
                     });
                 case "ping": return Ok(id, new JObject());
                 case "tools/list":
@@ -104,6 +102,9 @@ namespace CityMcp
                 default: return Err(id, -32601, "method not found");
             }
         }
+
+        /// <summary>Name and description of each tool, for the player to read.</summary>
+        internal static IEnumerable<KeyValuePair<string, string>> Described() => s_Tools.Values.Select(t => new KeyValuePair<string, string>(t.name, t.description));
 
         /// <summary>The tools in the form of the Claude API.</summary>
         internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));

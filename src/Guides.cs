@@ -21,6 +21,8 @@ namespace CityMcp
     {
         /// <summary>Not sent with the prompt: it goes along when the agent looks for ready-made interchanges, or when place_interchange found none that fits, because then it may build one by hand.</summary>
         public const string Interchanges = "Interchanges.md";
+        /// <summary>The building style, taken out of the fixed instructions so that the player can change it.</summary>
+        public const string HowToBuild = "How to build.md";
         private const string Prefix = "guide/";
         private static readonly object s_Lock = new object();
 
@@ -97,6 +99,17 @@ namespace CityMcp
             return string.Join("\n\n", Shipped.Where(g => !Is(g.Key, Interchanges) && On(s, g.Key) && !own.Contains(g.Key, StringComparer.OrdinalIgnoreCase)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Value));
         }
 
+        /// <summary>The building style for a program that connects without the chat, such as --terminal: it gets no standing instructions. With a blank line before it, or "".</summary>
+        internal static string Style()
+        {
+            try
+            {
+                string text = Rules.Own(HowToBuild) ?? (Has(HowToBuild) && On(State(), HowToBuild) ? Shipped[HowToBuild] : "");
+                return text == "" ? "" : "\n\n" + text;
+            }
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return ""; }
+        }
+
         /// <summary>A player's file that goes along with the interchange search and not with the prompt.</summary>
         internal static bool Later(string name, string city) => city == "" && Has(Interchanges) && Is(name, Interchanges);
         private static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -116,6 +129,9 @@ namespace CityMcp
             return Give(job);
         }
 
+        private const string HighwayHint = "A highway or a ramp, also one that leaves or joins a highway partway, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points.",
+            InterchangeHint = "On an existing highway, place_interchange is better than placing by hand: it looks along the highway for a good spot, turns and joins it.",
+            NoHighwayHint = " Where there is no highway yet, ask road_calculator whether a highway fits between its ends and the next ones before you place more.";
         private static readonly Regex s_Highway = new Regex(@"\bhighway\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>
@@ -132,8 +148,8 @@ namespace CityMcp
             }
             if (tool != "build_road" && tool != "place_building") return null;
             string name = Json.Str(args["prefab"]) ?? "", text =
-                tool == "build_road" ? !calculator || !s_Highway.IsMatch(name) ? null : "A highway or a ramp, also one that leaves or joins a highway partway, is better built with road_calculator and build_highway: they work out wide bends and exact heights, and when nothing fits they say what does. build_road follows the ground between its points."
-                : !s_Asks.IsMatch(name) ? null : "On an existing highway, place_interchange is better than placing by hand: it looks along the highway for a good spot, turns and joins it." + (calculator ? " Where there is no highway yet, ask road_calculator whether a highway fits between its ends and the next ones before you place more." : "");
+                tool == "build_road" ? !calculator || !s_Highway.IsMatch(name) ? null : HighwayHint
+                : !s_Asks.IsMatch(name) ? null : InterchangeHint + (calculator ? NoHighwayHint : "");
             if (text == null) return null;
             lock (s_Given) { string key = "pointer " + tool + " " + job; if (s_Given.ContainsKey(key)) return null; s_Given[key] = DateTime.UtcNow; }
             return "[Hint from the mod: " + text + "]";
@@ -160,6 +176,16 @@ namespace CityMcp
         }
 
         // ---- the window ----
+
+        /// <summary>The rest of what the agents are told, for the player to read. Made from the texts in use, so it is never out of date.</summary>
+        internal static JArray Fixed()
+        {
+            string rules = "WHO THE AGENT IS\n\n" + Direct.Role.Trim() + "\n\nHOW THE CITY TOOLS WORK\n\n" + Mcp.Instructions
+                + "\n\nFOR A HELPER THAT BUILDS ONE AREA\n\n" + Plans.AreaText.Trim() + "\n\nFOR A HELPER THAT BUILDS ONE INTERCHANGE OR STRETCH OF HIGHWAY\n\n" + Plans.PieceText.Trim()
+                + "\n\nWHEN MAIN ROADS OF A PLAN ARE MISSING\n\n" + Plans.MendText + "\n\nHINTS WHEN THE AGENT PICKS A HARDER TOOL\n\n" + string.Join("\n\n", HighwayHint, InterchangeHint, NoHighwayHint.Trim());
+            string tools = string.Join("\n\n", Mcp.Described().Select(t => t.Key + "\n" + t.Value));
+            return new JArray(new JObject { ["name"] = "Fixed rules", ["text"] = rules }, new JObject { ["name"] = "What each tool says", ["text"] = tools });
+        }
 
         /// <summary>own: the names of the player's files for all cities. newer: the player's copy began with an older text of the mod.</summary>
         internal static JArray Snapshot(ICollection<string> own)

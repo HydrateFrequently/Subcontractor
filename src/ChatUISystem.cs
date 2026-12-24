@@ -30,7 +30,7 @@ namespace CityMcp
             AddBinding(m_Point.shift);
             AddBinding(m_Point.point);
             AddBinding(new TriggerBinding("cityMcp", "mapPoint", m_Point.Click));
-            AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
+            AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Open));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
             AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
             AddBinding(new TriggerBinding<string>("cityMcp", "switchGuide", Rules.Switch));

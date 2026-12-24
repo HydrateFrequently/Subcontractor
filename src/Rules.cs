@@ -138,6 +138,10 @@ namespace CityMcp
 
         public static void Refresh() => Do(() => { });
 
+        /// <summary>The player opened the page. Only from then on the snapshot has the fixed texts: they are long, and before that the tools may not be there yet.</summary>
+        public static void Open() { s_Opened = true; Refresh(); }
+        private static volatile bool s_Opened;
+
         /// <summary>The set that the window means. The player may have loaded another city since then.</summary>
         private static string Asked(JObject q)
         {
@@ -201,6 +205,6 @@ namespace CityMcp
             }
         }
 
-        public static string Snapshot() { lock (s_Lock) return JsonConvert.SerializeObject(new { files = s_Docs, guides = Guides.Snapshot(Names(s_Docs)), city = s_City, cityName = s_CityName, error = s_Error, saved = s_Saved, max = MaxFile }); }
+        public static string Snapshot() { lock (s_Lock) return JsonConvert.SerializeObject(new { files = s_Docs, guides = Guides.Snapshot(Names(s_Docs)), @fixed = s_Opened ? Guides.Fixed() : new JArray(), city = s_City, cityName = s_CityName, error = s_Error, saved = s_Saved, max = MaxFile }); }
     }
 }

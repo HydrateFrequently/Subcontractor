@@ -223,7 +223,7 @@ function Rules({ onBack }) {
   if (file && file.read) return h("div", { className: "citymcp-page citymcp-rules" },
     pageHead(file.name, () => open(null), "Back to the files"),
     h("textarea", { className: "citymcp-input citymcp-field citymcp-write", style: wide(2), value: file.text, readOnly: true, onKeyDown: quiet }),
-    h("div", { className: "citymcp-row citymcp-says" }, h("div", { className: "citymcp-text citymcp-dim" }, "The mod's text. You use your own copy.")));
+    h("div", { className: "citymcp-row citymcp-says" }, h("div", { className: "citymcp-text citymcp-dim" }, file.fixed ? "This part cannot be changed. How the agent builds is in How to build.md." : "The mod's text. You use your own copy.")));
   if (file) return h("div", { className: "citymcp-page citymcp-rules" },
     pageHead(file.was === null && !file.guide ? "New file" : file.name, () => open(null), "Back to the files"),
     file.was === null && !file.guide ? h("input", { className: "citymcp-input citymcp-field citymcp-name", style: wide(2), type: "text", value: file.name, maxLength: 60, placeholder: "Name, such as CLAUDE.md", onChange: (e) => edit({ ...file, name: e.target.value }), onKeyDown: quiet }) : null,
@@ -249,17 +249,20 @@ function Rules({ onBack }) {
   const guides = (r.guides || []).map((g) => h("div", { key: "guide/" + g.name, className: "citymcp-row citymcp-item", style: wide(IN_LIST) },
     h("div", { className: "citymcp-text" }, g.name, h("div", { className: "citymcp-dim" },
       g.own ? "You use your own copy, below." + (g.newer ? " The mod has a newer text: read it here, or remove your copy to use it." : "")
-        : !g.on ? "Off" : g.later ? "On, sent when the agent looks for interchanges" : "On")),
+        : !g.on ? "Off" : g.later ? "On, sent when the agent looks for interchanges" : g.name === "How to build.md" ? "On. The agent's building style: edit it to change how it builds." : "On")),
     h("div", { className: "citymcp-row" }, g.own ? act("Read", () => open({ name: g.name, text: g.text, read: true }))
       : [h(React.Fragment, { key: "edit" }, act("Edit", () => open({ name: g.name, text: g.text, was: null, city: "", guide: true }))),
         h(React.Fragment, { key: "switch" }, act(g.on ? "Turn off" : "Turn on", () => trigger(G, "switchGuide", JSON.stringify({ name: g.name, on: !g.on }))))])));
+  const fixed = (r.fixed || []).map((t) => h("div", { key: "fixed/" + t.name, className: "citymcp-row citymcp-item", style: wide(IN_LIST) },
+    h("div", { className: "citymcp-text" }, t.name), act("Read", () => open({ name: t.name, text: t.text, read: true, fixed: true }))));
   return h("div", { className: "citymcp-page citymcp-rules" },
     pageHead("Instructions", onBack),
     h("div", { className: "citymcp-row citymcp-says" }, say("What the agent should always do. It gets all files for all cities, and those for the loaded city. A change counts from the next prompt.")),
     error,
     files(guides.length ? h(React.Fragment, { key: "guides" }, h("div", { className: "citymcp-row citymcp-set", style: wide(IN_LIST) }, say("Guides from the mod. Your own files count more.")), guides) : null,
       set("", "All cities"),
-      r.city ? set(r.city, "Only this city" + (r.cityName ? ": " + r.cityName : "")) : h("div", { key: "none", className: "citymcp-none", style: wide(IN_LIST) }, "Load a city to write files only for that city.")));
+      r.city ? set(r.city, "Only this city" + (r.cityName ? ": " + r.cityName : "")) : h("div", { key: "none", className: "citymcp-none", style: wide(IN_LIST) }, "Load a city to write files only for that city."),
+      fixed.length ? h(React.Fragment, { key: "fixed" }, h("div", { className: "citymcp-row citymcp-set", style: wide(IN_LIST) }, say("Fixed parts, to read. The mod needs them, or they protect your city.")), fixed) : null));
 }
 let pageOpen = ""; // what the window shows in place of the chat: "settings", "rules" for the files, "agents" for the choice of agent
 
