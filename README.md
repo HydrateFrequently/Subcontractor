@@ -125,6 +125,9 @@ A removed district or line comes back with a new id, its name, policies and serv
 Demolished things, roads included, terrain and money do not come back, and refunds follow the game's rules. That is why the agent asks before it demolishes roads that were there before its work.
 **Backup** with its time, at the bottom of the chat window, loads the latest backup. After 30 idle minutes a new backup takes its place, and that one contains the agent's earlier work; the older ones are in the game's Load menu. Everything since the backup is lost, so it asks twice. Only you can press it.
 
+## Points on the map
+While the cursor is in the text box, hold **Shift** and click the map: the prompt gets a line with that place, such as `Point A 120, -340` (x to the east, z to the north, in metres). The next clicks become Point B, Point C and so on, and each new prompt starts at A again. Then write what to do with them, for example "Build a highway from A through B to C". The game's own tool does not react to these clicks.
+
 ## Chat window
 - **Enter** sends, **Shift+Enter** starts a new line, **arrow up** brings back earlier prompts.
 - While the agent works you can type up to five more prompts. They run in order, each with the area that is selected when it starts. **Edit** takes one back into the text field. After **Stop** or an error they wait until you click **Continue**.

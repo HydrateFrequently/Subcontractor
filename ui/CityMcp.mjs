@@ -16,6 +16,9 @@ const rules$ = bindValue(G, "rules", '{"files":[],"guides":[],"city":"","cityNam
 
 const heading$ = bindValue(G, "heading", -1); // where the camera looks, in degrees clockwise from north; -1: no city
 
+const shift$ = bindValue(G, "shift", false); // Shift is down, in a city
+const point$ = bindValue(G, "point", ""); // the last place clicked with Shift: "number:x, z"
+
 const { Scrollable, FloatingButton, Tooltip } = window["cs2/ui"] || {}; // the game's own: the scroll bar, the round buttons at the top left, and the hint at the mouse
 
 // The button and the window sit in different places of the game's screen, so whether the window is open is kept here.
@@ -325,6 +328,15 @@ function benchRow(row, b, sure, setSure) {
 let draft = "", pending = null, sentBefore = null;
 const MAX = 4000; // characters in a prompt
 
+// Shift+click on the map writes a line like "Point A 120, -340" into the prompt. The letters go on from the last one in the text: A to Z, then AA.
+let pointSeen = null; // the last click that was written, so that opening the window again does not write it twice
+const letters = (n) => (n > 26 ? letters(Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + (n - 1) % 26);
+const withPoint = (text, at) => {
+  const last = [...text.matchAll(/^Point ([A-Z]{1,2}) -?\d+, -?\d+/gm)].reduce((n, m) => Math.max(n, [...m[1]].reduce((v, c) => v * 26 + c.charCodeAt(0) - 64, 0)), 0);
+  const t = text + (text && !text.endsWith("\n") ? "\n" : "") + "Point " + letters(last + 1) + " " + at + "\n";
+  return t.length > MAX ? text : t; // never half a point
+};
+
 /** Where the camera looks, in the agent's words: north is z, east is x, as in its map images. What is ahead of the camera is at the top. */
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], WORDS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 function Compass() {
@@ -408,6 +420,19 @@ function Window({ onClose }) {
   const [sized, grow, ungrow] = useResize(box);
   const [, count] = React.useState(0), redraw = () => count((n) => n + 1);
   const [focus, setFocus] = React.useState(false);
+  // While Shift is down and the text box is in use, an invisible sheet takes the clicks on the map, so that the game's own tool does not.
+  const shift = useValue(shift$), point = useValue(point$), field_ = React.useRef(null);
+  const [held, setHeld] = React.useState(false); // after the first click until Shift is up, also if that click took the focus from the text box
+  React.useEffect(() => { if (!shift) setHeld(false); }, [shift]);
+  React.useEffect(() => { setFocus(false); setHeld(false); }, [open]); // a page takes the text box away without a blur
+  React.useEffect(() => {
+    const seen = pointSeen; pointSeen = point;
+    if (seen === null || seen === point || !point) return;
+    write(withPoint(draft, point.slice(point.indexOf(":") + 1)));
+    // Back into the text box, with the cursor behind the new line.
+    requestAnimationFrame(() => { const f = field_.current; if (f) { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { } } });
+  }, [point]);
+  const sheet = !open && shift && (focus || held) ? h("div", { className: "citymcp-sheet", onMouseDown: (e) => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) { setHeld(true); trigger(G, "mapPoint"); } } }) : null;
   const pick = (mode, label) => h("div", { key: mode, className: "citymcp-act" + (s.picking === mode ? " citymcp-on" : ""), onClick: () => trigger(G, "select", mode) }, icon(mode), s.picking === mode ? "Done" : label);
   const api = s.api || {};
   const agent = s.agent || { who: "", now: "", name: "", list: [], join: "" };
@@ -443,7 +468,7 @@ function Window({ onClose }) {
   const most = Math.max(4.2, Math.min(13, space - need - 6.5)), high = need + (plan ? (folded ? 6.5 : 6.5 + Math.min(most, 2.1 * plan.areas.length)) : 0);
   const cards = (...list) => high > space && Scrollable ? h(Scrollable, { className: "citymcp-cards", style: { height: Math.max(3, space) * F + "rem" }, trackVisibility: "always" }, h("div", { className: "citymcp-stack", style: wide(1.2) }, ...list)) : h("div", { className: "citymcp-stack citymcp-all" }, ...list);
 
-  return h("div", { className: "citymcp-window", ref: box, style: { ...placed, ...sized, fontSize: F + "rem" } },
+  return h(React.Fragment, null, sheet, h("div", { className: "citymcp-window", ref: box, style: { ...placed, ...sized, fontSize: F + "rem" } },
     h("div", { className: "citymcp-grip", onMouseDown: grow, onDoubleClick: ungrow }),
     h("div", { className: "citymcp-head", onMouseDown: drag, onDoubleClick: unplace },
       h("img", { className: "citymcp-logo", src: "Media/Game/Icons/Workers.svg" }),
@@ -463,7 +488,7 @@ function Window({ onClose }) {
     messages.length || s.trimmed ? h("div", { className: "citymcp-chat", onMouseDown: () => setPanel(false) }, h(Scrollable || "div", Scrollable ? { className: "citymcp-log", style: { "--contentPadding": F + "rem", "--scrollbarPadding": 1.5 * F + "rem" }, ref: log, trackVisibility: "always", onScroll: scrolled } : { className: "citymcp-log citymcp-plain", ref: log, onScroll: scrolled },
       s.trimmed ? h("div", { className: "citymcp-msg citymcp-old" }, "Older messages were removed.") : null,
       messages.map((m, i) => h("div", { key: i, className: "citymcp-msg citymcp-" + m.role }, m.role === "agent" ? md(m.text) : m.text))))
-    : h("div", { className: "citymcp-empty", onMouseDown: () => setPanel(false) }, s.connected ? [h("div", { key: 1, className: "citymcp-line citymcp-empty-title" }, "What should we build?"), h("div", { key: 2, className: "citymcp-line citymcp-dim" }, "Mark a place on the map with the buttons below, or just ask.")] : null),
+    : h("div", { className: "citymcp-empty", onMouseDown: () => setPanel(false) }, s.connected ? [h("div", { key: 1, className: "citymcp-line citymcp-empty-title" }, "What should we build?"), h("div", { key: 2, className: "citymcp-line citymcp-dim" }, "Mark a place on the map with the buttons below, Shift+click the map while you type to add a point, or just ask.")] : null),
     cards(
     status ? h("div", { className: "citymcp-status" }, h("div", { className: "citymcp-dot citymcp-dot-busy" }), say(status)) : null,
     plan ? h(Plan, { plan, busy: s.busy, most, beside: high > space ? 1.6 : 0 }) : null,
@@ -508,7 +533,7 @@ function Window({ onClose }) {
         helpers ? choice("Helpers", [["off", "Off"]].concat([1, 2, 3, 4].map((n) => [String(n), String(n)])), helpers.off ? "off" : String(helpers.count || 3), (id) => trigger(G, "helpers", id)) : null,
         helpers && !helpers.off ? choice("Model", helpers.list.map((m) => [m.line, m.name]), helpers.now, (id) => trigger(G, "helpers", id)) : null,
         helpers ? h("div", { className: "citymcp-hint citymcp-hint-last" }, helpers.off ? "No plans and no split areas: the agent builds everything itself." : "They build the areas of a big plan, one each, this many at once. Areas side by side never build at the same time.") : null) : null,
-      h("textarea", { className: "citymcp-input", rows, style: { height: (rows * 1.4 + 1.5) * F + "rem", width: W() - 4 - 2 * F + "rem" }, value: text, maxLength: MAX, placeholder: !s.connected ? (s.clients ? "Chat needs the Subcontractor app: Connect chat above" : "Connect first, above") : s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key, onFocus: () => setFocus(true), onBlur: () => setFocus(false) }),
+      h("textarea", { className: "citymcp-input", ref: field_, rows, style: { height: (rows * 1.4 + 1.5) * F + "rem", width: W() - 4 - 2 * F + "rem" }, value: text, maxLength: MAX, placeholder: !s.connected ? (s.clients ? "Chat needs the Subcontractor app: Connect chat above" : "Connect first, above") : s.busy ? "Type the next prompt" : "Ask or instruct, then Enter", onChange: (e) => write(e.target.value), onKeyDown: key, onFocus: () => setFocus(true), onBlur: () => setFocus(false) }),
       h("div", { className: "citymcp-row citymcp-bar" },
         model || effort ? h("div", { className: "citymcp-act citymcp-pill citymcp-model" + (panel ? " citymcp-on" : ""), onClick: () => setPanel(!panel) }, h("div", { className: "citymcp-cut" }, [model && named(model.list, "line", model.now), effort && named(effort.list, "level", effort.now)].filter(Boolean).join(" \u00b7 ")), icon("down")) : null,
         helpers ? h("div", { className: "citymcp-act citymcp-pill citymcp-helpers" + (panel ? " citymcp-on" : ""), onClick: () => setPanel(!panel) }, icon("team"), h("div", { className: "citymcp-cut" }, helpers.off ? "Helpers off" : (helpers.count || 3) + " \u00d7 " + named(helpers.list, "line", helpers.now)), icon("down")) : null,
@@ -517,7 +542,7 @@ function Window({ onClose }) {
         iconAct("send", "Send", send, "round" + (ready ? " citymcp-main" : " citymcp-off")))),
     s.connected || clock ? h("div", { className: "citymcp-row citymcp-foot" },
       s.connected && api.on && !api.full ? h("div", { className: "citymcp-usage" }, h("div", { className: "citymcp-row" }, say(api.at ? api.model + " at " + api.at : api.model + ", " + api.spent + (api.more === "$0.00" ? "" : " of " + api.limit))), h(Usage, { u: s.usage, plan: false })) : s.connected ? h(Usage, { u: s.usage, plan: !api.on }) : h("div", { className: "citymcp-space" }),
-      clock && !s.busy && !sure ? hint("Load the backup of " + clock, h("div", { className: "citymcp-act citymcp-backup", onClick: () => setSure(s.backup) }, icon("undo"), "Backup " + clock)) : null) : null));
+      clock && !s.busy && !sure ? hint("Load the backup of " + clock, h("div", { className: "citymcp-act citymcp-backup", onClick: () => setSure(s.backup) }, icon("undo"), "Backup " + clock)) : null) : null)));
 }
 
 function Chat() {

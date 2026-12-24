@@ -4,6 +4,8 @@
 
 /* Every size below is in em, so all of it follows the text size that the player chose (set on the window, in rem).
    Long-hand properties where a var() is used: the game's browser takes none in shorthands. Nothing wraps buttons: it drew wrapped ones twice as tall. */
+/* Over the map while Shift is down and the text box is in use. Not fully clear: the game must count the mouse as over the window. */
+.citymcp-sheet { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: auto; background-color: rgba(0, 0, 0, 0.004); cursor: crosshair; }
 .citymcp-window { font-family: var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); pointer-events: auto; display: flex; flex-direction: column; border-width: 1rem; border-style: solid; border-color: rgba(143, 208, 255, 0.16); border-radius: 10rem; background-color: rgb(20, 28, 43); color: #e9f1f8; line-height: 1.35; box-shadow: 0 8rem 28rem rgba(0, 0, 0, 0.45); }
 .citymcp-window, .citymcp-window div { box-sizing: border-box; }
 .citymcp-row { display: flex; flex-direction: row; align-items: center; }

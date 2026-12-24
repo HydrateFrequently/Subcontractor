@@ -11,6 +11,7 @@ namespace CityMcp
         private long m_EarlierSig = -1;
         private ValueBinding<string> m_Unused; // m_Rules apart, so that its files are not sent again with every piece of a reply
         private ValueBinding<int> m_Heading; // where the player's camera looks, in degrees from north; -1 without a city
+        private readonly MapPoint m_Point = new MapPoint();
         private int m_Seen, m_RulesSeen;
         private bool m_Connected;
         private float m_Next;
@@ -26,6 +27,9 @@ namespace CityMcp
             AddBinding(m_State = new ValueBinding<string>("cityMcp", "state", Chat.Snapshot(false, false)));
             AddBinding(m_Rules = new ValueBinding<string>("cityMcp", "rules", Rules.Snapshot()));
             AddBinding(m_Heading = new ValueBinding<int>("cityMcp", "heading", -1));
+            AddBinding(m_Point.shift);
+            AddBinding(m_Point.point);
+            AddBinding(new TriggerBinding("cityMcp", "mapPoint", m_Point.Click));
             AddBinding(new TriggerBinding("cityMcp", "openRules", Rules.Refresh));
             AddBinding(new TriggerBinding<string>("cityMcp", "saveRule", Rules.Save));
             AddBinding(new TriggerBinding<string>("cityMcp", "removeRule", Rules.Remove));
@@ -124,6 +128,7 @@ namespace CityMcp
         protected override void OnUpdate()
         {
             if (Mod.Diagnostics) Frames.Watch();
+            m_Point.Tick();
             m_Heading.Update(Heading()); // each frame, so the compass turns with the camera; it is sent only when it changes
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now < m_Next) return;

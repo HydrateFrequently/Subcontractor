@@ -37,7 +37,7 @@ namespace CityMcp
         public static volatile string Reserved;
 
         internal static string Instructions =>
-            "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
+            "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. \"Point A 120, -340\" in a prompt is a spot the player clicked on the map: x, z. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
             "Find the names of things to build with search_prefabs: by category (road, building, zone, utility...) or by words; it lists only what is unlocked, with cost and lot size. Search once per kind of thing and keep the names. Look at the area with query_area first. " +
             "For an interchange on an existing highway use place_interchange: one call picks, turns and joins it; do not work it out by hand first. " +
