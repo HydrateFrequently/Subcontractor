@@ -727,31 +727,69 @@ namespace CityMcp
 
         private static bool Refused(Stretch s) { for (int i = 0; i < s.refused.Count; i++) if (Fit.Same(s.refused[i], s.plan, s.refusedAt[i])) return true; return false; }
 
-        /// <summary>The game refused something at a place: the piece nearest to it gets another way the next time. Returns its name, or null when nothing of the plan is near.</summary>
-        public static string Refuse(Net net, float2 at)
+        /// <summary>The piece of the plan nearest to a place, a Node or a Stretch, or null when nothing of the plan is within 60 m.</summary>
+        public static object Piece(Net net, float2 at)
         {
             Stretch s = null; Node n = null; float near = 60f;
-            foreach (var x in net.stretches.Where(x => x.plan != null)) foreach (var c in x.out1.Concat(x.back)) { float t, d = MathUtils.Distance(c.xz, at, out t); if (d < near) { near = d; s = x; } }
+            foreach (var x in net.stretches.Where(x => x.plan != null && x.out1 != null)) foreach (var c in x.out1.Concat(x.back)) { float t, d = MathUtils.Distance(c.xz, at, out t); if (d < near) { near = d; s = x; } }
             foreach (var x in net.nodes.Where(x => x.chosen != null)) foreach (var r in x.chosen.roads) { float t, d = MathUtils.Distance(r.curve.xz, at, out t); if (d < near - 1f) { near = d; n = x; } }
-            if (n != null) { var o = n.chosen; n.banned.Add(new KeyValuePair<Design, float2>(o.design, o.at)); n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null; if (n.options.Count == 0) n.problem = "the game refuses every interchange tried there"; return n.name; }
-            if (s != null) { s.refused.Add(s.plan); s.refusedAt.Add(at); return s.Name; }
-            return null;
+            return n ?? (object)s;
+        }
+
+        /// <summary>
+        /// The pieces that the game's answers are about, each once with all its places, interchanges first. The game may put several icons on one
+        /// fault: they are matched while the plan is still whole, so that the second icon does not find a good neighbour of a piece that is gone.
+        /// </summary>
+        public static List<KeyValuePair<object, List<float2>>> Pieces(Net net, IEnumerable<float2> places)
+        {
+            var r = new List<KeyValuePair<object, List<float2>>>();
+            foreach (var at in places)
+            {
+                var piece = Piece(net, at); if (piece == null) continue;
+                int i = r.FindIndex(x => x.Key == piece); if (i < 0) { r.Add(new KeyValuePair<object, List<float2>>(piece, new List<float2>())); i = r.Count - 1; }
+                r[i].Value.Add(at);
+            }
+            return r.OrderBy(x => x.Key is Node ? 0 : 1).ToList();
+        }
+
+        public static string Name(object piece) => piece is Node ? ((Node)piece).name : ((Stretch)piece).Name;
+
+        /// <summary>The game refused something at a place: the piece nearest to it gets another way the next time. Returns its name, or null when nothing of the plan is near.</summary>
+        public static string Refuse(Net net, float2 at) { var piece = Piece(net, at); if (piece == null) return null; Refuse(net, piece, new[] { at }); return Name(piece); }
+
+        /// <summary>The same for a piece from Pieces, with every place where the game refused it.</summary>
+        public static void Refuse(Net net, object piece, IEnumerable<float2> places)
+        {
+            var n = piece as Node; var s = piece as Stretch;
+            if (n != null)
+            {
+                var o = n.chosen; if (o == null) return;
+                n.banned.Add(new KeyValuePair<Design, float2>(o.design, o.at)); if (n.options != null) n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null;
+                if (n.options != null && n.options.Count == 0) n.problem = "the game refuses every interchange tried there";
+            }
+            else if (s != null && s.plan != null) foreach (var at in places) { s.refused.Add(s.plan); s.refusedAt.Add(at); }
         }
 
         /// <summary>Leaves out the piece nearest to a place, and what hangs on it. Returns its name, or null.</summary>
-        public static string Drop(Net net, float2 at, string why)
+        public static string Drop(Net net, float2 at, string why) { var piece = Piece(net, at); if (piece == null) return null; Drop(net, piece, new[] { at }, why); return Name(piece); }
+
+        /// <summary>The same for a piece from Pieces.</summary>
+        public static void Drop(Net net, object piece, IEnumerable<float2> places, string why)
         {
-            Stretch s = null; Node n = null; float near = 60f;
-            foreach (var x in net.stretches.Where(x => x.plan != null)) foreach (var c in x.out1.Concat(x.back)) { float t, d = MathUtils.Distance(c.xz, at, out t); if (d < near) { near = d; s = x; } }
-            foreach (var x in net.nodes.Where(x => x.chosen != null)) foreach (var r in x.chosen.roads) { float t, d = MathUtils.Distance(r.curve.xz, at, out t); if (d < near - 1f) { near = d; n = x; } }
+            var n = piece as Node; var s = piece as Stretch;
             if (n != null)
             {
                 n.problem = why; n.chosen = null; n.failed = true;
                 foreach (var l in n.legs) if (l.stretch.plan != null) { l.stretch.plan = null; l.stretch.out1 = l.stretch.back = null; l.stretch.problem = $"it ends at the interchange {n.name}, which is left out"; }
-                return n.name;
+                // The others see a different network now: the order of what leaves them may have changed, and their ways to stand go by that order.
+                foreach (var m in net.nodes) m.options = null;
             }
-            if (s != null) { s.refused.Add(s.plan); s.refusedAt.Add(at); s.plan = null; s.out1 = s.back = null; s.problem = why; return s.Name; }
-            return null;
+            else if (s != null)
+            {
+                if (s.plan == null) return; // gone already, with its interchange
+                foreach (var at in places) { s.refused.Add(s.plan); s.refusedAt.Add(at); }
+                s.plan = null; s.out1 = s.back = null; s.problem = why;
+            }
         }
 
         // ---- what to tell ----
@@ -864,6 +902,34 @@ namespace CityMcp
                 else if (s != null) { s.accepted = true; s.offer = null; }
             }
             return no;
+        }
+
+        /// <summary>
+        /// Remembers the plan as it stands. The action that it returns puts it back exactly so: for a preview that is planned again (offers taken)
+        /// and then fails, so that its number still builds what was shown.
+        /// </summary>
+        public static Action Keep(Net net)
+        {
+            var nodes = net.nodes.ToList(); var stretches = net.stretches.ToList(); var known = net.known.ToList(); var left = net.left.ToList(); var bad = net.bad.ToList(); var chains = net.chains;
+            var ns = nodes.Select(n => new { n, n.joins, n.failed, n.accepted, n.problem, n.offer, n.chosen, options = n.options?.ToList(), banned = n.banned.ToList(), legs = n.legs.ToList(), n.chain, n.along }).ToList();
+            var ss = known.Select(x => x.Value).Concat(stretches).Distinct().Select(x => new { s = x, x.a, x.b, x.via, x.plan, x.problem, x.offer, x.accepted, refused = x.refused.ToList(), refusedAt = x.refusedAt.ToList(), x.out1, x.back, x.roads, x.worlds, x.name, dirA = x.armA.dir, dirB = x.armB.dir, sA = x.armA.stretch, sB = x.armB.stretch }).ToList();
+            return () =>
+            {
+                net.nodes.Clear(); net.nodes.AddRange(nodes); net.stretches.Clear(); net.stretches.AddRange(stretches); net.chains = chains;
+                net.known.Clear(); foreach (var x in known) net.known[x.Key] = x.Value;
+                net.left.Clear(); net.left.AddRange(left); net.bad.Clear(); foreach (string x in bad) net.bad.Add(x);
+                foreach (var x in ns)
+                {
+                    var n = x.n; n.joins = x.joins; n.failed = x.failed; n.accepted = x.accepted; n.problem = x.problem; n.offer = x.offer; n.chosen = x.chosen; n.options = x.options?.ToList();
+                    n.banned.Clear(); n.banned.AddRange(x.banned); n.legs.Clear(); n.legs.AddRange(x.legs); n.chain = x.chain; n.along = x.along;
+                }
+                foreach (var x in ss)
+                {
+                    var s = x.s; s.a = x.a; s.b = x.b; s.via = x.via; s.plan = x.plan; s.problem = x.problem; s.offer = x.offer; s.accepted = x.accepted; s.out1 = x.out1; s.back = x.back; s.roads = x.roads; s.worlds = x.worlds; s.name = x.name;
+                    s.refused.Clear(); s.refused.AddRange(x.refused); s.refusedAt.Clear(); s.refusedAt.AddRange(x.refusedAt);
+                    s.armA.dir = x.dirA; s.armB.dir = x.dirB; s.armA.stretch = x.sA; s.armB.stretch = x.sB;
+                }
+            };
         }
 
         /// <summary>The plan as a picture's lines.</summary>

@@ -98,6 +98,13 @@ namespace CityMcp
                 if (!chain.Contains(x.n)) chain.Insert(where, x.n);
             }
             foreach (var n in net.nodes) if (math.any(math.abs(n.at) > kMap - 50f)) throw new ToolError($"{n.name} at {n.at.x:0},{n.at.y:0} is outside the map.");
+            // Stay inside: a sketch with a place outside the area cannot be built, so it is said before anything is planned.
+            var limit = Selection.Limit;
+            if (limit != null)
+            {
+                foreach (var n in net.nodes) if (!Shape.Within(limit, n.at, 1f)) throw new ToolError($"OutsideSelectedArea at {n.at.x:0},{n.at.y:0}: {n.name} lies outside the selected area, and the player wants changes only inside it. Nothing was built. Tell the player: they can select a larger area or turn Stay inside off.");
+                foreach (var p in net.links.SelectMany(c => c).OfType<float2>()) if (!Shape.Within(limit, p, 1f)) throw new ToolError($"OutsideSelectedArea at {p.x:0},{p.y:0}: this place to pass lies outside the selected area, and the player wants changes only inside it. Nothing was built. Tell the player: they can select a larger area or turn Stay inside off.");
+            }
 
             var kept = new Kept { net = net, kind = kind };
             float? gap = null;
@@ -324,15 +331,20 @@ namespace CityMcp
                 var at = errors.Select(e => s_At.Match(e)).Where(m => m.Success).Select(m => (kind: m.Groups[1].Value, at: new float2(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture)))).ToList();
                 // The city's money is not about any piece.
                 if (errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal))) throw new ToolError($"Nothing was built. The network costs {r.cost} and the city has not enough money for it. Tell the player, or build a part of it.");
-                var hit = new HashSet<string>(); again = false;
-                foreach (var x in at)
+                // Stay inside is not about one piece either, and planning round the place would only leave out piece after piece.
+                string outside = errors.FirstOrDefault(e => e.StartsWith("Outside", StringComparison.Ordinal));
+                if (outside != null) throw new ToolError("Nothing was built. The network leaves the area that changes are allowed in: " + outside + ". Tell the player: they can select a larger area or turn Stay inside off. Or call build_network with a sketch that stays inside.");
+                // Every piece once for each answer, whatever number of icons the game puts on it: they are matched while the plan is still whole.
+                var hit = NetPlan.Pieces(net, at.Select(x => x.at)); again = false;
+                foreach (var x in hit)
                 {
-                    // One piece once for each answer, whatever number of icons the game puts on it.
-                    string name = drop ? NetPlan.Drop(net, x.at, $"the game refuses it: {x.kind} at {x.at.x:0},{x.at.y:0}") : await Task.Run(() => NetPlan.Refuse(net, x.at));
-                    if (name != null) hit.Add(name);
-                    if (drop && go < kAsk + kDrop - 1 && net.nodes.Any(n => n.failed && n.name == name)) again = true;
+                    if (!drop) { await Task.Run(() => NetPlan.Refuse(net, x.Key, x.Value)); continue; }
+                    string kind = at.First(y => math.all(y.at == x.Value[0])).kind;
+                    NetPlan.Drop(net, x.Key, x.Value, $"the game refuses it: {kind} at {x.Value[0].x:0},{x.Value[0].y:0}");
+                    // Without its interchange the highway goes on through the place, which is a new plan.
+                    if (x.Key is NetPlan.Node) again = true;
                 }
-                if (hit.Count == 0 || go >= kAsk + kDrop) throw new ToolError("Nothing was built. The game refuses the network: " + string.Join("; ", errors.Take(6)));
+                if (hit.Count == 0 || go >= kAsk + kDrop - 1) throw new ToolError("Nothing was built. The game refuses the network: " + string.Join("; ", errors.Take(6)));
             }
         }
 
@@ -341,12 +353,17 @@ namespace CityMcp
         public static async Task<object> Build(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run"); Kept k; bool planned = false;
+            // held: the preview that was taken by its number. Until it is built or stale it goes back into the list, whatever happens here.
+            Kept held = null; Action back = null; BuildResult shown = null; bool stale = false;
             var accept = (a["accept"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>();
             if (a["number"] != null && a["number"].Type != JTokenType.Null)
             {
                 int number = Fmt.I(a, "number", 0, 0, int.MaxValue);
                 lock (s_Kept) { k = s_Kept.FirstOrDefault(x => x.n == number); s_Kept.Remove(k); } // taken: a second call with the same number finds nothing
                 if (k == null) throw new ToolError($"There is no network plan {number} any more. Call build_network with the sketch again.");
+                held = k; shown = k.said;
+                // Taking offers changes the plan in place: when that fails, the plan is put back as it was shown.
+                if (accept.Count > 0) back = NetPlan.Keep(k.net);
                 var no = NetPlan.Accept(k.net, accept);
                 if (no.Count > 0) { Remember(k); throw new ToolError($"There is no offer for {string.Join(", ", no)}. Offers: {(NetPlan.Offers(k.net).Count == 0 ? "none" : string.Join(", ", NetPlan.Offers(k.net)))}."); }
                 planned = accept.Count == 0;
@@ -359,51 +376,69 @@ namespace CityMcp
                 k = await MainThreadSystem.City(() => Read(a));
                 Work.Progress("Reading the land"); await Land(k.net); await Types(k);
             }
-            if (!dry) await Saves.BeforeWrite();
-            if (!planned)
+            try
             {
-                // A plan that was only half worked out again is not to be built by its number.
+                if (!dry) await Saves.BeforeWrite();
+                if (!planned) await Solve(k);
+                var replaced = await MainThreadSystem.City(() => Replaced(k));
+                var missing = NotBuilt(k);
+                // A first call without dry_run builds only a whole network. With parts missing it is shown first: nobody has seen what is left out.
+                bool partly = !dry && held == null && missing.Count > 0;
+                if (dry || partly)
+                {
+                    Remember(k);
+                    var told = Answer(k, false); var offers = NetPlan.Offers(k.net);
+                    if (replaced.Count > 0) told["replaces_existing_highway_segments"] = new JArray(replaced.Take(30));
+                    if (accept.Count > 0) told["accepted"] = new JArray(accept);
+                    if (missing.Count > 0) told["not_built"] = new JArray(missing);
+                    told["next"] = (partly ? $"Nothing was built yet, because parts of what you asked for do not fit: {string.Join(", ", missing)}. This is the preview of the rest. Tell the player what is missing. " : "") + $"Look at the picture. build_network with only number {k.n}" + (replaced.Count > 0 ? " and replace_highway true" : "") + (offers.Count == 0 ? "" : $", or with number {k.n} and accept {JsonConvert.SerializeObject(offers)} for the offers you want, which shows it again first,") + " builds it." + (replaced.Count > 0 ? $" It rebuilds {replaced.Count} segments of a highway that is there now: if that highway was there before your work and the player did not ask for interchanges on it, ask the player first." : "");
+                    var picture = await MapImage.Plan(NetPlan.Draw(k.net)); told["picture"] = picture.note; picture.note = told.ToString(Formatting.None); return picture;
+                }
+                if (replaced.Count > 0 && !Fmt.B(a, "replace_highway")) { Remember(k); throw new ToolError($"Nothing was built. This network rebuilds {replaced.Count} segments of a highway that is there now ({string.Join(", ", replaced.Take(6))}{(replaced.Count > 6 ? ", …" : "")}). If that highway was there before your work and the player did not ask for interchanges on it, ask the player first. Then call build_network with number {k.n} and replace_highway true."); }
+                if (planned)
+                {
+                    // The city may have changed since the preview: the game is asked again, and a higher price is not built unseen.
+                    Work.Progress("Asking the game whether the preview still fits");
+                    var again = (await Send(k, true)).said;
+                    var errors = again.errors ?? new List<string>();
+                    // Money missing says nothing against the plan: it stays, for when the city can pay.
+                    if (!again.ok && errors.Any(e => e.StartsWith("NotEnoughMoney", StringComparison.Ordinal))) throw new ToolError($"Nothing was built. The network costs {again.cost} and the city has not enough money for it now. Tell the player. Plan {k.n} stays: call build_network with number {k.n} again when there is money.");
+                    if (!again.ok) { stale = true; throw new ToolError("Nothing was built. The city changed since the preview, and the game refuses it now: " + string.Join("; ", errors.Take(6)) + ". Call build_network with the sketch again."); }
+                    int before = k.said?.cost ?? 0;
+                    if (again.cost > before + Math.Max(1000, before / 20)) { k.said = again; shown = again; throw new ToolError($"Nothing was built. Since the preview its price went from {before} to {again.cost}. Tell the player, then call build_network with number {k.n} again to build it at the new price."); }
+                }
+                Work.Progress("Building the network");
+                var (r, courses) = await Send(k, false);
+                stale = true; // built, or the game refuses what it accepted a moment ago
                 lock (s_Kept) s_Kept.Remove(k);
-                await Solve(k);
+                if (!r.ok) throw new ToolError("Nothing was built. The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(6)) + (planned ? ". Call build_network with the sketch again: the city changed since the preview." : ""));
+                k.said = r;
+                var o = Answer(k, true);
+                var got = await Courses.Reached(courses); o["heights_off_by_at_most_m"] = Math.Round(got.off, 2);
+                var warnings = r.warnings ?? new List<string>();
+                if (got.off > 0.5f) warnings.Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
+                if (got.lost > 0) warnings.Add($"{got.lost} ends of its pieces are not where they were planned. Look at the network with map_image.");
+                if (r.zoned > 0) warnings.Add($"It demolished {r.zoned} zoned buildings, and undo_last cannot bring those back: tell the player how many.");
+                if (warnings.Count > 0) o["warnings"] = new JArray(warnings.Take(8));
+                if (r.ends != null) o["ends"] = JArray.FromObject(r.ends, JsonSerializer.Create(Mcp.s_Json));
+                if (missing.Count > 0) o["not_built"] = new JArray(missing);
+                o["next"] = (missing.Count > 0 ? $"Not built: {string.Join(", ", missing)}. Tell the player plainly that these parts are missing, and why. " : "") + "The rest is built, joined and level: do not check it piece by piece. Tell the player what is left open. One undo_last takes all of it back.";
+                return o;
             }
-            var replaced = await MainThreadSystem.City(() => Replaced(k));
-            if (dry)
+            catch (Exception e)
             {
-                Remember(k);
-                var told = Answer(k, false); var offers = NetPlan.Offers(k.net);
-                if (replaced.Count > 0) told["replaces_existing_highway_segments"] = new JArray(replaced.Take(30));
-                if (accept.Count > 0) told["accepted"] = new JArray(accept);
-                told["next"] = $"Look at the picture. build_network with only number {k.n}" + (replaced.Count > 0 ? " and replace_highway true" : "") + (offers.Count == 0 ? "" : $", or with number {k.n} and accept {JsonConvert.SerializeObject(offers)} for the offers you want, which shows it again first,") + " builds it." + (replaced.Count > 0 ? $" It rebuilds {replaced.Count} segments of a highway that is there now: if that highway was there before your work and the player did not ask for interchanges on it, ask the player first." : "");
-                var picture = await MapImage.Plan(NetPlan.Draw(k.net)); told["picture"] = picture.note; picture.note = told.ToString(Formatting.None); return picture;
+                // The preview that was taken by its number is still good: Stop, a failed backup save, money, a refused offer. It keeps its number.
+                if (held == null || stale) throw;
+                bool restored = back != null;
+                if (restored) { back(); held.said = shown; }
+                Remember(held);
+                if (restored && e is ToolError) throw new ToolError(e.Message + $" Taking the offers did not work out, so plan {held.n} is again as it was shown: build_network with only number {held.n} still builds that.");
+                throw;
             }
-            if (replaced.Count > 0 && !Fmt.B(a, "replace_highway")) { Remember(k); throw new ToolError($"Nothing was built. This network rebuilds {replaced.Count} segments of a highway that is there now ({string.Join(", ", replaced.Take(6))}{(replaced.Count > 6 ? ", …" : "")}). If that highway was there before your work and the player did not ask for interchanges on it, ask the player first. Then call build_network with number {k.n} and replace_highway true."); }
-            if (planned)
-            {
-                // The city may have changed since the preview: the game is asked again, and a higher price is not built unseen.
-                Work.Progress("Asking the game whether the preview still fits");
-                var again = (await Send(k, true)).said;
-                if (!again.ok) throw new ToolError("Nothing was built. The city changed since the preview, and the game refuses it now: " + string.Join("; ", (again.errors ?? new List<string>()).Take(6)) + ". Call build_network with the sketch again.");
-                int before = k.said?.cost ?? 0;
-                if (again.cost > before + Math.Max(1000, before / 20)) { k.said = again; Remember(k); throw new ToolError($"Nothing was built. Since the preview its price went from {before} to {again.cost}. Tell the player, then call build_network with number {k.n} again to build it at the new price."); }
-            }
-            Work.Progress("Building the network");
-            var (r, courses) = await Send(k, false);
-            if (!r.ok) lock (s_Kept) s_Kept.Remove(k);
-            if (!r.ok) throw new ToolError("Nothing was built. The game refuses it: " + string.Join("; ", (r.errors ?? new List<string>()).Take(6)) + (planned ? ". Call build_network with the sketch again: the city changed since the preview." : ""));
-            k.said = r; lock (s_Kept) s_Kept.Remove(k);
-            var o = Answer(k, true);
-            var got = await Courses.Reached(courses); o["heights_off_by_at_most_m"] = Math.Round(got.off, 2);
-            var warnings = r.warnings ?? new List<string>();
-            if (got.off > 0.5f) warnings.Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
-            if (got.lost > 0) warnings.Add($"{got.lost} ends of its pieces are not where they were planned. Look at the network with map_image.");
-            if (r.zoned > 0) warnings.Add($"It demolished {r.zoned} zoned buildings, and undo_last cannot bring those back: tell the player how many.");
-            if (warnings.Count > 0) o["warnings"] = new JArray(warnings.Take(8));
-            if (r.ends != null) o["ends"] = JArray.FromObject(r.ends, JsonSerializer.Create(Mcp.s_Json));
-            var notBuilt = k.net.nodes.Where(n => (n.joins != null || n.existing) && n.chosen == null).Select(n => n.name).Concat(k.net.stretches.Where(s => s.plan == null).Select(s => s.Name)).Concat(k.net.left).Distinct().ToList();
-            if (notBuilt.Count > 0) o["not_built"] = new JArray(notBuilt);
-            o["next"] = (notBuilt.Count > 0 ? $"Not built: {string.Join(", ", notBuilt)}. Tell the player plainly that these parts are missing, and why. " : "") + "The rest is built, joined and level: do not check it piece by piece. Tell the player what is left open. One undo_last takes all of it back.";
-            return o;
         }
+
+        /// <summary>What was asked for and is not in the plan.</summary>
+        private static List<string> NotBuilt(Kept k) => k.net.nodes.Where(n => (n.joins != null || n.existing) && n.chosen == null).Select(n => n.name).Concat(k.net.stretches.Where(s => s.plan == null).Select(s => s.Name)).Concat(k.net.left).Distinct().ToList();
 
         /// <summary>Ids of the highway segments in the city that the planned interchanges take out and build again.</summary>
         private static List<string> Replaced(Kept k) => k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().SelectMany(f => f.gone).Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).Distinct().ToList();
