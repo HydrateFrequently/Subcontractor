@@ -330,9 +330,13 @@ namespace CityMcp
             private readonly List<float> m_Along = new List<float>();
             private readonly List<float2> m_Dir = new List<float2>();
             public float Length => m_Along[m_Along.Count - 1];
-            /// <summary>The tightest bend in metres, and where.</summary>
+            /// <summary>The tightest bend in metres, and where. When a bend is too tight for its place, that one.</summary>
             public readonly float radius = float.MaxValue;
             public readonly float2 bend;
+            /// <summary>Every bend is as wide as its place asks for: floor, or what a compact place there allows.</summary>
+            public readonly bool fits;
+            /// <summary>The same line as straights and arcs, from start to end.</summary>
+            public readonly List<Leg> legs;
             /// <summary>Where bends begin and end.</summary>
             public readonly List<float> breaks = new List<float>();
             /// <summary>How far the line passes from the place that it misses most, and which place that is.</summary>
@@ -343,7 +347,50 @@ namespace CityMcp
             /// <summary>The corners of the line that was drawn, without its ends.</summary>
             public readonly List<float2> corners;
 
-            private sealed class Line { public List<float2> p; public float[] r; public float least = float.MaxValue, length; public int worst = -1; }
+            private readonly float m_Floor;
+            private IList<Near> m_Compact;
+
+            /// <summary>least: the tightest bend. part: the tightest compared with what its place asks for, 1 or more is wide enough. worst: the corner of that one.</summary>
+            private sealed class Line { public List<float2> p; public float[] r; public float least = float.MaxValue, part = float.MaxValue, length; public int worst = -1; public bool Fits => part >= 1f; }
+
+            /// <summary>The tightest bend that is fine at a place.</summary>
+            internal static float FloorAt(IList<Near> compact, float floor, float2 at)
+            {
+                float r = floor;
+                if (compact != null) foreach (var c in compact) if (c.floor < r && math.distance(c.at, at) <= c.reach) r = c.floor;
+                return r;
+            }
+
+            /// <summary>What an arc has to keep to: all of it must lie at compact places to be as tight as those allow.</summary>
+            internal static float FloorAt(IList<Near> compact, float floor, Leg arc)
+            {
+                if (compact == null || compact.Count == 0) return floor;
+                float r = 0f; int k = math.max(2, (int)math.ceil(arc.length / 25f));
+                for (int j = 0; j <= k && r < floor; j++) { float2 _; r = math.max(r, FloorAt(compact, floor, Dubins.At(arc, arc.length * j / k, out _))); }
+                return r;
+            }
+
+            /// <summary>The arc at a corner of a line.</summary>
+            private static Leg Arc(List<float2> p, int i, float r)
+            {
+                float2 u = math.normalize(p[i] - p[i - 1]), v = math.normalize(p[i + 1] - p[i]);
+                float turn = math.acos(math.clamp(math.dot(u, v), -1f, 1f));
+                return new Leg { at = p[i] - u * (r * math.tan(turn / 2f)), dir = u, length = turn * r, radius = u.x * v.y - u.y * v.x > 0f ? -r : r };
+            }
+
+            private static List<Leg> Legs(Line l)
+            {
+                var r = new List<Leg>(); float2 at = l.p[0], d;
+                Action<float2> on = to => { float2 v = to - at; float m = math.length(v); if (m > 0.05f) r.Add(new Leg { at = at, dir = v / m, length = m }); };
+                for (int i = 1; i < l.p.Count - 1; i++)
+                {
+                    if (l.r[i] <= 0f) continue;
+                    var arc = Arc(l.p, i, l.r[i]);
+                    on(arc.at); r.Add(arc); at = Dubins.At(arc, arc.length, out d);
+                }
+                on(l.p[l.p.Count - 1]);
+                return r;
+            }
 
             /// <summary>The radius of each corner when all are as wide as their legs allow.</summary>
             private Line Bend(List<float2> q)
@@ -361,17 +408,33 @@ namespace CityMcp
                     if (t[i] < 0.002f) t[i] = 0f; // straight on
                 }
                 for (int i = 0; i + 1 < n; i++) l.length += math.distance(p[i], p[i + 1]);
-                for (int i = 1; i < n - 1; i++)
-                {
-                    if (t[i] == 0f) continue;
-                    l.r[i] = math.min(m_Wide, math.min(math.distance(p[i], p[i - 1]) / (t[i] + t[i - 1]), math.distance(p[i], p[i + 1]) / (t[i] + t[i + 1])));
-                    if (l.r[i] < l.least) { l.least = l.r[i]; l.worst = i; }
-                }
+                var f = new float[n]; // how much of a leg each of its two corners gets: the same for all at first
+                for (int i = 0; i < n; i++) f[i] = 1f;
+                Share(l, t, f);
+                if (l.part >= 1f || m_Compact == null || m_Compact.Count == 0) return l;
+                // The bends at compact places may be tighter, which leaves more of the leg to their neighbours.
+                for (int i = 1; i < n - 1; i++) if (t[i] > 0f) { f[i] = m_Floor; foreach (var c in m_Compact) if (c.floor < f[i] && FloorAt(m_Compact, m_Floor, Arc(p, i, c.floor)) <= c.floor) f[i] = c.floor; }
+                Share(l, t, f);
                 return l;
             }
 
+            private void Share(Line l, float[] t, float[] f)
+            {
+                var p = l.p; l.least = l.part = float.MaxValue; l.worst = -1;
+                for (int i = 1; i < p.Count - 1; i++)
+                {
+                    if (t[i] == 0f) continue;
+                    float r = math.min(m_Wide, f[i] * math.min(math.distance(p[i], p[i - 1]) / (f[i] * t[i] + f[i - 1] * t[i - 1]), math.distance(p[i], p[i + 1]) / (f[i] * t[i] + f[i + 1] * t[i + 1])));
+                    float part = r / m_Floor;
+                    // A wide arc may reach out of its compact place while a tighter one stays in it.
+                    if (part < 1f && m_Compact != null) for (float x = r; x > 20f; x *= 0.95f) { float q = x / FloorAt(m_Compact, m_Floor, Arc(p, i, x)); if (q > part) { part = q; r = x; } if (part >= 1f) break; }
+                    l.r[i] = r; l.least = math.min(l.least, r);
+                    if (part < l.part) { l.part = part; l.worst = i; }
+                }
+            }
+
             /// <summary>The best line through the places that leaves and arrives in the given directions: how far it goes straight on first is free.</summary>
-            private Line Lead(List<float2> p, float2? first, float2? last, float floor)
+            private Line Lead(List<float2> p, float2? first, float2? last)
             {
                 var none = new[] { 0f };
                 var steps = new[] { 0f, 30f, 60f, 100f, 150f, 220f, 300f, 400f, 550f, 750f, 1000f, 1400f };
@@ -386,21 +449,22 @@ namespace CityMcp
                         if (b > 0f) q.Insert(q.Count - 1, p[p.Count - 1] - last.Value * b);
                         if (a > 0f) q.Insert(1, p[0] + first.Value * a);
                         var l = Bend(q);
-                        if (best == null || Better(l, best, floor)) best = l;
+                        if (best == null || Better(l, best)) best = l;
                     }
                 return best;
             }
 
-            private bool Better(Line a, Line b, float floor)
+            private bool Better(Line a, Line b)
             {
-                if (a.least >= floor != b.least >= floor) return a.least >= floor;
-                return a.least < floor ? a.least > b.least : a.length + (m_Wide - math.min(m_Wide, a.least)) * 0.5f < b.length + (m_Wide - math.min(m_Wide, b.least)) * 0.5f;
+                if (a.Fits != b.Fits) return a.Fits;
+                return !a.Fits ? a.part > b.part : a.length + (m_Wide - math.min(m_Wide, a.least)) * 0.5f < b.length + (m_Wide - math.min(m_Wide, b.least)) * 0.5f;
             }
 
-            private static float Off(Line l, IList<float2> places, out float2 which)
+            private static float Off(Line l, IList<float2> places, out float2 which) { var pts = new List<float2>(); Draw(l, (q, d, edge) => pts.Add(q)); return Off(pts, places, out which); }
+
+            private static float Off(List<float2> pts, IList<float2> places, out float2 which)
             {
                 float most = 0f; which = default;
-                var pts = new List<float2>(); Draw(l, (q, d, edge) => pts.Add(q));
                 foreach (var x in places)
                 {
                     float near = float.MaxValue;
@@ -431,39 +495,152 @@ namespace CityMcp
                 to(p[p.Count - 1], math.normalizesafe(p[p.Count - 1] - p[p.Count - 2]), false);
             }
 
-            /// <summary>first and last: the direction of travel at the two ends, or null for straight to the next place. floor: no bend tighter than this where possible. straight: places where an interchange comes later, so the line runs straight there where it can.</summary>
-            public Route(IList<float2> points, float2? first, float2? last, float floor = 350f, IList<float2> straight = null)
+            /// <summary>first and last: the direction of travel at the two ends, or null for straight to the next place. floor: no bend tighter than this where possible. straight: places where an interchange comes later, so the line runs straight there where it can. compact: places where bends may be tighter than floor.</summary>
+            public Route(IList<float2> points, float2? first, float2? last, float floor = 350f, IList<float2> straight = null, IList<Near> compact = null)
             {
-                var best = Fit(points.ToList(), points, first, last, floor);
+                m_Floor = floor;
+                Line best; List<Leg> arcs;
+                // Wide bends first: the tighter ones that compact places allow are only for where nothing else fits.
+                if (!Choose(points, first, last, straight, out best, out arcs) && compact != null && compact.Count > 0) { m_Compact = compact; Choose(points, first, last, straight, out best, out arcs); }
+                if (arcs != null)
+                {
+                    legs = arcs;
+                    Run(arcs, points, out radius, out bend, out fits, out off, out missed, out corners);
+                    if (straight != null) cramped = straight.Where(q => !Room(legs, q)).ToList();
+                    return;
+                }
+                if (straight != null) cramped = straight.Where(q => !Room(best, q)).ToList();
+                fits = best.Fits; radius = fits || best.worst < 0 ? best.least : best.r[best.worst];
+                if (best.worst >= 0) bend = best.p[best.worst];
+                off = Off(best, points, out missed);
+                corners = best.p.Skip(1).Take(best.p.Count - 2).ToList();
+                legs = Legs(best);
+                Draw(best, Add);
+            }
+
+            /// <summary>The best line through the places, and the exact arcs that are better than it, or null. Says whether one fits.</summary>
+            private bool Choose(IList<float2> points, float2? first, float2? last, IList<float2> straight, out Line line, out List<Leg> arcs)
+            {
+                var best = Fit(points.ToList(), points, first, last);
                 if (straight != null && straight.Count > 0)
                 {
                     int most = straight.Count(q => Room(best, q));
                     var tries = new List<List<float2>> { points.ToList() };
                     for (int i = 1; i < points.Count - 1; i++) { var q = points.ToList(); q.RemoveAt(i); tries.Add(q); }
-                    foreach (float wide in new[] { kWide, 450f, floor })
+                    foreach (float wide in new[] { kWide, 450f, m_Floor })
                         foreach (var q in tries)
                         {
                             if (most == straight.Count) break;
-                            m_Wide = math.max(floor, wide);
-                            var l = Fit(q, points, first, last, floor);
+                            m_Wide = math.max(m_Floor, wide);
+                            var l = Fit(q, points, first, last);
                             int k = straight.Count(x => Room(l, x));
-                            if (l.least >= floor && k > most && Off(l, points, out float2 _) < 150f) { best = l; most = k; }
+                            if (l.Fits && k > most && Off(l, points, out float2 _) < 150f) { best = l; most = k; }
                         }
-                    cramped = straight.Where(q => !Room(best, q)).ToList();
+                    m_Wide = kWide;
                 }
-                radius = best.least; if (best.worst >= 0) bend = best.p[best.worst];
-                off = Off(best, points, out missed);
-                corners = best.p.Skip(1).Take(best.p.Count - 2).ToList();
-                Draw(best, (q, dir, edge) =>
+                line = best;
+                arcs = first != null && last != null ? Between(points, first.Value, last.Value, best, straight) : null;
+                return best.Fits || arcs != null && arcs.All(Wide);
+            }
+
+            private bool Wide(Leg g) => g.radius == 0f || math.abs(g.radius) >= FloorAt(m_Compact, m_Floor, g) - 0.01f;
+
+            /// <summary>A line that is worked out already, such as exact arcs between two fixed ends or a way found over the land. points: the places it was meant to pass.</summary>
+            public Route(IList<Leg> legs, IList<float2> points, float floor = 350f, IList<Near> compact = null, IList<float2> straight = null)
+            {
+                m_Floor = floor; m_Compact = compact; this.legs = legs.ToList();
+                Run(this.legs, points, out radius, out bend, out fits, out off, out missed, out corners);
+                if (straight != null) cramped = straight.Where(q => !Room(this.legs, q)).ToList();
+            }
+
+            private void Add(float2 q, float2 dir, bool edge)
+            {
+                if (m_At.Count == 0) { m_At.Add(q); m_Along.Add(0f); m_Dir.Add(dir); return; }
+                float2 from = m_At[m_At.Count - 1], was = m_Dir[m_Dir.Count - 1];
+                float d = math.distance(from, q);
+                int k = math.max(1, (int)math.ceil(d / 5f));
+                float along = Length;
+                if (d > 0.01f) for (int j = 1; j <= k; j++) { m_At.Add(math.lerp(from, q, j / (float)k)); m_Along.Add(along + d * j / k); m_Dir.Add(math.normalizesafe(math.lerp(was, dir, j / (float)k), dir)); }
+                if (edge) breaks.Add(Length);
+            }
+
+            /// <summary>Hands out the points of legs in the same way.</summary>
+            private static void Draw(IList<Leg> legs, Action<float2, float2, bool> to)
+            {
+                for (int i = 0; i < legs.Count; i++)
                 {
-                    if (m_At.Count == 0) { m_At.Add(q); m_Along.Add(0f); m_Dir.Add(dir); return; }
-                    float2 from = m_At[m_At.Count - 1], was = m_Dir[m_Dir.Count - 1];
-                    float d = math.distance(from, q);
-                    int k = math.max(1, (int)math.ceil(d / 5f));
-                    float along = Length;
-                    if (d > 0.01f) for (int j = 1; j <= k; j++) { m_At.Add(math.lerp(from, q, j / (float)k)); m_Along.Add(along + d * j / k); m_Dir.Add(math.normalizesafe(math.lerp(was, dir, j / (float)k), dir)); }
-                    if (edge) breaks.Add(Length);
-                });
+                    var g = legs[i]; int k = g.radius == 0f ? 1 : math.max(4, (int)math.ceil(g.length / 5f));
+                    to(g.at, g.dir, i > 0);
+                    for (int j = 1; j <= k; j++) { float2 d, q = Dubins.At(g, g.length * j / k, out d); if (j < k || i == legs.Count - 1) to(q, d, false); }
+                }
+            }
+
+            private void Run(List<Leg> legs, IList<float2> points, out float radius, out float2 bend, out bool fits, out float off, out float2 missed, out List<float2> corners)
+            {
+                Draw(legs, Add);
+                float worst = float.MaxValue, least = float.MaxValue, bad = 0f; bend = default; corners = new List<float2>();
+                foreach (var g in legs)
+                {
+                    if (g.radius == 0f) continue;
+                    float r = math.abs(g.radius), turn = g.length / r, part = r / FloorAt(m_Compact, m_Floor, g) + 1e-4f; float2 _;
+                    // A bend of more than about 130 degrees has no corner nearby: its middle does.
+                    corners.Add(turn < 2.3f ? g.at + g.dir * (r * math.tan(turn / 2f)) : Dubins.At(g, g.length / 2f, out _));
+                    least = math.min(least, r);
+                    if (part < worst) { worst = part; bad = r; bend = Dubins.At(g, g.length / 2f, out _); }
+                }
+                fits = worst >= 1f; radius = fits ? least : bad;
+                off = Off(m_At, points, out missed);
+            }
+
+            /// <summary>
+            /// Exact arcs between two fixed ends, when they are clearly better than the line through the places: that one is too tight, or goes far
+            /// round. The bend at each end gets as wide as looks right for the way round it costs.
+            /// </summary>
+            private List<Leg> Between(IList<float2> points, float2 first, float2 last, Line line, IList<float2> straight)
+            {
+                float2 a = points[0], b = points[points.Count - 1];
+                float have = line.length, d = math.distance(a, b);
+                for (int i = 1; i < line.p.Count - 1; i++) if (line.r[i] > 0f) { var g = Arc(line.p, i, line.r[i]); have += g.length - 2f * math.distance(g.at, line.p[i]); }
+                if (d < 1f || line.Fits && have < 1.15f * d) return null;
+                var radii = new List<float>();
+                float least = m_Floor; if (m_Compact != null) foreach (var c in m_Compact) least = math.min(least, c.floor);
+                for (float r = kWide; r > m_Floor; r -= 50f) radii.Add(r);
+                if (m_Floor <= kWide || radii.Count == 0) radii.Add(m_Floor);
+                for (float r = m_Floor * 0.9f; r > least; r *= 0.9f) radii.Add(r);
+                if (least < m_Floor) radii.Add(least);
+                List<Leg> best = null; float cost = float.MaxValue;
+                foreach (float ra in radii)
+                    foreach (float rb in radii)
+                    {
+                        // A tight bend only where one is fine.
+                        if (ra < FloorAt(m_Compact, m_Floor, a) || rb < FloorAt(m_Compact, m_Floor, b)) continue;
+                        foreach (var w in Dubins.Words(a, first, b, last, ra, rb))
+                        {
+                            float c = (float)w.Length + (kWide - math.min(kWide, w.Tightest)) * 0.5f;
+                            if (c >= cost || !Dubins.Sane(w, a, first, b, last)) continue;
+                            var l = w.Legs();
+                            if (l.Count == 0 || !l.All(Wide)) continue;
+                            best = l; cost = c;
+                        }
+                    }
+                if (best == null)
+                {
+                    // Nothing fits. Say how wide the bends can be at most: that is what the player is told.
+                    if (line.Fits) return null;
+                    float r = Dubins.WidestRadius(a, first, b, last, m_Floor, 30f, out best);
+                    return r > line.r[line.worst] * 1.01f && line.part * m_Floor < r ? best : null;
+                }
+                if (!line.Fits) return best;
+                if (have < 1.15f * best.Sum(g => g.length)) return null;
+                var pts = new List<float2>(); Draw(best, (q, dir, edge) => pts.Add(q));
+                if (Off(pts, points, out float2 _) > 150f) return null;
+                return straight == null || straight.Count(q => Room(best, q)) >= straight.Count(q => Room(line, q)) ? best : null;
+            }
+
+            private static bool Room(List<Leg> legs, float2 at)
+            {
+                foreach (var g in legs) if (g.radius == 0f && g.length >= kStraight && math.distance(g.at + g.dir * math.clamp(math.dot(at - g.at, g.dir), kStraight / 2f, g.length - kStraight / 2f), at) < 400f) return true;
+                return false;
             }
 
             /// <summary>Is there a straight part long enough for an interchange within reach of the place?</summary>
@@ -488,18 +665,18 @@ namespace CityMcp
                 return l.r[i] * math.tan(math.acos(math.clamp(c, -1f, 1f)) / 2f);
             }
 
-            private Line Fit(List<float2> p, IList<float2> points, float2? first, float2? last, float floor)
+            private Line Fit(List<float2> p, IList<float2> points, float2? first, float2? last)
             {
-                var best = Lead(p, first, last, floor);
-                while (best.least < floor && p.Count > 2)
+                var best = Lead(p, first, last);
+                while (!best.Fits && p.Count > 2)
                 {
                     List<float2> next = null; Line line = null; float miss = 0f;
                     Action<List<float2>> look = q =>
                     {
-                        var l = Lead(q, first, last, floor);
+                        var l = Lead(q, first, last);
                         float o = Off(l, points, out float2 _);
-                        bool ok = l.least >= floor;
-                        if (line == null || ok != line.least >= floor ? line == null || ok : ok ? o < miss : l.least > line.least) { next = q; line = l; miss = o; }
+                        bool ok = l.Fits;
+                        if (line == null || ok != line.Fits ? line == null || ok : ok ? o < miss : l.part > line.part) { next = q; line = l; miss = o; }
                     };
                     for (int i = 1; i < p.Count - 1; i++) { var q = new List<float2>(p); q.RemoveAt(i); look(q); }
                     for (int i = 1; i < p.Count - 2; i++)

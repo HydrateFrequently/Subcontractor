@@ -18,6 +18,28 @@ static class L { static int bad; static void Ok(string n, bool c, object x=null)
    Ramp(At(k,-200),At(r,200),At(k,-120)); // right turns
    if (loops) Ramp(At(k,60),At(l,-60),At(k,150)); else Ramp(At(k,-60),At(l,60),At(k,0)); }
   return new Layout(P); }
+ static void Fixed() {
+  // The 13 refused highways of Sonnet's run (2026-12-24): fixed ends of a Trumpet and two single-point interchanges, with the places it asked for.
+  { var N=new float2(0,1); var E=new float2(1,0); var T=math.normalize(new float2(14.8f,13.5f)); var t0=new float2(870.45f,534.6f); var s0=new float2(-440,-36); var w0=new float2(6,330); var no=new float[0]; int k=0,bad350=0,bad250=0; string say="";
+    Action<float2,float2,float2,float2?,float[]> go=(a,da,b,db,via)=>{ var p=new List<float2>{a}; for (int i=0;i<via.Length;i+=2) p.Add(new float2(via[i],via[i+1])); if (db!=null) p.Add(b); var near=new[]{ new Near{at=a,reach=400,floor=250}, new Near{at=b,reach=400,floor=250} }; k++;
+      var q=new Layout.Route(p,da,db); var c=new Layout.Route(p,da,db,350,null,near); say+=$" {q.radius:0}"; if (!q.fits||q.radius<350||q.off>150) bad350++; if (!c.fits||c.radius<q.radius-1) bad250++; float2 d; if (math.distance(q.At(q.Length,out d),p[p.Count-1])>0.05f||db!=null&&math.dot(d,db.Value)<0.9999f) bad350++; };
+    go(new float2(-431.8f,-996.3f),math.normalize(new float2(0.026f,1)),new float2(-440,-464),N,no); go(new float2(-440,-96),N,new float2(16,260),E,no); go(new float2(384,260),E,t0,T,no); go(s0,N,w0,E,new[]{-333f,233}); go(new float2(374,330),E,t0,T,no); go(s0,N,w0,E,no); go(new float2(374,330),E,t0,T,no); go(s0,N,w0,E,new[]{-391f,147,-257,281});
+    go(s0,N,t0,T,no); go(s0,N,t0,T,new[]{-324f,244,-44,360,465,360}); go(s0,N,t0,T,new[]{-200f,330}); go(s0,N,t0,T,new[]{100f,380}); go(s0,N,t0,null,new[]{-393f,188,-250,320,-44,370,180,370});
+    Ok("all 13 refused highways of Sonnet's run fit at 350 m", k==13&&bad350==0, say); Ok("and stay as wide where 250 m would be allowed", bad250==0, bad250); }
+  // Tighter bends at compact places only.
+  { var a=new float2(-440,30); var b=new float2(6,330); var N=new float2(0,1); var E=new float2(1,0); var q=new Layout.Route(new[]{a,b},N,E); Ok("66 m nearer nothing fits at 350 m, and the widest is said", !q.fits&&q.radius>300&&q.radius<350, q.radius);
+    var c=new Layout.Route(new[]{a,b},N,E,350,null,new[]{ new Near{at=new float2(-200,200),reach=600,floor=250} }); Ok("a compact place there makes it fit", c.fits&&c.radius<350&&c.radius>=250, c.radius);
+    c=new Layout.Route(new[]{a,b},N,E,350,null,new[]{ new Near{at=new float2(3000,200),reach=600,floor=250} }); Ok("a compact place elsewhere does not", !c.fits);
+    int wrong=0,some=0,more=0; long slow=0; var rnd0=new System.Random(5); Func<double,float> R=x=>(float)((rnd0.NextDouble()*2-1)*x);
+    for (int k=0;k<1500;k++) { var p=new List<float2>{ new float2(0,0) }; for (int i=k%3;i>0;i--) p.Add(new float2(R(1200),R(1200))); p.Add(new float2(R(1500),R(1500))); double w1=R(3),w2=R(3); var d1=new float2((float)Math.Sin(w1),(float)Math.Cos(w1)); var d2=new float2((float)Math.Sin(w2),(float)Math.Cos(w2));
+      var near=new[]{ new Near{at=p[0],reach=500,floor=200}, new Near{at=p[p.Count-1],reach=500,floor=250} }; var sw=System.Diagnostics.Stopwatch.StartNew(); var x=new Layout.Route(p,d1,d2); var y=new Layout.Route(p,d1,d2,350,null,near); slow=Math.Max(slow,sw.ElapsedMilliseconds); if (x.fits&&!y.fits) wrong++; if (y.fits&&!x.fits) more++; if (!y.fits) continue; some++;
+      // Every place on the line: no tighter than what is allowed there. The edge of a place counts within the 25 m that arcs are looked at.
+      foreach (var g in y.legs) if (g.radius!=0) for (float s1=0;s1<=g.length;s1+=5) { float2 e0; var v=Dubins.At(g,s1,out e0); float need=near.Any(o=>math.distance(o.at,v)<=o.reach+13)?near.Where(o=>math.distance(o.at,v)<=o.reach+13).Min(o=>o.floor):350; if (Math.Abs(g.radius)<need-0.1f) { wrong++; break; } }
+      float2 e; if (math.distance(y.At(y.Length,out e),p[p.Count-1])>0.05f||math.dot(e,d2)<0.999f) wrong++; y.At(0,out e); if (math.dot(e,d1)<0.999f) wrong++; if (Math.Abs(y.legs.Sum(g=>g.length)-y.Length)>1+y.Length*0.001f) wrong++; }
+    Ok("1500 random ends: bends keep to the floor of their place, and both ends are met", wrong==0&&some>300, $"{wrong} wrong, {some} fit, {more} only with compact places, slowest {slow} ms"); }
+  { var g=Dubins.Path(new float2(0,0),new float2(0,1),new float2(1500,700),new float2(0,1),350); var q=new Layout.Route(g,new[]{new float2(0,0),new float2(1500,700)}); Ok("a line from legs has the same data", q.fits&&Math.Abs(q.radius-350)<0.01f&&q.off<0.1f&&q.corners.Count==2&&q.breaks.Count==2&&Math.Abs(q.Length-g.Sum(x=>x.length))<0.5f, $"{q.radius} {q.off} {q.corners.Count} {q.breaks.Count}"); float2 e; var z=q.At(q.Length,out e); Ok("and ends where they do", math.distance(z,new float2(1500,700))<0.01f&&e.y>0.9999f);
+    var ns=q.Nodes(80f); float worst=float.MaxValue; for (int i=0;i+1<ns.Length;i++) { float2 da,db; var a0=q.At(ns[i],out da); var b0=q.At(ns[i+1],out db); worst=Math.Min(worst,Layout.Radius(Layout.Join(V(a0.x,a0.y),da,V(b0.x,b0.y),db))); } Ok("its pieces keep the bend", worst>335, worst);
+    q=new Layout.Route(g,new[]{new float2(0,0),new float2(1500,700)},400); Ok("too tight for the floor asked is seen", !q.fits&&q.radius<351); } }
  static int Main() {
   var d=Diamond(); Ok("diamond: arms", d.arms.Count==4&&d.loose.Count==0, d.arms.Count); Ok("diamond: two highway arms with two carriageways", d.arms.Count(a=>a.highway&&a.Pair&&Math.Abs(a.Gap-20)<0.1)==2);
   Ok("diamond: no weaving", d.Weave()==null); Ok("diamond: every direction", d.Missing().Count==0, d.Missing().Count);
@@ -56,6 +78,7 @@ static class L { static int bad; static void Ok(string n, bool c, object x=null)
   { var q=new Layout.Route(new[]{new float2(-432,-996),new float2(-432,-120),new float2(-327,127),new float2(-80,230),new float2(550,230),new float2(1000.3f,393.2f)},new float2(0,1),math.normalize(new float2(0.735f,0.68f)),350,new[]{new float2(-432,-310),new float2(230,230)}); Ok("R's run: straight parts for both later interchanges", q.cramped.Count==0&&q.radius>=350&&q.off<150, $"cramped {q.cramped.Count} radius {q.radius:0} off {q.off:0}"); }
   r=new Layout.Route(new[]{new float2(0,0),new float2(400,0),new float2(800,400)},null,null,350,new[]{new float2(400,0)}); Ok("no straight part is said", r.cramped.Count==1, r.cramped.Count);
   r=new Layout.Route(new[]{new float2(0,0),new float2(100,0)},new float2(-1,0),new float2(-1,0)); Ok("no room for a wide bend is seen", r.radius<350, r.radius);
+  Fixed();
   // Grades.
   int bads=0,bi; float ms; var rnd=new System.Random(3); for (int k=0;k<500;k++) { int n=30; var al=Enumerable.Range(0,n).Select(i=>i*80f).ToArray(); var g=al.Select(x=>(float)(500+60*Math.Sin(x/300+k)+rnd.NextDouble()*10)).ToArray();
    var lo=al.Select(_=>float.MinValue).ToArray(); var hi=al.Select(_=>float.MaxValue).ToArray(); lo[15]=g[15]+8; if (k%2==0) for (int i=4;i<9;i++) { g[i]=float.NaN; lo[i]=460; } var y=Layout.Grade(al,g,lo,hi,0.04f,null,null,6f,12f,out bi,out ms); if (bi>=0) { bads++; continue; }
