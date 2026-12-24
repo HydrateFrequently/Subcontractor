@@ -18,6 +18,7 @@ namespace CityMcp
         private static readonly List<Msg> s_Messages = new List<Msg>();
         private static readonly Queue<JObject> s_Out = new Queue<JObject>();
         private static string s_Status = "";
+        private static volatile string s_Doing; // where a long tool call is, see Doing
         private static bool s_Busy;
         private static bool s_PlanBusy; // a split build runs: its helpers work, so the chat waits as for a reply
         private static JObject s_Selection;
@@ -510,6 +511,9 @@ namespace CityMcp
             finally { if (ended) lock (s_Lock) s_Ending = false; }
         }
 
+        /// <summary>Where a long call is (Work.Progress), shown in place of the tool's name; null when it has ended.</summary>
+        public static void Doing(string text) { s_Doing = text == null ? null : text.Length > MaxStatus ? text.Substring(0, MaxStatus) : text; Touch(); }
+
         public static string Snapshot(bool connected) => Snapshot(connected, true);
 
         /// <summary>All messages but the last, as JSON, or null when they are as they were at sig (which it updates).</summary>
@@ -534,7 +538,7 @@ namespace CityMcp
         {
             var plan = Plans.Snapshot(); // before the chat's lock: the plan's lock is taken first everywhere, and the plan calls the chat
             lock (s_Lock)
-                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy || s_PlanBusy, status = s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan, helpers = Models.HelperSnapshot(), bench = Bench?.Invoke(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
+                return JsonConvert.SerializeObject(new { from = all ? 0 : Math.Max(0, s_Messages.Count - 1), connected, api = Direct.State, model = Models.Snapshot(), effort = Models.EffortSnapshot(), agent = Agents.Snapshot(), clients = Pairing.Active, pairing = Pairing.Open, digits = Pairing.Digits, busy = s_Busy || s_PlanBusy, status = s_Busy && s_Doing != null ? s_Doing : s_Status, waiting = Work.Waiting, selection = s_Label, stay = s_Stay, backup = s_Backup, sent = s_Sent, trimmed = s_Trimmed, queue = s_Queue, hold = s_Hold, office = Contract.Why, usage = Usage.Snapshot(), signed = Volatile.Read(ref Contract.Signed), history = s_Old != null && !s_Logged && !s_Busy ? s_Old.label : "", picking = s_Picking, plan, helpers = Models.HelperSnapshot(), bench = Bench?.Invoke(), messages = all ? s_Messages : s_Messages.GetRange(Math.Max(0, s_Messages.Count - 1), Math.Min(1, s_Messages.Count)) });
         }
     }
 }

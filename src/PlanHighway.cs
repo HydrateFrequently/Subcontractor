@@ -19,37 +19,13 @@ namespace CityMcp
         private static EntityManager EM => City.EM;
         private const float kGap = 100f;
 
-        private sealed class End { public Entity node; public float3 at; public float2 away; public bool leaves; public string prefab; }
-
         private static List<float2> F(List<double[]> p) => p.Select(q => new float2((float)q[0], (float)q[1])).ToList();
 
         /// <summary>The highway segments in an outline, not parts of buildings.</summary>
         private static List<Entity> Highways(List<float2> area)
         {
             Shape.Bounds(area, out var lo, out var hi);
-            var r = new List<Entity>();
-            using (var near = City.Nets(new Bounds2(lo, hi)))
-                foreach (var e in near)
-                    if (Courses.Alive(e) && EM.HasComponent<Edge>(e) && EM.HasComponent<Curve>(e) && !EM.HasComponent<Owner>(e)
-                        && Shape.Within(area, MathUtils.Position(EM.GetComponentData<Curve>(e).m_Bezier.xz, 0.5f), 50f) && RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab).highway) r.Add(e);
-            return r;
-        }
-
-        private static List<End> OpenEnds(List<Entity> roads)
-        {
-            var r = new List<End>();
-            foreach (var e in roads)
-            {
-                var d = EM.GetComponentData<Edge>(e);
-                var c = EM.GetComponentData<Curve>(e).m_Bezier;
-                foreach (bool end in new[] { false, true })
-                {
-                    var n = end ? d.m_End : d.m_Start;
-                    if (EM.HasComponent<Game.Net.OutsideConnection>(n) || Courses.Ends(n).Count != 1) continue;
-                    r.Add(new End { node = n, at = EM.GetComponentData<Node>(n).m_Position, away = Layout.Tangent(c, end ? 1f : 0f) * (end ? 1f : -1f), leaves = end, prefab = City.PrefabOf(e) });
-                }
-            }
-            return r;
+            return OpenEnds.Highways(new Bounds2(lo, hi)).Where(e => Shape.Within(area, MathUtils.Position(EM.GetComponentData<Curve>(e).m_Bezier.xz, 0.5f), 50f)).ToList();
         }
 
         /// <summary>For the brief: the highway at each point of the piece, and the open highway ends in reach, so that its helper need not search.</summary>
@@ -64,10 +40,16 @@ namespace CityMcp
                 at.Add(best == Entity.Null ? new JObject { ["point"] = new JArray(Fmt.R(p.x), Fmt.R(p.y)), ["highway"] = null }
                     : new JObject { ["point"] = new JArray(Fmt.R(p.x), Fmt.R(p.y)), ["highway"] = Fmt.Id(best), ["t"] = Math.Round(where, 2), ["prefab"] = City.PrefabOf(best), ["off_m"] = Math.Round(near) });
             }
-            var ends = new JArray(OpenEnds(roads).Take(30).Select(x => new JObject
+            var found = OpenEnds.Of(roads).Take(30).ToList(); var pairs = OpenEnds.Pairs(found);
+            var ends = new JArray(found.Select((x, i) =>
             {
-                ["id"] = Fmt.Id(x.node), ["at"] = new JArray(Fmt.R(x.at.x), Fmt.R(x.at.z)), ["y"] = Fmt.R(x.at.y), ["points_to_deg"] = Math.Round((math.degrees(math.atan2(x.away.x, x.away.y)) + 360f) % 360f),
-                ["traffic"] = x.leaves ? "out of this end" : "into this end", ["prefab"] = x.prefab
+                var o = new JObject
+                {
+                    ["id"] = Fmt.Id(x.node), ["at"] = new JArray(Fmt.R(x.at.x), Fmt.R(x.at.z)), ["y"] = Fmt.R(x.at.y), ["heading_deg"] = EndPairs.Heading(x.away),
+                    ["traffic"] = !x.kind.oneway ? "both" : x.leaves ? "out" : "in", ["prefab"] = x.kind.name
+                };
+                if (pairs[i] >= 0) o["pair_with"] = Fmt.Id(found[pairs[i]].node);
+                return o;
             }));
             return new JObject { ["at"] = at, ["open_highway_ends"] = ends };
         }
@@ -101,7 +83,7 @@ namespace CityMcp
                 if (other == 0 && ends.Count > 1 && (into == 0 || from == 0)) return $"at {p.x:0},{p.z:0} (node {Fmt.Id(n)}) one-way highways meet with traffic in opposite directions, so nobody can drive on.";
                 if (other > 0 && wideIn > 0 && wideOut > 0) return $"at {p.x:0},{p.z:0} (node {Fmt.Id(n)}) a road crosses the highway at the same level. It must go over or under it.";
             }
-            var open = OpenEnds(roads);
+            var open = OpenEnds.Of(roads);
             foreach (var x in open.Where(x => touched.Contains(x.node)))
                 foreach (var y in open)
                     if (y.node != x.node && math.dot(x.away, y.away) < -0.5f && math.distance(x.at.xz, y.at.xz) < kGap && math.dot(y.at.xz - x.at.xz, x.away) > 0f)

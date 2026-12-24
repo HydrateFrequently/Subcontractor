@@ -17,12 +17,14 @@ namespace CityMcp
         public bool writes;
         /// <summary>When it takes long, it goes on after the answer. See Jobs.</summary>
         public bool queued;
+        /// <summary>It works for a minute or so by itself: the call stays open much longer before it answers pending, and tells the client how far it is (Work.Progress).</summary>
+        public bool blocking;
         public Func<JObject, Task<object>> run;
         /// <summary>The same without its own undo step, for do_steps, which makes one for all its steps. Null: not allowed there.</summary>
         public Func<JObject, Task<object>> step;
     }
 
-    /// <summary>MCP over streamable HTTP, JSON responses only.</summary>
+    /// <summary>MCP over streamable HTTP. Answers are plain JSON; only a blocking tool whose caller asked for progress answers as a stream of events.</summary>
     public static class Mcp
     {
         private static readonly string[] Versions = { "2025-11-25", "2025-06-18", "2025-03-26" };
@@ -59,7 +61,7 @@ namespace CityMcp
 
         public static bool Supports(string version) => Versions.Contains(version);
 
-        public static string Handle(string body, CancellationToken work, Func<bool> gone, bool chat = false)
+        public static string Handle(string body, CancellationToken work, Func<bool> gone, bool chat = false, Action<string> tell = null)
         {
             var req = Json.Parse(body);
             var id = req["id"];
@@ -97,9 +99,17 @@ namespace CityMcp
                     });
                 case "tools/call":
                     if (!s_Tools.ContainsKey(Json.Str(p["name"]) ?? "")) return Err(id, -32602, "unknown tool");
-                    return Ok(id, Run(Json.Str(p["name"]), p["arguments"] as JObject ?? new JObject(), work, gone, who));
+                    return Ok(id, Run(Json.Str(p["name"]), p["arguments"] as JObject ?? new JObject(), work, gone, who, Notes((p["_meta"] as JObject)?["progressToken"], tell)));
                 default: return Err(id, -32601, "method not found");
             }
+        }
+
+        /// <summary>Turns a text into the progress message of this call, or null when the client gave no token for it or cannot get messages before the answer.</summary>
+        private static Action<string> Notes(JToken token, Action<string> tell)
+        {
+            if (tell == null || token == null || token.Type != JTokenType.String && token.Type != JTokenType.Integer) return null;
+            int n = 0; // the protocol wants a number that only grows
+            return text => tell(new JObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/progress", ["params"] = new JObject { ["progressToken"] = token, ["progress"] = ++n, ["message"] = text } }.ToString(Formatting.None));
         }
 
         /// <summary>Name and description of each tool, for the player to read.</summary>
@@ -109,11 +119,11 @@ namespace CityMcp
         internal static JArray ApiTools() => new JArray(s_Tools.Values.Where(t => t.name != "propose_plan" && t.name != "get_plan").Select(t => new JObject { ["name"] = t.name, ["description"] = t.description, ["input_schema"] = t.schema.DeepClone() }));
 
         /// <summary>Runs a tool by name and reports it to the job log.</summary>
-        internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null)
+        internal static JObject Run(string name, JObject args, CancellationToken work, Func<bool> gone, Caller who = null, Action<string> notes = null)
         {
             if (!s_Tools.TryGetValue(name, out var tool)) return new JObject { ["content"] = new JArray(Text("unknown tool")), ["isError"] = true };
             var age = System.Diagnostics.Stopwatch.StartNew();
-            var answer = Call(tool, args, work, gone, who);
+            var answer = Call(tool, args, work, gone, who, notes);
             Called?.Invoke(tool.name, args, answer, age.ElapsedMilliseconds, who?.job);
             bool dry = args["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"];
             if (answer["isError"] != null) Plans.Refusal(who, (string)answer["content"]?[0]?["text"]);
@@ -154,28 +164,37 @@ namespace CityMcp
         }
 
         /// <summary>Runs a tool. It is cancelled by Stop and Disconnect, and when the caller has closed the connection.</summary>
-        private static JObject Call(Tool tool, JObject args, CancellationToken work, Func<bool> gone, Caller who)
+        private static JObject Call(Tool tool, JObject args, CancellationToken work, Func<bool> gone, Caller who, Action<string> notes)
         {
             var job = Plans.Find(who);
             var cancel = job != null ? CancellationTokenSource.CreateLinkedTokenSource(work, job.Token) : CancellationTokenSource.CreateLinkedTokenSource(work);
             bool kept = false;
+            var tell = tool.blocking ? new Work.Teller { heard = Chat.Doing } : null;
+            // The app of the chat, an API key in the game and a client that gets progress all wait as long as it takes. Of others nobody knows.
+            int longest = who == null || who.bench || notes != null || who.chat && Agents.Kind == "app" && !Agents.Codex ? Jobs.Long : Math.Min(Jobs.Long, Jobs.Safe);
             try
             {
                 Work.Token = cancel.Token;
                 Work.Here = job; // the job's area, cost and undo follow this call, also into its main-thread work
+                Work.Tell = tell;
                 Work.Check();
                 Known(tool, args);
                 string refused = who?.bench == true ? null : Reserved != null && tool.writes ? Reserved : Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
                 if (refused != null) throw new ToolError(refused);
                 refused = Plans.Refuse(tool.name, tool.writes, args, who);
                 if (refused != null) throw new ToolError(refused);
-                var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone) : tool.run(args);
-                var age = System.Diagnostics.Stopwatch.StartNew();
+                var task = tool == Jobs.Wait ? Jobs.Result(Json.Str(args["work_id"]), work, gone, longest) : tool.run(args);
+                if (tell != null) task.ContinueWith(t => Chat.Doing(null), TaskScheduler.Default);
+                var age = System.Diagnostics.Stopwatch.StartNew(); var idle = System.Diagnostics.Stopwatch.StartNew(); var quiet = System.Diagnostics.Stopwatch.StartNew();
+                string told = null;
+                if (tell != null) notes?.Invoke("started");
                 object result = null;
                 while (result == null && !((IAsyncResult)task).AsyncWaitHandle.WaitOne(250))
                 {
+                    if (string.IsNullOrEmpty(Work.Waiting)) idle.Restart(); // how long the player has been in the way: a blocking call says so after the usual time
+                    if (tell != null && notes != null && (tell.text != told || quiet.ElapsedMilliseconds > 10000)) { told = tell.text; notes(told ?? "working"); quiet.Restart(); }
                     if (gone()) cancel.Cancel();
-                    else if (tool.queued && age.ElapsedMilliseconds >= Jobs.Patience && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job)) != null)
+                    else if (tool.queued && ((tell == null ? age : idle).ElapsedMilliseconds >= Jobs.Patience || age.ElapsedMilliseconds >= longest) && !cancel.IsCancellationRequested && (result = Jobs.Keep(tool.name, task, work, job, tell)) != null)
                     {
                         kept = true;
                         job?.Kept(task); // its area is checked when this work has finished
@@ -203,7 +222,7 @@ namespace CityMcp
                 if (guide != null) said.Add(Text(guide));
                 return new JObject { ["content"] = said, ["isError"] = true };
             }
-            finally { Work.Token = default; Work.Here = null; if (!kept) cancel.Dispose(); }
+            finally { Work.Token = default; Work.Here = null; Work.Tell = null; if (!kept) cancel.Dispose(); }
         }
 
         internal static readonly JsonSerializerSettings s_Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore, Converters = { new Short() } };
