@@ -50,6 +50,8 @@ namespace CityMcp
                 await Main<object>(() =>
                 {
                     if (Chat.Busy || Chat.Queued) throw new ToolError("the chat is in use");
+                    // On disk the player's own choices stay, whatever saves config.json meanwhile: a crash in the test leaves them there.
+                    ConfigFile.Kept = new JObject { ["appModel"] = mine.appModel, ["appEffort"] = mine.appEffort, ["helpersOff"] = mine.helpersOff, ["agent"] = mine.agent };
                     config.appModel = kModel; config.appEffort = kEffort; config.helpersOff = true; config.agent = "";
                     Mcp.Called += count; Chat.Ended += end;
                     Mcp.Reserved = null; // the agent has to build; the player's own prompts wait (ChatUISystem)
@@ -63,6 +65,8 @@ namespace CityMcp
                     Bench.Status($"Agent: {Volatile.Read(ref calls)} tool calls, {watch.Elapsed.TotalMinutes:0.0} minutes");
                     if (limit == null) limit = m_Stop.IsCancellationRequested ? "stopped" : Volatile.Read(ref calls) >= kCalls ? $"stopped after {kCalls} tool calls" : watch.Elapsed.TotalMinutes >= kMinutes ? $"stopped after {kMinutes} minutes" : null;
                     else if (watch.Elapsed.TotalMinutes >= kMinutes + 2) break;
+                    // From the limit on, the agent changes nothing more, also when Stop does not reach the app at once.
+                    if (limit != null) Mcp.Reserved = "The standard test's limit was reached, so nothing more may be built now. Nothing was done. End your reply.";
                     if (limit != null && watch.Elapsed >= stopAt) { Chat.Stop(); stopAt = watch.Elapsed + TimeSpan.FromSeconds(10); } // again if it goes on
                 }
                 if (ended.Task.IsCompleted) said = ended.Task.Result;
@@ -72,6 +76,7 @@ namespace CityMcp
                 watch.Stop();
                 Mcp.Called -= count; Chat.Ended -= end;
                 (config.appModel, config.appEffort, config.helpersOff, config.agent) = mine;
+                ConfigFile.Kept = null;
                 Mcp.Reserved = "The standard test is running, so nothing else may change the city now. Nothing was done.";
                 Chat.Touch();
             }

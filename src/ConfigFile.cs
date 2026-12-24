@@ -9,6 +9,21 @@ namespace CityMcp
     /// <summary>Reads config.json so that one mistake costs only that setting: a typo must not reset the player's other settings.</summary>
     public static class ConfigFile
     {
+        /// <summary>
+        /// The player's own values of settings that the standard test with an agent changes while it runs. Whatever saves config.json meanwhile
+        /// writes these instead, so a crash in the middle leaves the player's choices on disk. Null when the test does not run.
+        /// </summary>
+        public static volatile JObject Kept;
+
+        /// <summary>The text of config.json for these settings, with the player's own values where the test holds others.</summary>
+        public static string Text(object config)
+        {
+            var j = JObject.FromObject(config);
+            var kept = Kept;
+            if (kept != null) foreach (var p in kept.Properties()) if (j.ContainsKey(p.Name)) j[p.Name] = p.Value.DeepClone();
+            return j.ToString(Formatting.Indented);
+        }
+
         /// <summary>The settings in text. problem is null when all was read, else what was left out (for the log and the window).</summary>
         public static T Read<T>(string text, out string problem) where T : class, new()
         {

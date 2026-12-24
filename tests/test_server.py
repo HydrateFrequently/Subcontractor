@@ -430,6 +430,10 @@ try:
     ok("undo of area 1 takes back only its own builds, built in between those of 3 and 4", not any(x.startswith("1:") for x in after) and [x for x in before if not x.startswith("1:")] == after, (len(before), len(after)))
     ok("and says which later neighbour may have joined its roads", "Area 2 was built later beside it" in s["messages"][-1]["text"], s["messages"][-1]["text"])
     e, r = tool(g, "build_grid", None, id="free:1", replaces=["5:1"]); ok("outside a plan the agent's own ramp is not refused by the plan: the tool asks it to ask the player first", not e, r)
+    cmd("reserved The standard test's limit was reached, so nothing more may be built now.")
+    e, r = tool(g, "build_grid", None, id="free:2"); e2, r2 = tool(g, "get_city")
+    ok("while the standard test holds the city, or its agent reached a limit, calls that change the city are refused, and looking still works", e and "limit was reached" in r and "free:2" not in cmd("show")["laid"] and not e2, (r, r2))
+    cmd("reserved"); e, r = tool(g, "build_grid", None, id="free:3"); ok("  and after it they work again", not e, r)
     cmd("plan undo 3"); s = until(lambda s: s["plan"]["areas"][2]["state"] == "undone"); ok("area 3 too", not any(x.startswith("3:") for x in s["laid"].split(",")) and any(x.startswith("4:") for x in s["laid"].split(",")), s["laid"][:80])
     cmd("plan end")
     # Stop during three running helpers

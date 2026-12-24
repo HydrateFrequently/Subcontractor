@@ -104,7 +104,7 @@ namespace CityMcp
 
         public void Save()
         {
-            try { File.WriteAllText(Path.Combine(Dir, "config.json"), JsonConvert.SerializeObject(this, Formatting.Indented)); }
+            try { File.WriteAllText(Path.Combine(Dir, "config.json"), ConfigFile.Text(this)); }
             catch (Exception e) { Mod.log.Warn("config.json cannot be written: " + e.Message); }
         }
     }

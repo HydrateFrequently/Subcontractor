@@ -33,4 +33,11 @@ static class F { static int bad; static void Ok(string n, bool c) { Console.Writ
   Ok("data centres: the game's server farm, not its LOD meshes or other buildings", Contract.IsDataCentre("ServerFarm01") && !Contract.IsDataCentre("ServerFarm01_LOD1") && !Contract.IsDataCentre("OfficeLow01_L1_3x4") && !Contract.IsDataCentre(null));
   Ok("protesters: none before the first prompt, then 8, 8 more per prompt, at most 96", string.Join(",", new[]{0,1,2,10,11,12,13,1000,int.MaxValue}.Select(Contract.Signs)) == "0,8,16,80,88,96,96,96,96");
   Ok("protest slogans: the owner's slogans are there", Contract.Slogans[0] == "AI TOOK OUR JOBS" && Contract.Slogans[1] == "NO MORE DATA CENTERS!" && Contract.Slogans.Contains("DARIO IS A MEGALOMANIAC") && Contract.Slogans.Contains("WE WANT CHEAP RAM") && Contract.Slogans.All(x => x.Length <= 30 && x == x.ToUpperInvariant()));
+  // The standard test with an agent holds other settings while it runs: what is saved meanwhile is the player's own.
+  var cfg = new { appModel = "sonnet", appEffort = "medium", helpersOff = true, port = 8642 };
+  ConfigFile.Kept = Newtonsoft.Json.Linq.JObject.Parse("{\"appModel\":\"opus\",\"appEffort\":\"high\",\"helpersOff\":false,\"notthere\":1}");
+  var saved = Newtonsoft.Json.Linq.JObject.Parse(ConfigFile.Text(cfg));
+  Ok("while the test runs, config.json gets the player's own model, effort and helpers, and the rest as it is", (string)saved["appModel"] == "opus" && (string)saved["appEffort"] == "high" && (bool)saved["helpersOff"] == false && (int)saved["port"] == 8642 && saved["notthere"] == null);
+  ConfigFile.Kept = null; saved = Newtonsoft.Json.Linq.JObject.Parse(ConfigFile.Text(cfg));
+  Ok("after it, the settings as they are", (string)saved["appModel"] == "sonnet");
   Console.WriteLine("failures: "+bad); return bad; } }
