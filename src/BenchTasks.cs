@@ -375,9 +375,9 @@ namespace CityMcp
                     return null;
                 });
                 await Task.Delay(2500, m_Stop); // the details of a new view come in after a moment
-                File.WriteAllBytes(Path.Combine(m_Dir, name + ".jpg"), ((ImageResult)await Tools.Screenshot(new JObject { ["width"] = 1600 })).jpeg);
+                // Only the map: a screenshot would hold the game's window too, with the chat in it.
                 File.WriteAllBytes(Path.Combine(m_Dir, name + "-map.jpg"), ((ImageResult)await MapImage.Draw(new JObject { ["x"] = at.x, ["z"] = at.y, ["radius"] = zoom, ["size"] = 768 })).jpeg);
-                m_Report.look.Add($"{look} ({name}.jpg, or in the city at {at.x:0},{at.y:0})");
+                m_Report.look.Add($"{look} ({name}-map.jpg, or in the city at {at.x:0},{at.y:0})");
             }
             catch (Exception e) when (!m_Stop.IsCancellationRequested) { m_Report.look.Add($"{look} (no picture: {e.Message}; in the city at {at.x:0},{at.y:0})"); }
             Bench.Status(m_Part.name);

@@ -51,7 +51,7 @@ namespace CityMcp
             if (what == "stop") { if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
             if (what != "run" || Running) return;
             var gm = GameManager.instance;
-            string no = Chat.Busy ? "the agent is working" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
+            string no = Chat.Busy ? "the agent is working" : Plans.Open ? "a plan is open; loading the test city would end it. End the plan first" : Work.Any ? "a tool call is still running" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
             if (no != null) { Chat.Note("The standard test did not start: " + no + "."); return; }
             Running = true;
             s_Stop = new CancellationTokenSource();
@@ -87,12 +87,18 @@ namespace CityMcp
         private static async Task Run(CancellationToken stop)
         {
             var report = new BenchReport { at = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
-            string dir = null, said;
+            string dir = null, said, saved = null;
             try
             {
                 Status("Saving your city first");
                 if (await Work.Run(() => MainThreadSystem.InCity && !TestCity))
-                    await Saves.Save("Subcontractor backup " + DateTime.Now.ToString("yyyyMMdd-HHmmss")); // refuses a name that exists; when it fails, nothing is loaded
+                {
+                    // A name that no save on disk has; Save refuses one that exists all the same. When anything fails, nothing is loaded.
+                    string backup = await MainThreadSystem.City(() => SaveName.Free("Subcontractor backup " + DateTime.Now.ToString("yyyyMMdd-HHmmss"), Saves.ExistsNow));
+                    await Saves.Save(backup);
+                    if (!await MainThreadSystem.City(() => Saves.ExistsNow(backup))) throw new ToolError($"The save \"{backup}\" is not on disk after saving, so the test city was not loaded.");
+                    saved = backup;
+                }
                 if (stop.IsCancellationRequested) throw Work.Stopped;
                 Status("Loading the test city");
                 await Load();
@@ -125,6 +131,7 @@ namespace CityMcp
                 }
             }
             catch (Exception e) { Mod.log.Error(e, "standard test report"); said = "Standard test: " + report.Line() + ", but the report could not be written: " + e.Message; }
+            if (saved != null) said += $"\nYour city was saved first as \"{saved}\".";
             Mod.log.Info(said);
             s_Last = said.Split('\n')[0];
             Mcp.Reserved = null;

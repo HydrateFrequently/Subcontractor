@@ -82,6 +82,13 @@ namespace CityMcp
             return Save(name);
         }
 
+        /// <summary>A save of this name is on disk. Main thread.</summary>
+        public static bool ExistsNow(string name)
+        {
+            var db = AssetDatabase.user;
+            return db.Exists<PackageAsset>(SaveHelpers.GetAssetDataPath<SaveGameMetadata>(db, name), out _);
+        }
+
         public static async Task<string> Save(string name)
         {
             var clean = name.ToCharArray();

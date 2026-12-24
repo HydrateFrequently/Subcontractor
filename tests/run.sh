@@ -13,7 +13,7 @@ build -out:layout.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/u
 build -out:fit.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FitTest.cs" "$s/Fit.cs" "$s/Layout.cs" &
 build -out:trees.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/TreesTest.cs" "$s/TreeSpot.cs" &
 build -out:partway.exe -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/PartwayTest.cs" "$s/Partway.cs" "$s/Layout.cs" &
-build -out:bench.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/BenchTest.cs" "$s/BenchReport.cs" &
+build -out:bench.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/BenchTest.cs" "$s/BenchReport.cs" "$s/SaveName.cs" &
 build -out:canvas.exe -r:Unity.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/CanvasTest.cs" "$s/Canvas.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} public void Info(object o) {} } public static class Mod { public static L log = new L(); public static bool Diagnostics => false; } }' > mod.cs
 build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Entities.dll -r:Unity.Collections.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FmtTest.cs" mod.cs "$s"/{Fmt,Work,Contract}.cs &

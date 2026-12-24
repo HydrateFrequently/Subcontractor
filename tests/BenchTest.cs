@@ -53,7 +53,15 @@ static class BenchTest
         string t = b.Text(back);
         Ok("failures stand before the rest", t.IndexOf("FAILED") > 0 && t.IndexOf("FAILED") < t.IndexOf("SINCE THE LAST RUN") && t.IndexOf("SINCE THE LAST RUN") < t.IndexOf("SETUP"));
         Ok("what the player has to look at is in it", t.Contains("ramp.jpg"));
+        // The backup save of the player's city: never a name that a save on disk has.
+        var disk = new System.Collections.Generic.HashSet<string> { "Subcontractor backup 1", "Subcontractor backup 1 (2)" };
+        Ok("a free name is kept", SaveName.Free("Subcontractor backup 2", disk.Contains) == "Subcontractor backup 2");
+        Ok("a name that a save has gets another one", SaveName.Free("Subcontractor backup 1", disk.Contains) == "Subcontractor backup 1 (3)");
+        bool stopped = false; try { SaveName.Free("x", n => true); } catch (ToolError) { stopped = true; }
+        Ok("when every name is taken, nothing is saved: it stops", stopped);
         Console.WriteLine(bad == 0 ? "all ok" : bad + " bad");
         return bad == 0 ? 0 : 1;
     }
 }
+
+namespace CityMcp { public sealed class ToolError : Exception { public ToolError(string m) : base(m) { } } }
