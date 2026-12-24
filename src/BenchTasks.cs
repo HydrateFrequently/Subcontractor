@@ -28,7 +28,7 @@ namespace CityMcp
     /// </summary>
     internal sealed class BenchTasks
     {
-        private const string kHighway = "Highway Oneway - 2 lanes", kRoad = "Medium Road";
+        private const string kHighway = "Highway Oneway - 2 lanes", kWide = "Highway Oneway - 3 lanes", kRamp = "Highway Oneway - 1 lane", kRoad = "Medium Road";
         private const int kMoney = 200000000;
         private const float kRadius = 350f, kMeasured = 315f; // the bend that is asked for, and the least that may be measured: the inner carriageway is a little tighter
 
@@ -44,6 +44,7 @@ namespace CityMcp
         {
             await Part("Highway", new float2(1000f, 700f), HighwayTask);
             await Part("Interchange", new float2(1200f, 900f), InterchangeTask);
+            await Part("Ramps partway", new float2(1100f, 500f), RampTask);
             await Part("Clearing the way", new float2(1000f, 800f), ClearingTask);
             await Part("Even slope", new float2(450f, 250f), SlopeTask);
         }
@@ -120,6 +121,43 @@ namespace CityMcp
             m_Report.Add("calculator.joined", "It joins both open ends of the interchange", both, both ? null : "an end is still open");
             m_Report.Add("calculator.bend", "Its bends are as wide as the calculator said", joined.Number("tightest_radius_m") >= kRadius && joined.Number("tightest_radius_m") >= (double?)road["tightest_radius_m"] - 1, $"{joined.Number("tightest_radius_m")} m", joined.Number("tightest_radius_m"), "m");
             await Picture("joined-road", at + away * 200f, 600f, "Road from the interchange: does it go on from the ramps without a kink?");
+        }
+
+        /// <summary>A ramp that leaves a highway partway and one that joins it, with a lane more on the highway there.</summary>
+        private async Task RampTask(float2 c)
+        {
+            var box = Around(c, 1050f, 480f);
+            var main = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, -1000, 300, 1000, 300) });
+            if (!main.Ok) { m_Report.Skip("ramp.off", "A ramp leaves a highway partway", "the highway for it was not built: " + main.Told); return; }
+            await Settle();
+            float2 east = new float2(1f, 0f);
+            foreach (bool leaves in new[] { true, false })
+            {
+                string id = leaves ? "ramp.off" : "ramp.on", what = leaves ? "The ramp that leaves the highway partway" : "The ramp that joins the highway partway";
+                var before = await Roads(box, kHighway);
+                int ramps = (await Roads(box, kRamp)).Count, wides = (await Roads(box, kWide)).Count;
+                float length = before.Sum(s => MathUtils.Length(s.curve.xz));
+                // Traffic keeps right, so the carriageway to the east is the southern one, on the ramps' side.
+                var at = c + new float2(leaves ? -550f : 650f, 300f);
+                var on = before.Where(s => math.dot(Layout.Tangent(s.curve, 0.5f), east) > 0.9f).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, at)).FirstOrDefault();
+                if (on == null) { m_Report.Skip(id, what, "no piece of the highway was found"); continue; }
+                var ask = new JObject { [leaves ? "leave_highway" : "join_highway"] = on.id, ["points"] = new JArray { At(c + new float2(leaves ? 0f : 100f, -250f)) } };
+                var plan = await Call("road_calculator", ask);
+                var road = plan.ok ? plan.data["road"] as JObject ?? plan.data["solution"] as JObject : null;
+                if (road?["number"] == null) { m_Report.Add(id + ".built", what + " is built", false, plan.ok ? Fmt.Cut((string)plan.data["wrong"] ?? "no road was offered", 200) : plan.Told); continue; }
+                var made = await Paid(id, what, "build_highway", new JObject { ["number"] = road["number"], ["replace_highway"] = true }, (double?)road["cost"]);
+                if (!made.ok) continue;
+                var (joint, ramp, through, lane) = await Main(() => Links(Now(box, kHighway), Now(box, kWide), Now(box, kRamp), leaves));
+                m_Report.Add(id + ".lane", what + " has a lane of its own on the highway", lane, lane ? null : "the highway has no extra lane at the joint");
+                m_Report.Add(id + ".links", what + " is connected for traffic, and the highway goes on", ramp > 0 && through >= 2, $"lanes linked with the ramp: {ramp}, lanes that go on along the highway: {through} (read from the game's lanes; no cars were driven)", ramp, "lanes");
+                await Picture(leaves ? "ramp-off" : "ramp-on", joint.Equals(default(float2)) ? at : joint, 220f, (leaves ? "Ramp off" : "Ramp on") + ": does the extra lane run into the ramp without a kink or a gap?");
+                var undone = await Call("undo_last", new JObject());
+                await Settle();
+                var after = await Roads(box, kHighway);
+                float now = after.Sum(s => MathUtils.Length(s.curve.xz));
+                bool gone = (await Roads(box, kRamp)).Count == ramps && (await Roads(box, kWide)).Count == wides;
+                m_Report.Add(id + ".undo", "Undo of that ramp puts the old highway back", undone.Ok && gone && math.abs(now - length) < 5f, undone.Ok ? $"{length:0} m of highway before, {now:0} m after, {(gone ? "no" : "still a")} ramp or extra lane left" : undone.Told);
+            }
         }
 
         /// <summary>Trees, zoned buildings and a placed building where a highway goes.</summary>
@@ -425,6 +463,40 @@ namespace CityMcp
             var p = s.SelectMany(x => Enumerable.Range(0, 5).Select(i => MathUtils.Position(x.curve, i / 4f))).OrderBy(q => q.x).ToList();
             var a = p[0]; var b = p[p.Count - 1];
             return p.Max(q => math.abs(q.y - math.lerp(a.y, b.y, (q.x - a.x) / math.max(1f, b.x - a.x))));
+        }
+
+        /// <summary>
+        /// The node where a new ramp meets the highway, how many of the game's own lanes lead between the highway and the ramp there, how many go on
+        /// along the highway, and whether the highway has its lane more on that side.
+        /// </summary>
+        private static (float2 at, int ramp, int through, bool wide) Links(List<Seg> highway, List<Seg> wide, List<Seg> ramps, bool leaves)
+        {
+            var roads = highway.Concat(wide).ToList();
+            foreach (var r in ramps)
+            {
+                var node = leaves ? r.from : r.to;
+                var into = roads.FirstOrDefault(s => s.to == node); var on = roads.FirstOrDefault(s => s.from == node);
+                if (into == null || on == null) continue;
+                bool more = wide.Contains(leaves ? into : on);
+                return (City.EM.GetComponentData<Node>(node).m_Position.xz, leaves ? Lanes(node, into.e, r.e) : Lanes(node, r.e, on.e), Lanes(node, into.e, on.e), more);
+            }
+            return default;
+        }
+
+        /// <summary>How many lanes of one road lead over a node into another, for all cars and without breaking a rule.</summary>
+        private static int Lanes(Entity node, Entity from, Entity to)
+        {
+            var starts = new HashSet<int>();
+            if (!City.EM.HasBuffer<Game.Net.SubLane>(node)) return 0;
+            foreach (var s in City.EM.GetBuffer<Game.Net.SubLane>(node, true))
+            {
+                var l = s.m_SubLane;
+                if (!City.EM.HasComponent<Lane>(l) || !City.EM.HasComponent<Game.Net.CarLane>(l) || City.EM.HasComponent<MasterLane>(l)) continue;
+                if ((City.EM.GetComponentData<Game.Net.CarLane>(l).m_Flags & (Game.Net.CarLaneFlags.Unsafe | Game.Net.CarLaneFlags.Forbidden)) != 0) continue;
+                var d = City.EM.GetComponentData<Lane>(l);
+                if (d.m_StartNode.GetOwnerIndex() == from.Index && d.m_EndNode.GetOwnerIndex() == to.Index) starts.Add(d.m_StartNode.GetLaneIndex() & 0xFF);
+            }
+            return starts.Count;
         }
 
         private static bool Open(string id) { var n = Fmt.Entity(id); return Courses.Alive(n) && Courses.Ends(n).Count == 1; }
