@@ -559,10 +559,11 @@ namespace CityMcp
             try
             {
                 var r = await Undo.Area(a.Tag(p.id));
-                lock (s_Lock) if (r.failed.Count == 0) { a.state = "undone"; a.note = null; } else a.note = "undo: " + string.Join("; ", r.failed.Take(3));
                 // An area built later beside it may have joined its roads: undo takes back only this area's own changes, so say where to look.
                 string beside = later.Count == 0 ? "" : $" Area{(later.Count > 1 ? "s" : "")} {string.Join(", ", later.Select(x => x.n))} {(later.Count > 1 ? "were" : "was")} built later beside it and may have joined its roads: look there too.";
                 Chat.Note((r.failed.Count == 0 ? $"Area {a.n} was undone ({r.undone.Count} changes)." : $"Area {a.n} could not be undone fully: {string.Join("; ", r.failed.Take(3))}") + beside, r.failed.Count == 0 ? "cost" : "error");
+                // The area's state after its note: whoever sees it undone finds the note that says so, and where to look.
+                lock (s_Lock) if (r.failed.Count == 0) { a.state = "undone"; a.note = null; } else a.note = "undo: " + string.Join("; ", r.failed.Take(3));
             }
             catch (ToolError e) { Chat.Note(e.Message); }
             Chat.Touch();
@@ -1151,6 +1152,29 @@ namespace CityMcp
                             : $"{id} was there before this plan and is not on its demolition list. Jobs of the plan change only roads this plan built. Nothing was changed.";
                     if (j.area != null && p.roadIds.Contains(id) && !p.demolish.Contains(id)) return $"{id} is one of the plan's main roads. Helpers do not demolish or change them. Nothing was done.";
                 }
+            return null;
+        }
+
+        /// <summary>
+        /// build_highway with replace_highway: the ramp's extra lane rebuilds segments of the highway, which the tool knows only once it has
+        /// worked out the ramp. In a job of a plan, the same rule as for replace_road: only what this plan built or lists for demolition,
+        /// and helpers keep the main roads. Null when allowed, and outside a plan, where the tool's own question to the player counts.
+        /// </summary>
+        public static string Replaces(object job, IEnumerable<string> ids)
+        {
+            if (!(job is Job j) || j.plan == null) return null;
+            var p = j.plan;
+            lock (s_Lock)
+            {
+                var before = ids.Where(id => !p.made.Contains(id) && !p.demolish.Contains(id)).ToList();
+                if (before.Count > 0)
+                    return $"Nothing was built. This ramp would rebuild {before.Count} highway segment{(before.Count == 1 ? "" : "s")} that {(before.Count == 1 ? "was" : "were")} there before this plan and {(before.Count == 1 ? "is" : "are")} not on its demolition list ({string.Join(", ", before.Take(6))}{(before.Count > 6 ? ", …" : "")}). replace_highway does not change that: jobs of the plan change only roads this plan built. Let the ramp leave or join a segment this plan built, or end your reply and say so.";
+                if (j.area != null)
+                {
+                    var main = ids.Where(id => p.roadIds.Contains(id) && !p.demolish.Contains(id)).ToList();
+                    if (main.Count > 0) return $"Nothing was built. This ramp would rebuild {string.Join(", ", main.Take(6))}, the plan's main roads. Helpers do not change them.";
+                }
+            }
             return null;
         }
 

@@ -421,6 +421,12 @@ namespace CityMcp
                 }
                 kept = await MainThreadSystem.City(() => Keep(job, found));
             }
+            if (kept.job.Sides.Any())
+            {
+                var replaced = await MainThreadSystem.City(() => kept.job.Sides.SelectMany(x => x.gone).Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).ToList());
+                string no = Plans.Replaces(Work.Here, replaced);
+                if (no != null) throw new ToolError(no);
+            }
             if (!dry && kept.job.Sides.Any() && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. This ramp replaces {kept.job.Sides.Sum(s => s.gone.Count)} segments of the highway with new ones that have an extra lane. If the highway was there before your work, ask the player first. Then call build_highway with number {kept.n} and replace_highway true.");
             var plan = kept.plan;
             if (!dry) await Saves.BeforeWrite();

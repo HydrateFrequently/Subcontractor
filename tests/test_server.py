@@ -345,6 +345,9 @@ try:
         e, r = tool(g, "paint", bad); ok(f"the app's own call with job {bad!r} cannot build", e and "has ended" in r, r)
     e1, r1 = tool(g, "bulldoze", J, ids=["5:1"]); e0, r0 = tool(g, "build_grid", J, id="7:1", cost=300); e2, _ = tool(g, "bulldoze", J, ids=["7:1"]); e3, _ = tool(g, "bulldoze", J, ids=["9:1"])
     ok("a helper demolishes only what this plan built or what the plan lists", e1 and "not on its demolition list" in r1 and not e0 and r0["area"] == 1 and not e2 and not e3, (r1, r0))
+    e, r = tool(g, "build_grid", J, id="7:2", replaces=["7:1", "5:1"])
+    ok("a helper's ramp may not rebuild highway that was there before the plan, replace_highway or not, and the refusal names it", e and "there before this plan" in r and "5:1" in r and "7:1," not in r and "7:2" not in cmd("show")["laid"], r)
+    e, r = tool(g, "build_grid", J, id="7:3", replaces=["7:1", "9:1"]); ok("but it may rebuild what the plan built or lists for demolition", not e and "7:3" in cmd("show")["laid"], r)
     g.event("tool", "build grid: 4 streets", job=J)
     s = cmd("show"); ok("the area shows as working with what its helper does, the cost counts, and no new contract is signed", s["plan"]["areas"][0]["state"] == "working" and "build grid" in s["plan"]["areas"][0]["action"] and s["plan"]["spent"] == 300 and s["signed"] == signed0 + 1 and s["busy"], s["plan"])
     g.event("jobend", job=J, how="done"); s = until(lambda s: s["plan"]["state"] == "paused")
@@ -426,6 +429,7 @@ try:
     before = cmd("show")["laid"].split(","); cmd("plan undo 1"); s = until(lambda s: s["plan"]["areas"][0]["state"] == "undone"); after = s["laid"].split(",")
     ok("undo of area 1 takes back only its own builds, built in between those of 3 and 4", not any(x.startswith("1:") for x in after) and [x for x in before if not x.startswith("1:")] == after, (len(before), len(after)))
     ok("and says which later neighbour may have joined its roads", "Area 2 was built later beside it" in s["messages"][-1]["text"], s["messages"][-1]["text"])
+    e, r = tool(g, "build_grid", None, id="free:1", replaces=["5:1"]); ok("outside a plan the agent's own ramp is not refused by the plan: the tool asks it to ask the player first", not e, r)
     cmd("plan undo 3"); s = until(lambda s: s["plan"]["areas"][2]["state"] == "undone"); ok("area 3 too", not any(x.startswith("3:") for x in s["laid"].split(",")) and any(x.startswith("4:") for x in s["laid"].split(",")), s["laid"][:80])
     cmd("plan end")
     # Stop during three running helpers
