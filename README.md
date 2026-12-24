@@ -133,7 +133,7 @@ When all areas have run, their outlines leave the map, except those that need yo
 
 ## Undo
 The agent can take back its own latest changes, newest first, up to 100 since the city was loaded. Ask it to.
-What you changed after the agent stays as you made it. When the agent's road was joined with another one, or its type was changed since, undo refuses and says so.
+What you changed after the agent stays as you made it. When one of the agent's roads was joined with another one, or its type was changed since, that road stays and undo says so; the rest of the same change is still taken back, and a road it replaced is then not built again on top.
 A removed district or line comes back with a new id, its name, policies and services. A line starts again with new vehicles and no waiting passengers.
 Demolished things, roads included, terrain and money do not come back, and refunds follow the game's rules. That is why the agent asks before it demolishes roads that were there before its work.
 **Backup** with its time, at the bottom of the chat window, loads the latest backup. After 30 idle minutes a new backup takes its place, and that one contains the agent's earlier work; the older ones are in the game's Load menu. Everything since the backup is lost, so it asks twice. Only you can press it.
