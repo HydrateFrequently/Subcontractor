@@ -6,7 +6,7 @@ static class N { static int bad; static void Ok(string n, bool c, object x=null)
  static float2 P(float x,float z) => new float2(x,z);
  static GameRules.Limits L() => new GameRules.Limits { slope=0.1f, width=16f, length=new Bounds1(16f,200f), bridge=80f, body=new Bounds1(-1f,5f), raised=new Bounds1(-3f,5f), lift=4f };
  static List<Design> Types(string joins,float angle=90f) { var r=new List<Design>(); foreach (float a in new[]{90f,angle}.Distinct()) r.AddRange(Made.For(joins,new Made.Spec{ hand=s_Hand, lanes=2, width=16f, gap=24f, crossLanes=joins.StartsWith("highway")?2:4, crossWidth=joins.StartsWith("highway")?16f:24f, crossGap=joins.StartsWith("highway")?24f:0f, angle=a, rise=10f })); return r; }
- static NetPlan.Net New(Fit.Land l,float2 lo,float2 hi) { var n=new NetPlan.Net{ land=l, road=new NetPlan.Road{ hand=s_Hand, lanes=2, limits=L() }, limits=(d,i)=>{ var x=L(); x.width=d.layout.pieces[i].width; return x; } }; float cell=50f; int w=(int)((hi.x-lo.x)/cell)+1,h=(int)((hi.y-lo.y)/cell)+1;
+ static NetPlan.Net New(Fit.Land l,float2 lo,float2 hi) { var n=new NetPlan.Net{ land=l, road=new NetPlan.Road{ hand=s_Hand, lanes=2, limits=L(), lastSlope=0.08f, lastFloor=150f }, limits=(d,i)=>{ var x=L(); x.width=d.layout.pieces[i].width; return x; } }; float cell=50f; int w=(int)((hi.x-lo.x)/cell)+1,h=(int)((hi.y-lo.y)/cell)+1;
   n.map=new RouteSearch.Map{ min=lo, cell=cell, w=w, h=h, ground=new float[w*h], water=new bool[w*h], blocked=new bool[w*h] }; for (int i=0;i<w*h;i++) { var p=lo+new float2(i%w,i/w)*cell; n.map.ground[i]=l.ground(p); n.map.water[i]=l.water(p)!=null; } return n; }
  static NetPlan.Node Add(NetPlan.Net n,string name,float2 at,string joins=null) { var x=new NetPlan.Node{ name=name, at=at, joins=joins }; n.nodes.Add(x); return x; }
  static Mouth Open(float2 at,float2 dir,float y) { var r=Layout.Right(dir)*12f; return new Mouth{ leave=new float3(at.x+r.x,y,at.y+r.y), enter=new float3(at.x-r.x,y,at.y-r.y), dir=dir, highway=true, pair=true, lanes=2, keyLeave=1, keyEnter=2 }; }
@@ -93,4 +93,12 @@ static class N { static int bad; static void Ok(string n, bool c, object x=null)
    m=NetPlan.Beside(new[]{L(500,-600,500,600)},old,80); Ok("a stretch that crosses it is not beside it",!m.ContainsKey("old")||m["old"]<50,m.Values.Sum());
    m=NetPlan.Beside(new[]{L(1000,0,2000,0),L(1000,20,2000,20)},old,80); Ok("one that goes on from its open end is not beside it",m.Values.Sum()<1,m.Values.Sum());
    m=NetPlan.Beside(new[]{L(0,200,1000,200)},old,80); Ok("200 m away is not beside it",m.Count==0); }
+  // A ridge between two places: the way over a pass beside it wins over a tunnel; with no pass, a short tunnel still works.
+  { Func<float2,float> ridgeH=q=>{ float across=math.max(0f,1f-math.abs(q.y-1500f)/250f); float pass=math.saturate(math.abs(q.x-700f)/250f); return 100f+60f*across*pass; };
+   var withPass=new Fit.Land{ ground=ridgeH, water=_=>null }; n=New(withPass,P(-1500,-500),P(2500,3500)); var ra=Add(n,"A",P(0,0)); var rb=Add(n,"B",P(0,3000)); n.links.Add(new List<object>{ra,rb}); Give(n); NetPlan.Run(n);
+   var st=n.stretches.FirstOrDefault(); float most=0f; if (st?.plan!=null) for (float x=0;x<st.plan.route.Length;x+=20f) { float2 _d; most=math.max(most,st.plan.route.At(x,out _d).x); }
+   Ok("a ridge with a pass 700 m aside: the way over the pass, not a tunnel", st?.plan!=null&&st.plan.tunnel==0f&&most>450f, st?.plan==null?st?.problem:$"tunnel {st.plan.tunnel:0} m, furthest aside {most:0} m");
+   Func<float2,float> narrow=q=>100f+math.max(0f,30f-math.abs(q.y-1500f)*0.3f);
+   n=New(new Fit.Land{ ground=narrow, water=_=>null },P(-1500,-500),P(1500,3500)); ra=Add(n,"A",P(0,0)); rb=Add(n,"B",P(0,3000)); n.links.Add(new List<object>{ra,rb}); Give(n); NetPlan.Run(n); st=n.stretches.FirstOrDefault();
+   Ok("a narrow ridge and no pass: built, through a short tunnel or over it", st?.plan!=null&&st.plan.deepest<=40.5f, st?.plan==null?st?.problem:$"tunnel {st.plan.tunnel:0} m, deepest {st.plan.deepest:0} m"); }
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad; } }

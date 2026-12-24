@@ -56,7 +56,7 @@ namespace CityMcp
         {
             public int lanes = 3;
             /// <summary>width: of one carriageway. gap: between the middles of the two. hand: 1 where traffic keeps right, -1 where it keeps left.</summary>
-            public float width = 16f, gap = 24f, above = 5f, below = -1f, hand = 1f, slope = 0.04f, steepest = Fit.kSteep, tall = Fit.kTall;
+            public float width = 16f, gap = 24f, above = 5f, below = -1f, hand = 1f, slope = 0.04f, steepest = Fit.kSteep, tall = Fit.kTall, deep = Fit.kTunnelDeep;
             /// <summary>The last resort without asking the player when nothing fits with the targets; 0: none.</summary>
             public float lastSlope, lastFloor;
             /// <summary>What the game refuses about this road type, or null when that is not known.</summary>
@@ -621,7 +621,7 @@ namespace CityMcp
 
         private static Fit.Ask Ask(Net net, Stretch s, Tip a, Tip b)
         {
-            var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, owner = s, compact = new List<Near>(),
+            var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, deep = net.road.deep, owner = s, compact = new List<Near>(),
                 pillar = net.road.limits?.pillar ?? 0f, side = net.road.gap / 2f, span = net.road.limits?.bridge ?? 0f, shortest = net.road.limits?.length.min ?? 0f, middle = net.road.limits?.middle ?? false, goalSlope = net.road.steepest, lastSlope = net.road.lastSlope, lastFloor = net.road.lastFloor };
             q.goalFloor = q.floor;
             q.points.AddRange(Via(s, a, b)); q.points.Add(b.at);
@@ -634,6 +634,9 @@ namespace CityMcp
         {
             float c = p.route.Length + 200f * p.gone.Count + math.max(0f, p.steepest - 0.03f) * 6000f + (p.sharp ? 200f : 0f) + p.route.off * 2f + math.max(0f, 600f - p.route.radius) * 0.4f;
             for (int i = 0; i + 1 < p.along.Length; i++) { float h = (p.y[i] - p.land[i] + p.y[i + 1] - p.land[i + 1]) / 2f; if (h > Fit.kBridge) c += (p.along[i + 1] - p.along[i]) * (1f + h / 20f); }
+            // A tunnel costs too, more the deeper it runs, and more than a bridge of the same size: otherwise a straight tunnel through a
+            // mountain looks as good as the way round it (R's test on 2026-12-24).
+            for (int i = 0; i + 1 < p.along.Length; i++) { float d = (p.land[i] - p.y[i] + p.land[i + 1] - p.y[i + 1]) / 2f; if (d > Fit.kDeep) c += (p.along[i + 1] - p.along[i]) * (1.5f + d / 15f); }
             return c;
         }
 
@@ -671,7 +674,7 @@ namespace CityMcp
             var direct = Fit.Try(land, ask, out miss);
             if (direct != null) { if (Fine(net, s, direct, real, a, b, ref wrong)) { best = direct; least = Cost(direct); } else why = wrong; } else why = miss.text;
             // The direct way is good enough when it is short, or when there is nothing to go round.
-            bool plain = best != null && (best.route.Length < 600f || best.highest < Fit.kBridge && best.gone.Count == 0 && best.steepest < 0.035f);
+            bool plain = best != null && (best.route.Length < 600f || best.highest < Fit.kBridge && best.deepest < Fit.kDeep && best.gone.Count == 0 && best.steepest < 0.035f);
             if (!plain && net.map != null && math.distance(a.at, b.at) > 400f)
             {
                 var q = new RouteSearch.Ask { from = a.at, to = b.at, dirFrom = a.dir, dirTo = b.dir == null ? (float2?)null : -b.dir.Value, radius = ask.floor, slope = ask.slope, compact = ask.compact };
@@ -916,6 +919,7 @@ namespace CityMcp
                 var p = s.plan; length += p.route.Length; houses += p.gone.Count;
                 var past = Fit.Past(p, "highway"); if (past != null) j["past_targets"] = new JArray(past);
                 j["length_m"] = Math.Round(p.route.Length); j["steepest_percent"] = Math.Round(p.steepest * 100f, 1); j["tightest_m"] = Math.Round(math.min(p.route.radius, 9999f));
+                if (p.tunnel > 0f) j["tunnel"] = new JObject { ["length_m"] = Math.Round(p.tunnel), ["deepest_m"] = Math.Round(p.deepest) };
                 var b = Bridges(net, s); if (b.Count > 0) j["bridges"] = new JArray(b.OrderByDescending(x => x.to - x.from).Take(4).Select(x => new JObject { ["over"] = x.over, ["length_m"] = Math.Round(x.to - x.from), ["height_m"] = Math.Round(x.high) }));
                 if (p.route.off > 100f) j["passes_your_points_within_m"] = Math.Round(p.route.off);
                 stretches.Add(j);

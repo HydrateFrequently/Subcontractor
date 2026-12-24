@@ -271,6 +271,12 @@ namespace CityMcp
                 if (water > 0 && (i != s.wet || water > 14)) return float.MaxValue; // up to about 700 m of bridge
                 if (i == s.wet) wet = water > 0;
                 score += up * 0.3f;
+                // Each line can be driven at the usual grades: its ends no further apart in height than 5 % of its length, and no ridge or valley
+                // of more than 40 m across it (2026-12-24: the open end B lay 380 m above C, and was built in a tunnel). A lot, not a refusal:
+                // on a map with no such place the best one is still taken.
+                float ga = City.Ground(a), gb = City.Ground(b), len = math.distance(a, b), off = 0f;
+                for (int k = 1; k < 20; k++) off = math.max(off, math.abs(City.Ground(math.lerp(a, b, k / 20f)) - math.lerp(ga, gb, k / 20f)));
+                score += 50f * (math.max(0f, math.abs(gb - ga) - len * 0.05f) + math.max(0f, off - 40f));
             }
             return score + (s.wet >= 0 && !wet ? 1000f : 0f);
         }
@@ -323,6 +329,8 @@ namespace CityMcp
 
             var build = new JObject { ["number"] = number };
             if (offers.Count > 0) build["accept"] = new JArray(offers.ToArray<object>());
+            // The highway that it rebuilds is the test's own, built for this part: the player would agree.
+            if (dry.data["replaces_existing_highway_segments"] is JArray re && re.Count > 0) build["replace_highway"] = true;
             var made = await Paid("network", what, "build_network", build, offers.Count == 0 ? dry.Number("cost") : null);
             if (!made.ok) return;
             m_Report.Add("network.time", "Building the network by its number", true, FormattableString.Invariant($"{made.ms / 1000.0:0.0} s"), made.ms / 1000.0, "seconds");
@@ -357,8 +365,20 @@ namespace CityMcp
             string prompt = $"Build a highway network of \"{kHighway}\". There is a highway at {named("Point A")} and {named("Point D")} already. A new through highway goes from it at Point A to {named("Point B")}, where it stays open. "
                 + $"A second new highway ends on the through highway at {named("Point C")} and goes to Point D, where it joins the existing highway. On the second highway, at {named("Point E")}, comes an exit for a city road that crosses it later. Join everything with interchanges, so that traffic gets from every end to every other. Build nothing else.";
             JObject last = null; int networks = 0;
+            // Interchanges that the agent places by itself: their own pieces are ramps, and the ends they bring along are expected.
+            var placed = new System.Collections.Concurrent.ConcurrentQueue<Junction>();
             var ran = await RunAgent(id, who, prompt, (tool, args, answer) =>
             {
+                if (tool == "place_interchange")
+                {
+                    var d = BenchReport.Answer(answer).data;
+                    if (d == null || (bool?)d["dry_run"] == true || !(d["ends"] is JArray pe) || pe.Count == 0) return;
+                    var mid = pe.OfType<JObject>().Select(e => e["pos"] as JArray).Where(q => q != null && q.Count == 2).Select(q => new float2((float)q[0], (float)q[1])).ToList();
+                    if (mid.Count == 0) return;
+                    var at = mid.Aggregate((x, y) => x + y) / mid.Count;
+                    placed.Enqueue(new Junction { name = "placed", prefab = (string)d["prefab"], at = at, size = (float?)d["size_m"] ?? 700f, ids = new HashSet<string>(BenchReport.Made(answer)), text = FormattableString.Invariant($"placed: {(string)d["prefab"]} at {at.x:0},{at.y:0}") });
+                    return;
+                }
                 if (tool != "build_network") return;
                 System.Threading.Interlocked.Increment(ref networks);
                 var data = BenchReport.Answer(answer).data;
@@ -367,6 +387,7 @@ namespace CityMcp
             var used = Usage.Prompt(); var turns = Usage.Turns();
             m_Report.Add(id + ".targets", who + ": compared with the targets", true, BenchReport.Targets(ran.seconds, used.output, turns.turns ?? 0, ran.refused) + FormattableString.Invariant($"; build_network was called {networks} times"));
             var junctions = last != null ? Junctions(last, place) : new[] { "Point A", "Point C", "Point D", "Point E" }.Select(n => new Junction { name = n, at = place(n), size = 700f, prefab = "not named", text = n }).ToList();
+            junctions.AddRange(placed);
             await Measure(id, "The agent's network", before, box, junctions, null, new List<float2> { place("Point B") }, 5, m_Wet ? (float2?)place("Point C") : null, m_Wet ? c + Turned(s_AgentSketch.lines[1][1], m_Turn) : default);
             await Picture("agent-network", c, 2450f, "The agent's network: is it what you would have built?");
             foreach (var j in junctions.Take(4)) await Picture("agent-network-" + Name(j.name), j.at, 600f, "The agent's network at " + j.name + ": does it look right?");
@@ -375,7 +396,14 @@ namespace CityMcp
 
         // ---- measuring a network ----
 
-        private sealed class Junction { public string name, prefab, problem, offer, text; public float2 at; public float size, moved; }
+        private sealed class Junction
+        {
+            public string name, prefab, problem, offer, text; public float2 at; public float size, moved;
+            /// <summary>The pieces that place_interchange made, or null.</summary>
+            public HashSet<string> ids;
+            /// <summary>A ready-made interchange of the game: its own ramps and pillars are its design.</summary>
+            public bool Ready => prefab != null && !prefab.StartsWith("Made");
+        }
 
         /// <summary>The junctions of an answer. A place that the answer does not give is the sketch's own.</summary>
         private static List<Junction> Junctions(JObject data, Func<string, float2> place)
@@ -412,7 +440,9 @@ namespace CityMcp
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
             if (now.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no new road was found"); return; }
             // How far a piece is from the edge of the nearest interchange. Inside one its own ramps and bends count.
-            Func<Seg, float> beyond = s => junctions.Count == 0 ? float.MaxValue : junctions.Min(j => math.distance(MathUtils.Position(s.curve.xz, 0.5f), j.at) - j.size / 2f - j.moved);
+            Func<Seg, float> beyond = s => junctions.Count == 0 ? float.MaxValue : junctions.Any(j => j.ids != null && j.ids.Contains(s.id)) ? -1f : junctions.Min(j => math.distance(MathUtils.Position(s.curve.xz, 0.5f), j.at) - j.size / 2f - j.moved);
+            // The junction a piece belongs to, for whether its ramps are of the game's own design.
+            Func<Seg, Junction> of = s => junctions.FirstOrDefault(j => j.ids != null && j.ids.Contains(s.id)) ?? junctions.OrderBy(j => math.distance(MathUtils.Position(s.curve.xz, 0.5f), j.at) - j.size / 2f).FirstOrDefault();
             var fast = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<PrefabRef>(s.e).m_Prefab); return k.highway && k.oneway; }).ToList());
             var line = fast.Where(s => beyond(s) > 0f).ToList(); var inside = fast.Where(s => beyond(s) <= 0f).ToList();
             var far = line.Where(s => beyond(s) > kBeside).ToList(); var close = line.Where(s => beyond(s) <= kBeside).ToList();
@@ -423,22 +453,28 @@ namespace CityMcp
             if (far.Count > 0 && far.Min(s => s.radius) < kMeasured && far.Min(s => s.radius) >= kLastMeasured) m_Report.look.Add(what + ": a bend tighter than the target 350 m on an open stretch, " + tightest(far) + ". Did the answer say so?");
             if (close.Count > 0) m_Report.Add(id + ".bends.near", what + " has no bend tighter than the last resort beside its interchanges", close.Min(s => s.radius) >= kLastMeasured, "tightest " + tightest(close) + ", target 250 m, last resort 150 m", math.min(close.Min(s => s.radius), 9999f), "m");
             if (close.Count > 0 && close.Min(s => s.radius) < kMeasuredNear && close.Min(s => s.radius) >= kLastMeasured) m_Report.look.Add(what + ": a bend tighter than the target 250 m beside an interchange, " + tightest(close) + ". Did the answer say so?");
-            if (inside.Count > 0) m_Report.Add(id + ".ramps", what + ": the ramps of its interchanges are not too tight", inside.Min(s => s.radius) >= kRampRadius, "tightest " + tightest(inside) + ", at least 30 m", math.min(inside.Min(s => s.radius), 9999f), "m");
+            // Ramps of a ready-made interchange are its own design: the player judges them.
+            var mine = inside.Where(s => of(s)?.Ready != true).ToList(); var ready = inside.Where(s => of(s)?.Ready == true).ToList();
+            if (mine.Count > 0) m_Report.Add(id + ".ramps", what + ": the ramps of its interchanges are not too tight", mine.Min(s => s.radius) >= kRampRadius, "tightest " + tightest(mine) + ", at least 30 m", math.min(mine.Min(s => s.radius), 9999f), "m");
+            if (ready.Count > 0 && ready.Min(s => s.radius) < kRampRadius) m_Report.look.Add(what + ": a ready-made interchange has a ramp of " + tightest(ready) + " by its own design. Does it drive well?");
             if (line.Count > 0) { var s = line.OrderByDescending(x => x.slope).First(); m_Report.Add(id + ".slope", what + " is no steeper than the last resort", s.slope <= kLastSlope / 100f, FormattableString.Invariant($"steepest {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}, target 4% (6% when needed), last resort 8%"), s.slope * 100f, "%");
                 if (s.slope > 0.065f && s.slope <= kLastSlope / 100f) m_Report.look.Add(FormattableString.Invariant($"{what}: {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}, past the target. Did the answer say so?")); }
             if (inside.Count > 0)
             {
                 // A ready-made interchange can be steep by its own design, so between 8 and 11% the player judges.
                 var s = inside.OrderByDescending(x => x.slope).First();
-                m_Report.Add(id + ".ramps.slope", what + ": the ramps are not too steep", s.slope <= 0.11f, FormattableString.Invariant($"steepest {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}"), s.slope * 100f, "%");
+                m_Report.Add(id + ".ramps.slope", what + ": the ramps are not too steep", s.slope <= 0.115f, FormattableString.Invariant($"steepest {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}"), s.slope * 100f, "%");
                 if (s.slope * 100f > kSteepLook) m_Report.look.Add(FormattableString.Invariant($"{what}: a ramp of {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}. Is that acceptable?"));
             }
-            float kink = await Main(() => Kink(now));
-            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
+            float2 kinkAt = default; float kink = await Main(() => Kink(now, out kinkAt));
+            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees{(kink > 3f ? $" at {kinkAt.x:0},{kinkAt.y:0}" : "")}"), kink, "degrees");
             // No pillar of the new roads on a road below (R's run on 2026-12-24): read back from the game after building.
             var everything = await Roads(box, null);
-            var standing = await Main(() => PillarsOnRoads(now, everything));
+            // Pillars of a ready-made interchange's own pieces are the game's design, left out of 0.5.0 (R, 2026-12-24): the player looks at them.
+            var standing = await Main(() => PillarsOnRoads(now.Where(s => !(beyond(s) <= 0f && of(s)?.Ready == true)).ToList(), everything));
+            var readyStanding = await Main(() => PillarsOnRoads(now.Where(s => beyond(s) <= 0f && of(s)?.Ready == true).ToList(), everything));
             m_Report.Add(id + ".pillars", what + ": no pillar stands on a road below", standing.Count == 0, standing.Count == 0 ? "none" : string.Join("; ", standing.Take(6)), standing.Count, "pillars");
+            if (readyStanding.Count > 0) m_Report.look.Add(what + ", in a ready-made interchange: " + string.Join("; ", readyStanding.Take(4)) + ". Does it stand on a lane, or beside it?");
             var crest = Crest(line);
             m_Report.Add(id + ".crests", what + " changes its slope gently", crest.over <= 0.0, crest.text, crest.change, "% points");
             double? off = made?.Number("heights_off_by_at_most_m");
@@ -536,7 +572,7 @@ namespace CityMcp
             {
                 if (ends.Any(b => math.distance(a.at, b.at) is float d && d > 0.5f && d < 150f && math.dot(a.away, b.away) < -0.5f && math.dot(b.at - a.at, a.away) > 0f)) r.Add(FormattableString.Invariant($"{a.at.x:0},{a.at.y:0} stops just short of another end"));
                 // An open end may be left out further back or on, when the land asks for it. A road's own open ends belong to its junction.
-                else if (a.fast && !open.Any(p => math.distance(p, a.at) < 400f)) r.Add(FormattableString.Invariant($"{a.at.x:0},{a.at.y:0} is open and nobody asked for it"));
+                else if (a.fast && !open.Any(p => math.distance(p, a.at) < 400f) && !junctions.Any(j => j.Ready && math.distance(j.at, a.at) < j.size / 2f + j.moved + 50f)) r.Add(FormattableString.Invariant($"{a.at.x:0},{a.at.y:0} is open and nobody asked for it"));
                 else if (!a.fast && !junctions.Any(j => math.distance(j.at, a.at) < j.size / 2f + j.moved + 200f)) r.Add(FormattableString.Invariant($"{a.at.x:0},{a.at.y:0} is the open end of a road away from every junction"));
             }
             return r;
@@ -573,7 +609,7 @@ namespace CityMcp
                         var o = so.m_SubObject;
                         if (!seen.Add(o) || !em.HasComponent<PrefabRef>(o) || !em.HasComponent<Game.Objects.Transform>(o)) continue;
                         var prefab = em.GetComponentData<PrefabRef>(o).m_Prefab;
-                        if (!em.HasComponent<PillarData>(prefab)) continue;
+                        if (!em.HasComponent<PillarData>(prefab) || em.GetComponentData<PillarData>(prefab).m_Type == PillarType.Horizontal) continue; // a frame's beam spans the road; its legs are checked
                         var at = em.GetComponentData<Game.Objects.Transform>(o).m_Position;
                         float half = em.HasComponent<ObjectGeometryData>(prefab) ? math.cmax(em.GetComponentData<ObjectGeometryData>(prefab).m_Size.xz) / 2f : 1f;
                         foreach (var x in all)

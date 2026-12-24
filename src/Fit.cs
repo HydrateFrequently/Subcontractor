@@ -43,6 +43,8 @@ namespace CityMcp
             public float floor, slope, reach, above, below;
             /// <summary>The highest that a bridge may stand above the ground or the water.</summary>
             public float tall = kTall;
+            /// <summary>The deepest that a tunnel may run under the ground.</summary>
+            public float deep = kTunnelDeep;
             /// <summary>
             /// Pillars: half the width of the road type's pillar, 0 when it is not known (then the nodes are not placed for pillars). side:
             /// metres from the middle to each carriageway, 0 for one. span: the longest piece of a bridge. shortest: the shortest piece.
@@ -84,6 +86,8 @@ namespace CityMcp
             public Layout.Route route;
             public float[] along, y, land;
             public float steepest, highest, deepest;
+            /// <summary>Metres of it in a tunnel (more than kDeep under the ground).</summary>
+            public float tunnel;
             /// <summary>Near a fixed end the grade changes faster than looks good, because nothing else reaches the height of the end.</summary>
             public bool sharp;
             /// <summary>There was no way to keep it nearly level at the places of later interchanges.</summary>
@@ -101,6 +105,12 @@ namespace CityMcp
 
         /// <summary>Not deeper than this into the ground: at three times 4 m the game makes a tunnel of a road, and nobody asked for one.</summary>
         public const float kDeep = 11f;
+        /// <summary>
+        /// A tunnel: at most this deep under the ground and this long, unless the player asks for more (max_depth_m). From a fixed end the
+        /// road may run deeper than kDeep to reach the end's height, but not without limit: R's test on 2026-12-24 built an open end 380 m
+        /// under a mountain. An open end is at most kOpen under the ground.
+        /// </summary>
+        public const float kTunnelDeep = 40f, kTunnelLong = 1500f, kOpen = 10f;
         /// <summary>From 8 m above the ground on the game makes a bridge; a little more for safety.</summary>
         public const float kBridge = 8.2f;
 
@@ -214,8 +224,12 @@ namespace CityMcp
                 float down = mean[i] - kDeep;
                 if (a.ya != null) down = math.min(down, a.ya.Value + a.slope * (along[i] - 150f) - 1f);
                 if (a.yb != null) down = math.min(down, a.yb.Value + a.slope * (route.Length - along[i] - 150f) - 1f);
-                low[i] = math.max(low[i], down);
+                low[i] = math.max(low[i], math.max(down, mean[i] - a.deep));
             }
+            // A free end does not stay under the ground: at most kOpen below it (a free end high over a valley is a bridge, as before).
+            float2 q0 = route.At(0f, out float2 d0), q1 = route.At(route.Length, out float2 d1);
+            if (a.ya == null && land.water(q0) == null) { float g = land.ground(q0); low[0] = math.max(low[0], g - kOpen); }
+            if (a.yb == null && land.water(q1) == null) { float g = land.ground(q1); low[n] = math.max(low[n], g - kOpen); }
             var steep = new float[n]; for (int i = 0; i < n; i++) steep[i] = a.slope;
             // Sight lines go with the square of the speed, and so do bends: a ramp with tight bends may also change its grade faster.
             float change = Profile.kChange * math.clamp(350f / math.max(a.floor, 1f), 1f, 4f);
@@ -254,6 +268,10 @@ namespace CityMcp
                     {
                         var p = route.At(along[first], out float2 _);
                         miss = No("steep", p, by, $"Too steep: at {p.x:0},{p.y:0} the road is {by:0.0} m from the height it needs, at {a.slope * 100f:0.0}% at most and without a kink in its slope.");
+                        // One end far higher than the other: say how much road the climb takes, so that a longer way can be given.
+                        float h0 = a.ya ?? land.ground(q0), h1 = a.yb ?? land.ground(q1), rise = math.abs(h1 - h0), least = rise / math.max(a.slope, 0.001f);
+                        if (least > route.Length * 0.9f)
+                            miss.text = $"The end at {(h1 > h0 ? "the last point" : "the first point")} is {rise:0} m higher: at {a.slope * 100f:0.#}% that takes at least {least / 1000f:0.0} km of road, this way is {route.Length / 1000f:0.0} km. Give points for a longer way that winds up the slope, or an end lower down.";
                         return null;
                     }
                     int top = 0; for (int i = 1; i <= n; i++) if (high1[i] - tall[i] > high1[top] - tall[top]) top = i;
@@ -266,6 +284,13 @@ namespace CityMcp
             if (crossed != null && crossed.Count > 0) plan.spans = Pillars.Told(route, along, crossed);
             for (int i = 0; i < n; i++) plan.steepest = math.max(plan.steepest, math.abs(y[i + 1] - y[i]) / (along[i + 1] - along[i]));
             for (int i = 0; i <= n; i++) { plan.highest = math.max(plan.highest, y[i] - mean[i]); plan.deepest = math.max(plan.deepest, mean[i] - y[i]); }
+            plan.tunnel = Tunnel(plan, land);
+            if (plan.tunnel > kTunnelLong * math.max(1f, a.deep / kTunnelDeep))
+            {
+                var deepAt = route.At(along[Enumerable.Range(0, n + 1).OrderByDescending(i => mean[i] - y[i]).First()], out float2 _);
+                miss = No("tunnel", deepAt, plan.tunnel - kTunnelLong, $"It would run {plan.tunnel:0} m in a tunnel, up to {plan.deepest:0} m under the ground at {deepAt.x:0},{deepAt.y:0}; tunnels stay under {kTunnelLong:0} m and {kTunnelDeep:0} m deep (max_depth_m, if the player wants more). Choose another end or a way round the hill.");
+                return null;
+            }
 
             // What it crosses, and the buildings in its way.
             var met = new Dictionary<Road, Crossing>();
@@ -570,6 +595,14 @@ namespace CityMcp
                         var x = make(); x.points = way; x.exact = true; x.cost = cost + 30f; x.change = with + ", laid exactly between the two ends"; r.Add(x);
                     }
             }
+        }
+
+        /// <summary>Metres of the plan that run more than kDeep under the ground, sampled every 10 m.</summary>
+        public static float Tunnel(Plan p, Land land)
+        {
+            float r = 0f;
+            for (float x = 5f; x < p.route.Length; x += 10f) { var q = p.route.At(x, out float2 _); if (land.ground(q) - p.At(x) > kDeep) r += 10f; }
+            return r;
         }
 
         /// <summary>Where the plan goes past its targets and by how much, in one short line each; null when it keeps to them.</summary>

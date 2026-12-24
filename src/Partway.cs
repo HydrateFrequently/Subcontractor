@@ -88,6 +88,8 @@ namespace CityMcp
         public sealed class Joint
         {
             public List<Piece> pieces = new List<Piece>();
+            /// <summary>Where the highway changes from road to bridge or cutting near the joint (Cut), or null: such places are tried last.</summary>
+            public string cut;
             /// <summary>Where the ramp goes on by itself, and the direction of its traffic there.</summary>
             public float3 at;
             public float2 dir;

@@ -332,7 +332,7 @@ namespace CityMcp
             float askedBend = bend == kMeasured ? kRadius : bend, askedSlope = steep - 0.5f; // what was asked; a little more may be measured
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
             float radius = s.Min(x => x.radius), slope = s.Max(x => x.slope) * 100f;
-            float kink = await Main(() => Kink(s));
+            float2 kinkAt = default; float kink = await Main(() => Kink(s, out kinkAt));
             // Past the target is for the player to judge; it fails only past the last resort that the mod may use by itself (R, 2026-12-24).
             bool highway = bend == kMeasured;
             float lastBend = highway ? kLastMeasured : bend, lastSlope = highway ? kLastSlope : steep;
@@ -350,7 +350,7 @@ namespace CityMcp
                 m_Report.Add(id + ".slope", what + " is no steeper than its type's own design", slope <= allowed, FormattableString.Invariant($"steepest measured {slope:0.0}%, the type's own design {own.Value:0.0}%"), slope, "%");
                 if (slope > kSteepLook) m_Report.look.Add(FormattableString.Invariant($"{what}: steepest {slope:0.0}%, more than {kSteepLook:0}% (its type's own design {own.Value:0.0}%). Is that acceptable?"));
             }
-            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees"), kink, "degrees");
+            m_Report.Add(id + ".joints", what + " has no kinks where its pieces meet", kink <= 3f, FormattableString.Invariant($"largest turn at a joint {kink:0.0} degrees{(kink > 3f ? $" at {kinkAt.x:0},{kinkAt.y:0}" : "")}"), kink, "degrees");
             var lo = s.Aggregate(new float2(float.MaxValue), (m, x) => math.min(m, math.min(x.a.xz, x.b.xz))) - 50f; var hi = s.Aggregate(new float2(float.MinValue), (m, x) => math.max(m, math.max(x.a.xz, x.b.xz))) + 50f;
             var everything = await Roads(new Bounds2(lo, hi), null);
             var standing = await Main(() => PillarsOnRoads(s, everything));
@@ -476,10 +476,15 @@ namespace CityMcp
         /// </summary>
         private async Task<float2> Site(float2 half, Func<float2, Bounds2[]> flat = null)
         {
-            const float kReach = 5400f, kStep = 300f, kFlat = 25f;
-            var all = new List<float2>();
-            for (float x = -kReach; x <= kReach; x += kStep) for (float z = -kReach; z <= kReach; z += kStep) all.Add(new float2(x, z));
+            const float kReach = 5400f, kWhole = 6900f, kStep = 300f, kFlat = 25f;
             float2 best = default; float least = float.MaxValue;
+            // First near the middle with the flat lines asked for; when nothing is found there (the mountain map of 2026-12-24), the whole map,
+            // flat or not: where a part stands is not what it tests.
+            for (int pass = 0; pass < 2 && least == float.MaxValue; pass++)
+            {
+            float reach = pass == 0 ? kReach : kWhole; if (pass == 1) flat = null;
+            var all = new List<float2>();
+            for (float x = -reach; x <= reach; x += kStep) for (float z = -reach; z <= reach; z += kStep) all.Add(new float2(x, z));
             foreach (var c in all.OrderBy(q => math.lengthsq(q)).ThenBy(q => q.x).ThenBy(q => q.y))
             {
                 var box = Around(c, half.x + 100f, half.y + 100f);
@@ -488,6 +493,7 @@ namespace CityMcp
                 if (flat != null && range < float.MaxValue && await Main(() => Range(box)) == float.MaxValue) continue; // still dry everywhere
                 if (range < least) { least = range; best = c; }
                 if (least <= kFlat) break;
+            }
             }
             if (least == float.MaxValue) throw new ToolError("no empty and dry place was found on the map");
             m_Used.Add(Around(best, half.x + 100f, half.y + 100f));
@@ -532,13 +538,15 @@ namespace CityMcp
         }
 
         /// <summary>The largest turn, in degrees, where two of these pieces meet.</summary>
-        private static float Kink(List<Seg> s)
+        private static float Kink(List<Seg> s, out float2 at)
         {
-            float worst = 0f;
-            foreach (var n in s.SelectMany(x => new[] { (node: x.from, away: Layout.Tangent(x.curve, 0f)), (node: x.to, away: -Layout.Tangent(x.curve, 1f)) }).GroupBy(x => x.node))
+            float worst = 0f; at = default;
+            foreach (var n in s.SelectMany(x => new[] { (node: x.from, away: Layout.Tangent(x.curve, 0f), p: x.curve.a.xz), (node: x.to, away: -Layout.Tangent(x.curve, 1f), p: x.curve.d.xz) }).GroupBy(x => x.node))
             {
                 var two = n.ToList();
-                if (two.Count == 2) worst = math.max(worst, math.degrees(math.acos(math.clamp(-math.dot(math.normalizesafe(two[0].away), math.normalizesafe(two[1].away)), -1f, 1f))));
+                if (two.Count != 2) continue;
+                float k = math.degrees(math.acos(math.clamp(-math.dot(math.normalizesafe(two[0].away), math.normalizesafe(two[1].away)), -1f, 1f)));
+                if (k > worst) { worst = k; at = two[0].p; }
             }
             return worst;
         }

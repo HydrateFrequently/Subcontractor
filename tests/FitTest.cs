@@ -2,7 +2,7 @@ using System; using System.Collections.Generic; using System.Linq; using Unity.M
 // The road calculator: whether a road fits between two places, and the one solution when it does not.
 static class F { static int bad; static void Ok(string n, bool c, object x=null) { Console.WriteLine((c?"ok   ":"FAIL ")+n+" "+x); if(!c) bad++; }
  static Fit.Land Flat(float h=100f) => new Fit.Land { ground=_=>h, water=_=>null };
- static Fit.Ask Q(float2 a,float2 da,float ya,float2 b,float2 db,float yb,float slope=0.04f) => new Fit.Ask { points=new List<float2>{a,b}, first=da, last=db, ya=ya, yb=yb, slope=slope, floor=350f, reach=16f, above=5f, below=-1f };
+ static Fit.Ask Q(float2 a,float2 da,float ya,float2 b,float2 db,float? yb,float slope=0.04f) => new Fit.Ask { points=new List<float2>{a,b}, first=da, last=db, ya=ya, yb=yb, slope=slope, floor=350f, reach=16f, above=5f, below=-1f };
  static Fit.Road R(float3 a,float3 b,float w=20f) => new Fit.Road { curve=new Bezier4x3(a,math.lerp(a,b,1/3f),math.lerp(a,b,2/3f),b), body=new Bounds1(-1f,5f), width=w, name="road", id="1:1" };
  static Fit.Plan Solve(Fit.Land l,Fit.Ask a,bool ma,bool mb,out int tries) { tries=0; foreach (var o in Fit.Others(l,a,Fit.kSteep,ma,mb)) { tries++; Fit.Miss m; var p=Fit.Try(l,o,out m); if (p!=null) return p; } return null; }
  static bool Sound(Fit.Plan p) { for (int i=0;i+1<p.along.Length;i++) if (Math.Abs(p.y[i+1]-p.y[i])/(p.along[i+1]-p.along[i])>p.ask.slope+0.001f) return false; return p.route.radius>=p.ask.floor && p.crossings.All(c=>c.spare>=0.5f); }
@@ -79,4 +79,15 @@ static class F { static int bad; static void Ok(string n, bool c, object x=null)
   // (On empty land a loop round keeps to the target and comes first; here only the steps past it are looked at.)
   p=Fit.Try(l,a,out m); Fit.Plan pb=null; foreach (var o in Fit.Others(l,a,Fit.kSteep,false,false).Where(o=>o.floor<135f)) { pb=Fit.Try(l,o,out Fit.Miss _); if (pb!=null) break; } past=pb==null?null:Fit.Past(pb,"ramp");
   Ok("a step past the bend target: found at 50 m or more, and told", pb!=null&&pb.route.radius>=49f&&past!=null&&past.Any(x=>x.Contains("bend")), past==null?(pb==null?m?.text:"radius "+pb.route.radius):string.Join("; ",past));
+  // Tunnels (R's test on 2026-12-24: an open end 380 m under a mountain).
+  Func<float2,float> ridge=q=>100f+math.max(0f,30f-math.abs(q.y-750f)*0.3f); // 30 m high, 200 m wide, across the line
+  l=new Fit.Land{ground=ridge,water=_=>null}; a=Q(new float2(0,0),N,100,new float2(0,1500),N,100,0.04f); p=Fit.Try(l,a,out m);
+  Ok("a narrow ridge: a short tunnel still works", p!=null&&p.tunnel>0f&&p.tunnel<300f&&p.deepest<=40.5f, p==null?m?.text:$"{p.tunnel:0} m, {p.deepest:0} m deep");
+  Func<float2,float> mountain=q=>100f+math.max(0f,math.min(500f,(q.y-300f)*0.4f));
+  l=new Fit.Land{ground=mountain,water=_=>null}; a=Q(new float2(0,0),N,100,new float2(0,2500),N,null,0.08f); a.yb=null; p=Fit.Try(l,a,out m);
+  Ok("an open end high on a mountain: not built under it", p==null||p.y[p.y.Length-1]>=mountain(new float2(0,2500))-3.1f, p==null?m?.text:$"end {p.y[p.y.Length-1]:0}, ground {mountain(new float2(0,2500)):0}");
+  Ok("  and the refusal says how much road the climb takes", p!=null||m.text.Contains("higher")&&m.text.Contains("km of road"), m?.text);
+  Func<float2,float> massif=q=>100f+math.max(0f,200f-math.abs(q.y-1500f)*0.25f);
+  l=new Fit.Land{ground=massif,water=_=>null}; a=Q(new float2(0,0),N,100,new float2(0,3000),N,100,0.04f); p=Fit.Try(l,a,out m);
+  Ok("under a massif deeper than 40 m: refused, not dug", p==null||p.deepest<=40.5f, p==null?m?.text:$"{p.deepest:0} m deep");
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad==0?0:1; } }

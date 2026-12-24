@@ -152,7 +152,8 @@ namespace CityMcp
             // Where ramp and highway are one surface, the game must not cut the highway for its height above the ground.
             var limits = GameLimits.Of(prefab);
             string split = Partway.Cut(strip, s - cut, s - cut + (leaves ? 1f : -1f) * Partway.kBeside, kind.width, limits.lift, City.Ground);
-            if (split != null) { side.joint.why = split; return side; }
+            // Only an order: the game built such a ramp 20 m from where this check would refuse it (R's test on 2026-12-24).
+            side.joint.cut = split;
             side.wide = wide?.name;
             var first = EM.GetComponentData<Edge>(use[0]).m_Start; var last = EM.GetComponentData<Edge>(use[use.Count - 1]).m_End;
             foreach (var p in side.joint.pieces)
@@ -249,6 +250,7 @@ namespace CityMcp
             j.ask = new Fit.Ask
             {
                 tall = Fmt.In(a, "max_height_m", 10f, 300f, Fit.kTall),
+                deep = Fmt.In(a, "max_depth_m", 11f, 300f, Fit.kTunnelDeep),
                 points = points, first = dirA, last = dirB, slope = slope, reach = j.gap / 2f + kind.width / 2f, above = kind.above, below = kind.below,
                 pillar = GameLimits.Of(kind.entity).pillar, side = j.single ? 0f : j.gap / 2f, span = GameLimits.Of(kind.entity).bridge, shortest = GameLimits.Of(kind.entity).length.min, middle = GameLimits.Of(kind.entity).middle,
                 floor = Fmt.In(a, "min_radius", 30f, 2000f, j.single ? 135f : kFloor),
@@ -363,6 +365,7 @@ namespace CityMcp
             // A ramp partway: first the same ramp a bit further along the highway.
             int sent = 0; var clock = System.Diagnostics.Stopwatch.StartNew();
             if (j.Sides.Any())
+                for (int pass = 0; pass < 2; pass++)
                 foreach (float by in Partway.Shifts)
                     foreach (bool from in new[] { true, false })
                     {
@@ -370,6 +373,8 @@ namespace CityMcp
                         var moved = await MainThreadSystem.City(() =>
                         {
                             Job o; try { o = Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; }
+                            // First the places where the highway stays at one kind of height, then the others.
+                            if (o.Sides.Any(x => x.joint.cut != null) != (pass == 1)) return null;
                             var p = Fit.Try(o.land, o.ask, out Fit.Miss _);
                             if (p == null) return null;
                             p.ask.change = $"the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}";
@@ -460,7 +465,7 @@ namespace CityMcp
         private static object Short(Kept k, Fit.Plan p, BuildResult said) => new
         {
             number = k?.n, change = p.ask.change, compact_bend = Compact(k?.job, p), cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
-            highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
+            highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest), tunnel_m = p.tunnel > 0f ? Math.Round(p.tunnel) : (double?)null,
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
             past_targets = Fit.Past(p, k?.job != null && k.job.single ? "ramp" : "highway"),
             zoned_buildings_demolished = Zoned(p, said) == 0 ? (int?)null : Zoned(p, said),
@@ -614,7 +619,7 @@ namespace CityMcp
                 heights_off_by_at_most_m = off == null ? (double?)null : Math.Round(off.Value, 2),
                 r.ok, dry_run = dry ? true : (bool?)null, r.cost, length_m = Math.Round(plan.route.Length), steepest_percent = Math.Round(plan.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(plan.route.radius, 9999f)),
                 tight_bend = !kept.job.single && plan.route.radius < kFloor && plan.ask.floor < kFloor ? $"tighter than {kFloor:0} m, as asked" : null, compact_bend = Compact(kept.job, plan),
-                highest_above_ground_m = Math.Round(plan.highest), deepest_below_ground_m = Math.Round(plan.deepest), r.ends, r.errors, r.warnings
+                highest_above_ground_m = Math.Round(plan.highest), deepest_below_ground_m = Math.Round(plan.deepest), tunnel_m = plan.tunnel > 0f ? Math.Round(plan.tunnel) : (double?)null, r.ends, r.errors, r.warnings
             };
         }
     }
