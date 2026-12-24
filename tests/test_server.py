@@ -380,7 +380,7 @@ try:
     tool(g, "change", n="mark", parts=1); g.event("delta", "Built. Shall I add trees?"); g.event("done"); ok("and go when something was built, also when it ends with a question", P() == "", P())
     cmd("send at Point A 1, 2"); g.call("/chat/next"); cmd("send then Point B 3, 4"); cmd("draft Point C 5, 6"); cmd("clearmarks"); s = cmd("show"); ok("Clear markers clears all of them and leaves the waiting prompt", s["marks"] == "" and [q["text"] for q in s["queue"]] == ["then Point B 3, 4"], s["marks"])
     g.event("done"); until(lambda s: not s["queue"]); g.call("/chat/next"); ok("and they do not come back when that prompt starts", P() == "", P()); g.event("done")
-    cmd("send at Point B 3, 4"); g.call("/chat/next"); ok("a new prompt is marked again", P() == "Point B 3,4*", P()); g.event("done")
+    cmd("send at Point B 3, 4"); g.call("/chat/next"); ok("a new prompt is marked again", P() == "Point B 3,4*", P()); g.event("done"); ok("and its marker goes when it is finished", P() == "", P())
     cmd("send plan around Point A 1, 2"); g.call("/chat/next"); tool(g, "propose_plan", summary="m", areas=[{"outline": sq(0, 0), "purpose": "homes", "brief": "a grid"}]); g.event("done"); ok("with a plan they stay after the prompt", P() == "Point A 1,2*", P())
     cmd("plan end"); ok("until the plan ends", P() == "", P())
     # ---- several helpers at once: a stand-in for the app's Claude Code, three helpers whose calls come in between each other
