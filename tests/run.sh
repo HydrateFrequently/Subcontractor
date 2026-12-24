@@ -7,7 +7,7 @@ cp "$game"/{Newtonsoft.Json,Unity.Mathematics,Unity.Entities,Unity.Collections,U
 s="$here/src"; t="$here/tests"; build() { mcs -langversion:latest -unsafe -nowarn:0649,1701,1702 "$@" || echo "FAIL compile $*"; }
 build -out:stub.exe -r:Newtonsoft.Json.dll -r:System.Numerics.dll -r:System.Net.Http.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/Stub.cs" "$s"/{HttpServer,Mcp,Chat,Plans,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Agents,Models,Rules,Guides,Batches,ConfigFile,MapMarks}.cs &
 # The maths tests: a test, and the files of src that it needs. tests/Ground.cs holds the land of real runs.
-maths() { local x=$1 y=$2; shift 2; build -out:$x.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/$y.cs" "$t/Ground.cs" "${@/#/$s/}" & }
+maths() { local x=$1 y=$2; shift 2; set -- "${@/#/$s/}"; build -out:$x.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Colossal.Mathematics.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/$y.cs" "$t/Ground.cs" "${@/%/.cs}" & }
 line="Layout Dubins NetTypes"
 maths shape ShapeTest Shape
 maths split SplitTest Split Shape

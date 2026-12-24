@@ -68,7 +68,7 @@ namespace CityMcp
 
         /// <summary>Shorter than this between an entry and the next exit is weaving (the guide: at least 500 m).</summary>
         public const float WeaveLength = 500f;
-        private const float kPairAcross = 70f, kPairAlong = 60f, kRing = 400f;
+        private const float kPairAcross = 70f, kPairAlong = 60f, kRing = 700f; // kRing: the ring over the highway of the game's Roundabout Interchange has bends of 105 m, 660 m around
 
         public readonly List<Piece> pieces;
         public readonly List<float3> nodes = new List<float3>();
@@ -141,7 +141,7 @@ namespace CityMcp
         }
 
         /// <summary>The shortest way along the traffic from one node to another, at most so long, over the pieces that count. Null when there is none.</summary>
-        private List<int> Path(int from, int to, float most, Func<Piece, bool> counts, bool straight = false)
+        private List<int> Path(int from, int to, float most, Func<Piece, bool> counts)
         {
             var far = new Dictionary<int, float> { [from] = 0f };
             var by = new Dictionary<int, int>();
@@ -160,7 +160,7 @@ namespace CityMcp
                 {
                     if (!counts(pieces[p])) continue;
                     int m = pieces[p].nodes.x == n ? pieces[p].nodes.y : pieces[p].nodes.x;
-                    float d = far[n] + pieces[p].Length * (straight && Radius(pieces[p].curve) < 200f ? 20f : 1f); // straight: the highway itself, and not a short cut over a ramp
+                    float d = far[n] + pieces[p].Length;
                     if (d > most || far.TryGetValue(m, out float old) && old <= d) continue;
                     far[m] = d; by[m] = p;
                     if (!open.Contains(m)) open.Add(m);
@@ -170,15 +170,56 @@ namespace CityMcp
         }
 
         /// <summary>
+        /// The pieces that the highway itself runs over, from where it comes in to where it goes on: of all ways through, the one that turns least and
+        /// stays widest. Not by lanes: roads once read as having none, and then a ramp of 24 m passed for the highway of the game's single-point
+        /// interchange (runs of 2026-12-24). Null when there is no way through.
+        /// </summary>
+        public List<int> Highway(int from, int to, float widest)
+        {
+            const float kTurn = 400f; // metres of detour that one radian is worth: a ramp down and up again turns more than one
+            // By the piece it arrives over, because the turn at a node depends on it. The number is negative when it is driven from its end.
+            var far = new Dictionary<int, float>(); var by = new Dictionary<int, int>(); var open = new List<int>();
+            Func<int, bool, float2> dir = (p, end) => { float2 d = Tangent(pieces[Math.Abs(p) - 1].curve, end == p > 0 ? 1f : 0f); return p > 0 ? d : -d; };
+            Action<int, int, float> next = (n, last, had) =>
+            {
+                foreach (int i in m_Out[n])
+                {
+                    var p = pieces[i]; int key = p.nodes.x == n ? i + 1 : -(i + 1);
+                    float2 mid = Tangent(p.curve, 0.5f); if (key < 0) mid = -mid;
+                    float turn = Angle(dir(key, false), mid) + Angle(mid, dir(key, true)) + (last == 0 ? 0f : Angle(dir(last, true), dir(key, false)));
+                    float cost = had + p.Length * (p.ring ? 20f : 1f + 3f * math.max(0f, 1f - p.width / math.max(1f, widest))) + kTurn * turn + 5f * math.abs(p.curve.d.y - p.curve.a.y), old;
+                    if (far.TryGetValue(key, out old) && old <= cost) continue;
+                    far[key] = cost; by[key] = last; if (!open.Contains(key)) open.Add(key);
+                }
+            };
+            next(from, 0, 0f);
+            while (open.Count > 0)
+            {
+                int k = open.OrderBy(x => far[x]).First(); open.Remove(k);
+                int at = k > 0 ? pieces[k - 1].nodes.y : pieces[-k - 1].nodes.x;
+                if (at == to) { var r = new List<int>(); for (int i = k; i != 0; i = by[i]) r.Add(Math.Abs(i) - 1); r.Reverse(); return r; }
+                next(at, k, far[k]);
+            }
+            return null;
+        }
+
+        private static float Angle(float2 a, float2 b) => math.acos(math.clamp(math.dot(a, b), -1f, 1f));
+
+        /// <summary>
         /// The tightest bends in metres: of the highway through it, and of its ramps and loops. Roundabouts, the last piece before one and
         /// the last piece before the smaller road do not count: traffic is slow there anyway. steep: the steepest piece of the highway, as a fraction.
+        /// highway is 0 when the highway does not run through at all.
         /// </summary>
         public void Bends(Through t, out float highway, out float ramps, out float steep)
         {
             var main = new HashSet<int>();
-            Func<Piece, bool> wide = p => !p.ring && p.lanes > 1; // the highway itself, and not a short cut over its ramps
-            foreach (var e in new[] { new int2(t.b.enter.node, t.a.leave.node), new int2(t.a.enter.node, t.b.leave.node) }) main.UnionWith(Path(e.x, e.y, 1e6f, wide, true) ?? Path(e.x, e.y, 1e6f, p => true, true) ?? new List<int>());
-            highway = ramps = float.MaxValue; steep = 0f;
+            bool runs = true;
+            foreach (var e in new[] { new int2(t.b.enter.node, t.a.leave.node), new int2(t.a.enter.node, t.b.leave.node) })
+            {
+                var way = Highway(e.x, e.y, math.max(pieces[t.a.leave.piece].width, pieces[t.b.leave.piece].width));
+                if (way == null) runs = false; else main.UnionWith(way);
+            }
+            highway = runs ? float.MaxValue : 0f; ramps = float.MaxValue; steep = 0f;
             for (int i = 0; i < pieces.Count; i++)
             {
                 var p = pieces[i];
@@ -268,6 +309,15 @@ namespace CityMcp
             }
             return r;
         }
+
+        /// <summary>
+        /// The open ends of a placed interchange: first the highway's two, at arm a and at arm b, then those of the other roads. For a plan too, where
+        /// nothing is built yet.
+        /// </summary>
+        public static List<Mouth> Mouths(Through t, Pose pose) => new[] { t.a, t.b }.Concat(t.others).Select(o => new Mouth
+        {
+            leave = pose.At(o.leave.at), enter = pose.At(o.enter.at), dir = pose.Dir(o.Dir), highway = o.highway, pair = o.Pair, lanes = o.lanes
+        }).ToList();
 
         // ---- placing ----
 
@@ -741,6 +791,52 @@ namespace CityMcp
             float c = math.max(0.5f, math.cos(half / 2f));
             float h = d / (3f * c * c);
             return new Bezier4x3(a, new float3(a.x + leave.x * h, math.lerp(a.y, b.y, 1f / 3f), a.z + leave.y * h), new float3(b.x - arrive.x * h, math.lerp(a.y, b.y, 2f / 3f), b.z - arrive.y * h), b);
+        }
+
+        /// <summary>
+        /// From a to b as an exact arc, a straight part and another arc of the same radius, where one curve (Join) would bend too sharply. The widest
+        /// radius that fits, of the usual ones, or null when none of at least floor does. Pieces shorter than the game likes are left out of the choice.
+        /// </summary>
+        public static List<Bezier4x3> Arcs(float3 a, float2 leave, float3 b, float2 arrive, float floor, out float radius)
+        {
+            float chord = math.distance(a.xz, b.xz);
+            foreach (float r in new[] { 2000f, 1500f, 1100f, 850f, 700f, 600f, 500f, 420f, 350f, 300f, 250f }.Where(x => x >= floor))
+            {
+                List<Bezier4x3> best = null; float least = chord * 1.15f + 1f;
+                foreach (int first in new[] { 1, -1 })
+                    foreach (int last in new[] { 1, -1 })
+                    {
+                        // 1: a bend to the right. The straight part w touches both circles.
+                        float2 v = b.xz + Right(arrive) * (last * r) - a.xz - Right(leave) * (first * r);
+                        float k = (first - last) * r, t2 = math.lengthsq(v) - k * k; if (t2 < 0f) continue;
+                        float t = math.sqrt(t2); if (t2 + k * k < 1f) continue;
+                        float2 w = math.normalize(v * t + Right(v) * k);
+                        Func<float2, float2, int, float> turn = (from, to, side) => { float x = math.atan2(math.dot(Right(from), to), math.dot(from, to)) * side; return x < -1e-3f ? x + 2f * math.PI : math.max(0f, x); };
+                        float o = turn(leave, w, first), i = turn(w, arrive, last), length = (o + i) * r + t;
+                        if (o > 1.8f || i > 1.8f || length > least) continue;
+                        var parts = new[] { o * r, t, i * r };
+                        if (parts.Any(x => x > 0.05f && x < 25f)) continue;
+                        var l = new List<Bezier4x3>(); float3 at = a; float2 d = leave; float done = 0f;
+                        for (int n = 0; n < 3; n++)
+                        {
+                            if (parts[n] <= 0.05f) continue;
+                            float s = n == 0 ? first / r : n == 1 ? 0f : last / r; int cuts = math.max(1, (int)math.ceil(parts[n] / 150f - 0.01f));
+                            for (int c = 1; c <= cuts; c++)
+                            {
+                                float len = parts[n] / cuts, x = len * s; float2 side = Right(d);
+                                float2 q = at.xz + (s == 0f ? d * len : d * (math.sin(x) / s) + side * ((1f - math.cos(x)) / s)); float2 e = math.normalize(d * math.cos(x) + side * math.sin(x));
+                                done += len; var to = new float3(q.x, math.lerp(a.y, b.y, done / length), q.y);
+                                l.Add(Join(at, d, to, e)); at = to; d = e;
+                            }
+                        }
+                        if (l.Count == 0 || math.distance(at.xz, b.xz) > 0.03f) continue;
+                        // The last bit of rounding goes into the last piece, so that it ends exactly on the node.
+                        var z = l[l.Count - 1]; l[l.Count - 1] = Join(z.a, Tangent(z, 0f), b, arrive);
+                        best = l; least = length;
+                    }
+                if (best != null) { radius = r; return best; }
+            }
+            radius = 0f; return null;
         }
 
         /// <summary>The tightest radius of a curve in metres.</summary>
