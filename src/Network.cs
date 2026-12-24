@@ -52,6 +52,8 @@ namespace CityMcp
             road.lanes = kind.lanes; road.width = kind.width; road.above = kind.above; road.below = kind.below; road.hand = City.Sys<CityConfigurationSystem>().leftHandTraffic ? -1f : 1f;
             road.slope = math.min(kind.slope, Fmt.In(a, "max_slope_percent", 1f, 15f, 4f) / 100f); road.steepest = math.max(road.slope, math.min(kind.slope, Fit.kSteep)); road.tall = Fmt.In(a, "max_height_m", 10f, 300f, Fit.kTall);
             road.limits = GameLimits.Of(kind.entity);
+            if (Fmt.S(a, "max_slope_percent") == null) road.lastSlope = math.min(kind.slope > 0f ? kind.slope : 1f, Highway.kLastSlope);
+            road.lastFloor = Highway.kLastFloor;
 
             var by = new Dictionary<string, NetPlan.Node>(StringComparer.OrdinalIgnoreCase); var wish = new Dictionary<NetPlan.Node, JObject>(); var on = new List<(NetPlan.Node n, string a, string b, bool placed)>();
             Func<string, float2, NetPlan.Node> add = (name, at) => { var n = new NetPlan.Node { name = name, at = at }; net.nodes.Add(n); by[name] = n; return n; };

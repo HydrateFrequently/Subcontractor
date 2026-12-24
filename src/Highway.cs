@@ -25,6 +25,8 @@ namespace CityMcp
         private static EntityManager EM => City.EM;
         /// <summary>Bends on open stretches, and the tighter ones that are fine within kNearJunction of an interchange (R, 2026-12-24: "a compact class").</summary>
         private const float kFloor = 350f, kCompact = 250f, kNearJunction = 300f;
+        /// <summary>The last resort without asking the player: highways 8 % and bends of 150 m, one-way ramps 10 % and 50 m (R, 2026-12-24).</summary>
+        public const float kLastSlope = 0.08f, kLastFloor = 150f, kLastRampSlope = 0.10f, kLastRampFloor = 50f;
 
         private static Open Read(string id)
         {
@@ -253,6 +255,10 @@ namespace CityMcp
                 ya = start.Count > 0 ? start.Average(o => o.at.y) : (float?)null, yb = end.Count > 0 ? end.Average(o => o.at.y) : (float?)null,
                 later = later.Where(q => From(q) < 300f && math.distance(points[0], q) > 150f && math.distance(points[points.Count - 1], q) > 150f).ToList()
             };
+            // Targets, and the last resort used without asking when nothing fits with them (R, 2026-12-24). A value the player gave stays.
+            j.ask.goalSlope = math.max(j.ask.slope, j.steepest); j.ask.goalFloor = j.ask.floor;
+            j.ask.lastSlope = Fmt.S(a, "max_slope_percent") != null ? j.ask.goalSlope : math.min(kind.slope > 0f ? kind.slope : 1f, j.single ? kLastRampSlope : kLastSlope);
+            j.ask.lastFloor = Fmt.S(a, "min_radius") != null ? j.ask.floor : j.single ? kLastRampFloor : kLastFloor;
             if (!j.single && Fmt.S(a, "min_radius") == null)
             {
                 // Beside an interchange the player's own highways bend tighter too. Open stretches keep the wide bends.
@@ -456,6 +462,7 @@ namespace CityMcp
             number = k?.n, change = p.ask.change, compact_bend = Compact(k?.job, p), cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
             highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest),
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
+            past_targets = Fit.Past(p, k?.job != null && k.job.single ? "ramp" : "highway"),
             zoned_buildings_demolished = Zoned(p, said) == 0 ? (int?)null : Zoned(p, said),
             changes_highway = k == null || !k.job.Sides.Any() ? null : k.job.Sides.Select(s => new { replaced_segments = s.gone.Select(Fmt.Id).ToArray(), how = s.wide != null ? $"built again with {s.wide} over {s.joint.extra:0} m, and the extra lane runs straight on as the ramp" : "built again; no road type with a lane more fits here, so the ramp parts from the outer lane at a small angle", ask_first = "If this highway was there before your work, ask the player before you build: undo builds the old segments again, with new ids." }).ToArray(),
             do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
@@ -599,6 +606,7 @@ namespace CityMcp
             {
                 changed = wrong != null ? Changed(job, plan) : !string.IsNullOrEmpty(job?.moved) ? job.moved.Trim() : null,
                 why_changed = wrong,
+                past_targets = Fit.Past(plan, kept.job.single ? "ramp" : "highway"),
                 note = !r.ok ? null : "Its heights are one steady line already: do not use even_slope on it.",
                 no_straight_part_for_an_interchange_near = plan.route.cramped.Count == 0 ? null : plan.route.cramped.Select(q => new[] { Math.Round(q.x), Math.Round(q.y) }).ToArray(),
                 passes_your_points_within_m = Math.Round(plan.route.off),

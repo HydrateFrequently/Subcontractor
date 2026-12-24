@@ -49,6 +49,11 @@ namespace CityMcp
             /// </summary>
             public float pillar, side, span, shortest;
             public bool middle;
+            /// <summary>
+            /// The targets (steepest grade, widest bend) and the last resort that may be used without asking the player when nothing fits
+            /// with the targets (R, 2026-12-24: "allowed to be broken when needed"). 0: no going past the targets.
+            /// </summary>
+            public float goalSlope, goalFloor, lastSlope, lastFloor;
             public List<float2> later = new List<float2>();
             /// <summary>Places where tighter bends than floor are fine: beside interchanges (R, 2026-12-24). Null: none.</summary>
             public List<Near> compact;
@@ -485,7 +490,7 @@ namespace CityMcp
             float length = math.distance(from, to);
             var slopes = new List<float> { a.slope };
             // A chosen line has no other ways: the caller chooses the next one.
-            if (a.given != null) { foreach (float s in new[] { 0.05f, kSteep }) if (s > a.slope + 0.001f && s <= steepest + 0.0001f) { var x = a.Copy(); x.slope = s; x.cost = (s - a.slope) * 4500f; x.change = $"up to {s * 100f:0}% steep"; r.Add(x); } return r; }
+            if (a.given != null) { foreach (float s in new[] { 0.05f, kSteep }) if (s > a.slope + 0.001f && s <= steepest + 0.0001f) { var x = a.Copy(); x.slope = s; x.cost = (s - a.slope) * 4500f; x.change = $"up to {s * 100f:0}% steep"; r.Add(x); } Relaxed(a, r, from, to, length); return r.OrderBy(x => x.cost).ToList(); }
             foreach (float s in new[] { 0.05f, kSteep }) if (s > a.slope + 0.001f && s <= steepest + 0.0001f) slopes.Add(s);
             foreach (float s in slopes)
             {
@@ -541,7 +546,47 @@ namespace CityMcp
                         }
                 }
             }
+            Relaxed(a, r, from, to, length);
             return r.OrderBy(x => x.cost).ToList();
+        }
+
+        /// <summary>Steps past the targets, the gentlest first: after every way that keeps to them, each step costing more.</summary>
+        public const int kSteps = 4;
+        private static void Relaxed(Ask a, List<Ask> r, float2 from, float2 to, float length)
+        {
+            float goalS = math.max(a.goalSlope, a.slope), goalF = a.goalFloor > 0f ? math.min(a.goalFloor, a.floor) : a.floor;
+            if (a.lastSlope <= goalS + 0.001f && (a.lastFloor <= 0f || a.lastFloor >= goalF - 1f)) return;
+            for (int i = 1; i <= kSteps; i++)
+            {
+                float k = i / (float)kSteps;
+                float s = a.lastSlope > goalS ? goalS + (a.lastSlope - goalS) * k : a.slope, f = a.lastFloor > 0f && a.lastFloor < goalF ? goalF - (goalF - a.lastFloor) * k : a.floor;
+                float cost = 700f + i * 200f;
+                string with = $"past the targets: up to {s * 100f:0.#}% steep, bends from {f:0} m";
+                Func<Ask> make = () => { var x = a.Copy(); x.slope = s; x.floor = f; if (x.compact != null) x.compact = x.compact.Select(c => new Near { at = c.at, reach = c.reach, floor = math.min(c.floor, f) }).ToList(); x.cost = cost; x.change = with; return x; };
+                r.Add(make());
+                if (a.given == null && a.first != null && a.last != null && a.points.Count == 2)
+                    foreach (var way in Exact(from, a.first.Value, to, a.last.Value, f))
+                    {
+                        var x = make(); x.points = way; x.exact = true; x.cost = cost + 30f; x.change = with + ", laid exactly between the two ends"; r.Add(x);
+                    }
+            }
+        }
+
+        /// <summary>Where the plan goes past its targets and by how much, in one short line each; null when it keeps to them.</summary>
+        public static List<string> Past(Plan p, string what)
+        {
+            var r = new List<string>();
+            float goal = p.ask.goalSlope;
+            if (goal > 0f && p.steepest > goal + 0.002f)
+            {
+                float over = 0f; int top = 0; float topG = 0f;
+                for (int i = 0; i + 1 < p.along.Length; i++) { float g = math.abs(p.y[i + 1] - p.y[i]) / (p.along[i + 1] - p.along[i]); if (g > goal + 0.002f) over += p.along[i + 1] - p.along[i]; if (g > topG) { topG = g; top = i; } }
+                var at = p.route.At(p.along[top], out float2 _);
+                r.Add($"{what} {topG * 100f:0.#}% for {over:0} m at {at.x:0},{at.y:0} (target {goal * 100f:0.#}%)");
+            }
+            if (p.ask.goalFloor > 0f && p.ask.floor < p.ask.goalFloor - 1f && p.route.radius < p.ask.goalFloor - 1f)
+                r.Add($"{what} bend of {p.route.radius:0} m at {p.route.bend.x:0},{p.route.bend.y:0} (target {p.ask.goalFloor:0} m)");
+            return r.Count == 0 ? null : r;
         }
 
         /// <summary>

@@ -29,7 +29,7 @@ namespace CityMcp
         private static readonly float[] s_Along = { 0f, 150f, -150f, 300f, -300f, 450f, -450f, 600f, -600f };
         /// <summary>What was read of each ready-made one, by the side traffic drives on: reading all takes about a tenth of a second.</summary>
         private static readonly Dictionary<(Entity, bool), Design> s_Read = new Dictionary<(Entity, bool), Design>();
-        internal const float kGrade = 0.05f;
+        internal const float kGrade = 0.05f, kLastGrade = Highway.kLastSlope;
         /// <summary>
         /// Tighter than this is not realistic (R, 2026-12-23), so it is left out unless the player asks for that type. Ramps: the tightest of the
         /// game's own are the loops of its Trumpet (31 m), T (34) and Cloverleaf (36), its Stack has 92; a higher floor would leave none of them.
@@ -69,6 +69,8 @@ namespace CityMcp
             /// <summary>Null when it fits. rank: what comes first, 0 for the best kind (see Rank).</summary>
             public string why;
             public int rank;
+            /// <summary>Where it goes past a target (a tighter bend or a steeper grade than wanted, within the last resort), or null.</summary>
+            public string past;
             public float2 at, dir;
             public float weave => design.weave ?? 0f;
             /// <summary>The tightest bend of the highway where it joins, in metres.</summary>
@@ -203,6 +205,7 @@ namespace CityMcp
         /// </summary>
         private static int Rank(Placed p, bool named, float made)
         {
+            if (p.past != null) return 7;
             if (named) return p.design.made ? 4 : p.Tight ? 2 : 0;
             if (p.design.made) return 4;
             if (p.design.weave != null) return 6;
@@ -250,7 +253,9 @@ namespace CityMcp
             var f = new Placed { design = r, through = t, at = m.centre, dir = m.dir * sign };
             r.layout.Bends(t, out float bend, out float ramp, out float steep);
             if (bend == 0f) { f.why = "the highway does not run straight through it"; return f; }
-            if (!named && (bend < kHighway || ramp < kRamp)) { f.why = $"too compact to be realistic: {(bend < kHighway ? $"its highway bends at {bend:0} m" : $"its ramps bend at {ramp:0} m")}"; return f; }
+            if (!named && (bend < Highway.kLastFloor || ramp < kRamp)) { f.why = $"too compact to be realistic: {(bend < Highway.kLastFloor ? $"its highway bends at {bend:0} m" : $"its ramps bend at {ramp:0} m")}"; return f; }
+            // Tighter than the target, within the last resort: only when nothing else fits (R, 2026-12-24).
+            if (!named && bend < kHighway) f.past = $"highway bend of {bend:0} m in the interchange at {m.centre.x:0},{m.centre.y:0} (target {kHighway:0} m)";
             float2 dir = f.dir;
             float sa = math.dot(t.a.At - t.centre, t.Axis), sb = -math.dot(t.b.At - t.centre, t.Axis);
             // Where the other roads leave. The turn alone is enough for that.
@@ -279,7 +284,8 @@ namespace CityMcp
                 y[i] /= n;
             }
             var pose = f.pose = new Layout.Pose(t, m.centre, dir, y[0], y[1]);
-            if (math.abs(pose.grade) > kGrade) { f.why = $"the highway climbs {math.abs(pose.grade) * 100f:0.0}% here (at most {kGrade * 100f:0}%)"; return f; }
+            if (math.abs(pose.grade) > kLastGrade) { f.why = $"the highway climbs {math.abs(pose.grade) * 100f:0.0}% here (at most {kLastGrade * 100f:0}%)"; return f; }
+            if (math.abs(pose.grade) > kGrade) f.past = (f.past == null ? "" : f.past + "; ") + $"highway {math.abs(pose.grade) * 100f:0.0}% through the interchange at {m.centre.x:0},{m.centre.y:0} (target {kGrade * 100f:0}%)";
 
             float land = 0f;
             foreach (var p in r.layout.nodes)
@@ -451,7 +457,7 @@ namespace CityMcp
                         {
                             ok = true, dry_run = dry ? true : (bool?)null, prefab = d.name, untrusted_title = d.title == null ? null : Fmt.Untrusted(d.title), size_m = Math.Round(d.size), made_to_measure = d.made ? true : (bool?)null, r.cost,
                             weaves_over_m = weaves ? Math.Round(d.weave.Value) : (double?)null, roundabout = d.ring ? true : (bool?)null, steepest_ramp_percent = Math.Round(Steepest(f) * 100f, 1),
-                            tightest_highway_bend_m = f.Tight ? Math.Round(f.bend) : (double?)null, others = Others(fits, f), missing_directions = d.missing > 0 ? d.missing : (int?)null,
+                            tightest_highway_bend_m = f.Tight ? Math.Round(f.bend) : (double?)null, past_targets = f.past, others = Others(fits, f), missing_directions = d.missing > 0 ? d.missing : (int?)null,
                             moved_along_the_highway_m = by == 0f ? (float?)null : math.abs(by), replaced_segments = f.gone.Count, ends = r.ends, created = r.created, warnings = r.warnings,
                             note = (dry ? "Nothing was built. To take one of the others, call again with its prefab. " : "") + (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ")
                                 + (d.made && !asked ? "No ready-made one without weaving could be built here, or only a far larger one, so this one is made to measure. " : "")

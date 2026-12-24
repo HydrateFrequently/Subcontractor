@@ -65,4 +65,18 @@ static class F { static int bad; static void Ok(string n, bool c, object x=null)
   // Impossible in every way.
   l=Flat(); l.water=q=>q.y>300&&q.y<1200?300f:(float?)null; p=Solve(l,Q(new float2(0,0),N,100,new float2(0,1500),N,100),true,true,out k); Ok("when nothing realistic fits it says so", p==null, k);
   var w=System.Diagnostics.Stopwatch.StartNew(); l=Flat(); for (int i=0;i<300;i++) l.roads.Add(R(new float3(i*13%900-450,100,i*31%1500),new float3(i*13%900-400,100,i*31%1500+40))); a=Q(new float2(0,0),N,100,new float2(0,1500),N,100); for (int i=0;i<20;i++) Fit.Try(l,a,out m); Console.WriteLine("     one try among 300 roads: "+w.ElapsedMilliseconds/20f+" ms"); w.Restart(); for (int i=0;i<20;i++) new Layout.Route(a.points,a.first,a.last,350f,a.later); Console.WriteLine("     of that the line: "+w.ElapsedMilliseconds/20f+" ms");
+  // Targets and the last resort (R, 2026-12-24): a ramp aims at 6% and 135 m and goes past them only when nothing else fits, to 10% and 50 m at most.
+  Func<float,Fit.Ask> ramp=dh=>{ var x=Q(new float2(0,0),N,100,new float2(0,500),N,100+dh,0.06f); x.floor=135f; x.goalSlope=0.06f; x.goalFloor=135f; x.lastSlope=0.10f; x.lastFloor=50f; x.given=new Layout.Route(x.points,N,N,135f); return x; };
+  l=Flat(); a=ramp(12); p=Fit.Try(l,a,out m); Ok("targets fit: nothing changes, nothing past them", p!=null&&Fit.Past(p,"ramp")==null&&p.steepest<=0.0601f, m?.text);
+  a=ramp(38); p=Fit.Try(l,a,out m); Ok("too steep for the target alone", p==null, p?.steepest);
+  p=Solve(l,a,false,false,out k); var past=p==null?null:Fit.Past(p,"ramp");
+  Ok("only a relaxed grade fits: it is found, within the last resort, and told", p!=null&&p.steepest<=0.1001f&&p.steepest>0.06f&&past!=null&&past[0].Contains("(target 6%)"), past==null?p?.ask.change:past[0]);
+  bool gentle=true; foreach (var o in Fit.Others(l,a,Fit.kSteep,false,false)) { var q=Fit.Try(l,o,out m); if (q!=null) { gentle=o.slope<=p.ask.slope+0.0001f; break; } } Ok("  the gentlest step that fits comes first", gentle, p?.ask.slope);
+  a=ramp(70); p=Solve(l,a,false,false,out k); Ok("past even the last resort: refused", p==null, p?.steepest);
+  a=ramp(38); a.lastSlope=0.06f; a.lastFloor=135f; p=Solve(l,a,false,false,out k); Ok("a value the player gave is not gone past", p==null||p.steepest<=0.0601f, p?.steepest);
+  // A bend: the ends point so that only a tighter bend than the target fits.
+  a=Q(new float2(0,0),N,100,new float2(60,60),E,100,0.06f); a.floor=135f; a.goalSlope=0.06f; a.goalFloor=135f; a.lastSlope=0.10f; a.lastFloor=50f;
+  // (On empty land a loop round keeps to the target and comes first; here only the steps past it are looked at.)
+  p=Fit.Try(l,a,out m); Fit.Plan pb=null; foreach (var o in Fit.Others(l,a,Fit.kSteep,false,false).Where(o=>o.floor<135f)) { pb=Fit.Try(l,o,out Fit.Miss _); if (pb!=null) break; } past=pb==null?null:Fit.Past(pb,"ramp");
+  Ok("a step past the bend target: found at 50 m or more, and told", pb!=null&&pb.route.radius>=49f&&past!=null&&past.Any(x=>x.Contains("bend")), past==null?(pb==null?m?.text:"radius "+pb.route.radius):string.Join("; ",past));
   Console.WriteLine(bad==0?"all ok":bad+" bad"); return bad==0?0:1; } }

@@ -31,6 +31,8 @@ namespace CityMcp
         private const string kHighway = "Highway Oneway - 2 lanes", kWide = "Highway Oneway - 3 lanes", kRamp = "Highway Oneway - 1 lane", kRoad = "Medium Road";
         private const int kMoney = 200000000;
         private const float kSteepLook = 8f;
+        /// <summary>The last resort as measured, with the same leeway as the targets: highways 150 m and 8 %.</summary>
+        private const float kLastMeasured = 135f, kLastSlope = 8.5f;
         private const float kRampRadius = 30f, kRampSlope = 6.5f; // the least ramp bend place_interchange accepts, and the guide's "about 6%" with the same leeway as the highway's 4%
         private const float kRadius = 350f, kMeasured = 315f; // the bend that is asked for, and the least that may be measured: the inner carriageway is a little tighter
 
@@ -331,8 +333,16 @@ namespace CityMcp
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
             float radius = s.Min(x => x.radius), slope = s.Max(x => x.slope) * 100f;
             float kink = await Main(() => Kink(s));
-            m_Report.Add(id + ".bends", what + " has wide bends", radius >= bend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, asked for {askedBend:0} m"), math.min(radius, 9999f), "m");
-            if (own == null) m_Report.Add(id + ".slope", what + " is not steep", slope <= steep, FormattableString.Invariant($"steepest measured {slope:0.0}%, at most {askedSlope:0.#}% was asked for"), slope, "%");
+            // Past the target is for the player to judge; it fails only past the last resort that the mod may use by itself (R, 2026-12-24).
+            bool highway = bend == kMeasured;
+            float lastBend = highway ? kLastMeasured : bend, lastSlope = highway ? kLastSlope : steep;
+            m_Report.Add(id + ".bends", what + " has no bend tighter than the last resort", radius >= lastBend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, target {askedBend:0} m, last resort {(highway ? CityMcp.Highway.kLastFloor : bend):0} m"), math.min(radius, 9999f), "m");
+            if (radius < bend && radius >= lastBend) m_Report.look.Add(FormattableString.Invariant($"{what}: a bend of {radius:0} m, tighter than the target {askedBend:0} m. Did the answer say so, and was it needed?"));
+            if (own == null)
+            {
+                m_Report.Add(id + ".slope", what + " is no steeper than the last resort", slope <= lastSlope, FormattableString.Invariant($"steepest measured {slope:0.0}%, target {askedSlope:0.#}%, last resort {lastSlope - 0.5f:0.#}%"), slope, "%");
+                if (slope > steep && slope <= lastSlope) m_Report.look.Add(FormattableString.Invariant($"{what}: steepest {slope:0.0}%, more than the target {askedSlope:0.#}%. Did the answer say so, and was it needed?"));
+            }
             else
             {
                 // A ready-made interchange is held to its own design: steeper than that means the game bent it onto the ground. Over 8% is for the player to judge.

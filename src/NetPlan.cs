@@ -57,6 +57,8 @@ namespace CityMcp
             public int lanes = 3;
             /// <summary>width: of one carriageway. gap: between the middles of the two. hand: 1 where traffic keeps right, -1 where it keeps left.</summary>
             public float width = 16f, gap = 24f, above = 5f, below = -1f, hand = 1f, slope = 0.04f, steepest = Fit.kSteep, tall = Fit.kTall;
+            /// <summary>The last resort without asking the player when nothing fits with the targets; 0: none.</summary>
+            public float lastSlope, lastFloor;
             /// <summary>What the game refuses about this road type, or null when that is not known.</summary>
             public GameRules.Limits limits;
             public float Reach => gap / 2f + width / 2f;
@@ -620,7 +622,8 @@ namespace CityMcp
         private static Fit.Ask Ask(Net net, Stretch s, Tip a, Tip b)
         {
             var q = new Fit.Ask { points = new List<float2> { a.at }, first = a.dir, last = b.dir == null ? (float2?)null : -b.dir.Value, ya = a.y, yb = b.y, gradeA = a.grade, gradeB = -b.grade, floor = s.accepted ? kCompact : kFloor, slope = net.road.slope, reach = net.road.Reach, above = net.road.above, below = net.road.below, tall = net.road.tall, owner = s, compact = new List<Near>(),
-                pillar = net.road.limits?.pillar ?? 0f, side = net.road.gap / 2f, span = net.road.limits?.bridge ?? 0f, shortest = net.road.limits?.length.min ?? 0f, middle = net.road.limits?.middle ?? false };
+                pillar = net.road.limits?.pillar ?? 0f, side = net.road.gap / 2f, span = net.road.limits?.bridge ?? 0f, shortest = net.road.limits?.length.min ?? 0f, middle = net.road.limits?.middle ?? false, goalSlope = net.road.steepest, lastSlope = net.road.lastSlope, lastFloor = net.road.lastFloor };
+            q.goalFloor = q.floor;
             q.points.AddRange(Via(s, a, b)); q.points.Add(b.at);
             foreach (var t in new[] { a, b }) if (t.mouth != null && !(t.mouth == s.a.given && s.a.open) && !(t.mouth == s.b.given && s.b.open)) q.compact.Add(new Near { at = t.at, reach = kNear + 100f, floor = kCompact });
             return q;
@@ -911,6 +914,7 @@ namespace CityMcp
                 var j = new JObject { ["link"] = s.Name };
                 if (s.plan == null) { j["problem"] = s.problem; if (s.offer != null) j["offer"] = s.offer; stretches.Add(j); continue; }
                 var p = s.plan; length += p.route.Length; houses += p.gone.Count;
+                var past = Fit.Past(p, "highway"); if (past != null) j["past_targets"] = new JArray(past);
                 j["length_m"] = Math.Round(p.route.Length); j["steepest_percent"] = Math.Round(p.steepest * 100f, 1); j["tightest_m"] = Math.Round(math.min(p.route.radius, 9999f));
                 var b = Bridges(net, s); if (b.Count > 0) j["bridges"] = new JArray(b.OrderByDescending(x => x.to - x.from).Take(4).Select(x => new JObject { ["over"] = x.over, ["length_m"] = Math.Round(x.to - x.from), ["height_m"] = Math.Round(x.high) }));
                 if (p.route.off > 100f) j["passes_your_points_within_m"] = Math.Round(p.route.off);

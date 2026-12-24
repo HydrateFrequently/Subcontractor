@@ -418,10 +418,14 @@ namespace CityMcp
             var far = line.Where(s => beyond(s) > kBeside).ToList(); var close = line.Where(s => beyond(s) <= kBeside).ToList();
 
             Func<List<Seg>, string> tightest = l => { var s = l.OrderBy(x => x.radius).First(); return FormattableString.Invariant($"{math.min(s.radius, 9999f):0} m at {s.a.x:0},{s.a.z:0}"); };
-            if (far.Count > 0) m_Report.Add(id + ".bends", what + " has wide bends on open stretches", far.Min(s => s.radius) >= kMeasured, "tightest " + tightest(far) + ", asked for 350 m", math.min(far.Min(s => s.radius), 9999f), "m");
-            if (close.Count > 0) m_Report.Add(id + ".bends.near", what + " bends no tighter than 250 m beside its interchanges", close.Min(s => s.radius) >= kMeasuredNear, "tightest " + tightest(close), math.min(close.Min(s => s.radius), 9999f), "m");
+            // Past the targets is for the player to judge; only past the last resort (150 m, 8 %) is a failure (R, 2026-12-24).
+            if (far.Count > 0) m_Report.Add(id + ".bends", what + " has no bend tighter than the last resort on open stretches", far.Min(s => s.radius) >= kLastMeasured, "tightest " + tightest(far) + ", target 350 m, last resort 150 m", math.min(far.Min(s => s.radius), 9999f), "m");
+            if (far.Count > 0 && far.Min(s => s.radius) < kMeasured && far.Min(s => s.radius) >= kLastMeasured) m_Report.look.Add(what + ": a bend tighter than the target 350 m on an open stretch, " + tightest(far) + ". Did the answer say so?");
+            if (close.Count > 0) m_Report.Add(id + ".bends.near", what + " has no bend tighter than the last resort beside its interchanges", close.Min(s => s.radius) >= kLastMeasured, "tightest " + tightest(close) + ", target 250 m, last resort 150 m", math.min(close.Min(s => s.radius), 9999f), "m");
+            if (close.Count > 0 && close.Min(s => s.radius) < kMeasuredNear && close.Min(s => s.radius) >= kLastMeasured) m_Report.look.Add(what + ": a bend tighter than the target 250 m beside an interchange, " + tightest(close) + ". Did the answer say so?");
             if (inside.Count > 0) m_Report.Add(id + ".ramps", what + ": the ramps of its interchanges are not too tight", inside.Min(s => s.radius) >= kRampRadius, "tightest " + tightest(inside) + ", at least 30 m", math.min(inside.Min(s => s.radius), 9999f), "m");
-            if (line.Count > 0) { var s = line.OrderByDescending(x => x.slope).First(); m_Report.Add(id + ".slope", what + " is not steep", s.slope <= 0.045f, FormattableString.Invariant($"steepest {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}, at most 4% was asked for"), s.slope * 100f, "%"); }
+            if (line.Count > 0) { var s = line.OrderByDescending(x => x.slope).First(); m_Report.Add(id + ".slope", what + " is no steeper than the last resort", s.slope <= kLastSlope / 100f, FormattableString.Invariant($"steepest {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}, target 4% (6% when needed), last resort 8%"), s.slope * 100f, "%");
+                if (s.slope > 0.065f && s.slope <= kLastSlope / 100f) m_Report.look.Add(FormattableString.Invariant($"{what}: {s.slope * 100f:0.0}% at {s.a.x:0},{s.a.z:0}, past the target. Did the answer say so?")); }
             if (inside.Count > 0)
             {
                 // A ready-made interchange can be steep by its own design, so between 8 and 11% the player judges.
@@ -556,7 +560,7 @@ namespace CityMcp
             }
             return (least, places);
         }
-    /// <summary>The pillars of these roads (objects with PillarData under their edges and nodes) that stand on another road.</summary>
+            /// <summary>The pillars of these roads (objects with PillarData under their edges and nodes) that stand on another road.</summary>
         private static List<string> PillarsOnRoads(List<Seg> mine, List<Seg> all)
         {
             var r = new List<string>(); var em = City.EM; var seen = new HashSet<Entity>();
