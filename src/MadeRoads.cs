@@ -70,7 +70,7 @@ namespace CityMcp
         }
 
         /// <summary>The road type with this name when it is unlocked, otherwise the cheapest one like it.</summary>
-        private static RoadKind One(string name, Func<RoadKind, bool> like)
+        internal static RoadKind One(string name, Func<RoadKind, bool> like)
         {
             var all = City.Prefabs().Where(p => p.category == "road" && !City.Locked(p.entity)).ToList();
             var known = all.FirstOrDefault(p => p.name == name);

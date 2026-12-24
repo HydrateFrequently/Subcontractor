@@ -138,6 +138,7 @@ namespace CityMcp
             updateSystem.UpdateBefore<SelectionOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateBefore<MarkOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateBefore<PlanOverlaySystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
+            updateSystem.UpdateBefore<SolvePreviewSystem, Game.Rendering.OverlayRenderSystem>(SystemUpdatePhase.Rendering);
             if (config.jobLogs) JobLog.Start();
             ChatLog.Dir = config.chatLogs ? Path.Combine(Config.Dir, "chats") : null;
             Chat.FindOld();

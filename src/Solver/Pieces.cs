@@ -19,6 +19,8 @@ namespace RampSolver
         public Kind kind;
         public int lanes;
         public bool twoWay;
+        /// <summary>Part of a roundabout.</summary>
+        public bool ring;
         public P a, b, c, d;
         /// <summary>Numbers of its nodes. The curve ends beside the node where a road gets a lane more or parts.</summary>
         public int from, to;
@@ -175,7 +177,7 @@ namespace RampSolver
 
         private static Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
         {
-            var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, from = from, to = to, length = b - a };
+            var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, ring = t.level, from = from, to = to, length = b - a };
             double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a, near = Math.Min(t.step * 2, l / 4);
             // As long as the line itself where it is moved to the side of a bend.
             double k = 0; int n = Math.Max(4, (int)(l / 5)); V was = p; for (int i = 1; i <= n; i++) { var x = t.Beside(a + l * i / n, right, out _); k += (x - was).Length; was = x; }

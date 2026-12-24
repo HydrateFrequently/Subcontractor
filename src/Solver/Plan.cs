@@ -177,7 +177,7 @@ namespace RampSolver
                 foreach (var m in mouths) if (m.host == t) { need(m.station); if (m.side != Side.On) need(m.station + (m.leaves ? -1 : 1) * limits.extra); }
                 foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
                 foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
-                if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) if (t.y != null && t.floor == null && Math.Abs(t.y[i] - Ground(t, i)) > 0.3) need(t.Station(i));
+                if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) if (t.y != null && Math.Abs(t.y[i] - (t.floor != null ? t.floor[i] : Ground(t, i))) > 0.3) need(t.Station(i));
                 if (lo > hi) continue;
                 lo -= arm; hi += arm; if (node != null && t.floor != null) { lo = node(t, lo, -1); hi = node(t, hi, 1); }
                 Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));

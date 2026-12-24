@@ -66,6 +66,13 @@ namespace RampSolver
             return p[i] * (1 - f) + p[i + 1] * f + V.Along(h) * past;
         }
 
+        /// <summary>How far along the track it comes nearest to a place.</summary>
+        public double Nearest(V at)
+        {
+            int n = 0; for (int i = 1; i < p.Length; i++) if ((p[i] - at).Length < (p[n] - at).Length) n = i;
+            return Math.Max(first, Math.Min(Last, Station(n) + (at - p[n]).Dot(V.Along(heading[n]))));
+        }
+
         /// <summary>The place so many metres to the right of it.</summary>
         public V Beside(double s, double right, out double h) { var q = At(s, out h); return q + V.Right(h) * right; }
 
@@ -156,7 +163,7 @@ namespace RampSolver
         public Track Moved(Func<double, double> right)
         {
             var t = Through(name, kind, p.Select((q, i) => q + V.Right(heading[i]) * right(Station(i))).ToList(), step, y);
-            t.width = width; t.lanes = lanes; t.floor = null;
+            t.width = width; t.lanes = lanes; t.floor = floor == null ? null : t.y.ToArray();
             // Distance 0 stays at the place nearest to where it was.
             var zero = Beside(0, right(0), out _); int best = 0; for (int i = 1; i < t.Count; i++) if ((t.p[i] - zero).Length < (t.p[best] - zero).Length) best = i;
             t.first = -best * t.step;

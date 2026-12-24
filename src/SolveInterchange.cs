@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Colossal.Mathematics;
+using Game.City;
+using Game.Net;
+using Game.Prefabs;
+using Newtonsoft.Json.Linq;
+using RampSolver;
+using Unity.Entities;
+using Unity.Mathematics;
+using Edge = Game.Net.Edge;
+using Path = System.IO.Path;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// solve_interchange: works out an interchange made to measure for this very place, of any type, and builds it. The shapes come from RampSolver, which
+    /// knows nothing of the game; here the place is read from the city, and the answer becomes roads. When nothing can be built, the question is kept as
+    /// a file (ModsData/CityMcp/interchange-cases) that tests/SolverTest.cs answers again outside the game.
+    /// </summary>
+    internal static class SolveInterchange
+    {
+        private const double kReach = 1400, kCell = 40, kArm = 60;
+        private const int kBuilds = 5, kSeconds = 40, kCases = 30;
+        private static EntityManager EM => City.EM;
+
+        /// <summary>One carriageway that is there: its roads in the direction of its traffic, and the nodes between them.</summary>
+        private sealed class Old { public readonly List<Entity> edges = new List<Entity>(); public readonly List<Entity> nodes = new List<Entity>(); public Track line; }
+
+        private sealed class Ask
+        {
+            public RampSolver.Site site; // as the solver sees it: around 0,0, and in a mirror where traffic keeps left
+            public string joins, type;
+            public float2 origin;
+            public bool left;
+            public RoadKind highway, second, ramp, road, ring;
+            public int most;
+            /// <summary>The carriageways that are there.</summary>
+            public readonly List<Old> old = new List<Old>();
+        }
+
+        public static async Task<object> Run(JObject a)
+        {
+            string list = Fmt.S(a, "list_settings");
+            if (list != null)
+            {
+                var r = Solver.Recipes.Where(x => x.name.IndexOf(list, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                return new { types = Solver.Recipes.Where(x => !x.drawn).Select(x => new { x.name, junction = Word(x.joins), x.about, angles = $"{x.least:0}-{x.most:0}", weaves = x.weaves ? true : (bool?)null }).ToArray(), of_type = r.Count == 0 ? null : r.SelectMany(Settings.List).Distinct().ToArray(), general = Settings.List(null).ToArray() };
+            }
+            bool dry = Fmt.B(a, "dry_run");
+            var ask = await MainThreadSystem.City(() => Read(a));
+            if (!dry) await Saves.BeforeWrite();
+            var watch = Stopwatch.StartNew(); var token = Work.Token;
+            Work.Progress("Working out the interchange");
+            List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Case.Write(ask.site, ask.type ?? "");
+            try
+            {
+                found = await Task.Run(() => Solver.Choose(ask.site, ask.joins, ask.type, p => SolvePreviewSystem.Show(p, ask.origin, ask.left, 60f), () => token.IsCancellationRequested || watch.Elapsed.TotalSeconds > kSeconds));
+                Work.Check();
+            }
+            catch (Exception e) when (!(e is ToolError))
+            {
+                SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f); Mod.log.Warn("solver: " + e);
+                throw new ToolError($"The solver failed on this place, which is a fault of the mod. {Keep(text, "error " + e.GetType().Name + " " + e.Message)}");
+            }
+            if (found.Count == 0) throw new ToolError($"There is no type \"{Fmt.Cut(ask.type, 40)}\" for {Word(ask.joins)}. Types: {string.Join("; ", Solver.Recipes.Where(r => r.joins == ask.joins && !r.drawn).Select(r => r.name))}.");
+            var refused = found.Where(f => f.Value.Best == null).Select(f => $"{f.Key.name}: {f.Value.Why}").ToList(); int none = refused.Count;
+            // The best of each type first, then the second choices.
+            var plans = found.SelectMany(f => f.Value.plans.Select((p, i) => (recipe: f.Key, plan: p, i))).OrderBy(x => x.i).ThenBy(x => x.plan.score).Take(kBuilds).ToList();
+            foreach (var (recipe, plan, _) in plans)
+            {
+                Work.Check(); SolvePreviewSystem.Show(plan, ask.origin, ask.left, 60f);
+                List<Course> courses = null; List<Entity> gone = null; string why = await MainThreadSystem.City(() => Roads(ask, plan, out courses, out gone));
+                if (why != null) { refused.Add($"{recipe.name}: {why}"); continue; }
+                var b = await Tools.Build(new BuildOp
+                {
+                    kind = OpKind.Courses, courses = courses, dryRun = dry,
+                    prepare = op => { if (gone.Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call this again."); op.entities = gone; }
+                });
+                if (!b.ok) { refused.Add($"{recipe.name} ({Math.Max(plan.Size.x, plan.Size.z):0} m): {string.Join(", ", (b.errors ?? new List<string>()).Take(3))}"); continue; }
+                if (!dry) SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f);
+                var off = dry ? default : await Courses.Reached(courses);
+                return new
+                {
+                    ok = true, dry_run = dry ? true : (bool?)null, type = recipe.name, recipe.about, size_m = new[] { Math.Round(plan.Size.x), Math.Round(plan.Size.z) }, b.cost, highest_road_m = Math.Round(plan.Top), tightest_ramp_m = Math.Round(plan.Ramps.Min(t => t.radius)),
+                    settings_used = plan.used, replaced_segments = gone.Count, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
+                    others = found.Where(f => f.Key != recipe && f.Value.Best != null).Take(4).Select(f => new { type = f.Key.name, size_m = Math.Round(Math.Max(f.Value.Best.Size.x, f.Value.Best.Size.z)), highest_road_m = Math.Round(f.Value.Best.Top) }).ToArray(),
+                    ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
+                    note = dry ? "Nothing was built. The player sees the plan in blue for a minute. Change it with type and settings; list_settings names them." : "Ends with roads 1 are open: go on from them with build_highway or build_road, by id."
+                };
+            }
+            SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f);
+            string kept = Keep(text, string.Join("\n", refused));
+            throw new ToolError($"Nothing was built. {string.Join("; ", refused.Take(6))}. {(none == found.Count ? "No type fits with these values: give more room, another place or angle, or change the setting that the reason names." : "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant.")} {kept}");
+        }
+
+        private static string Word(string joins) => joins == "cross" ? "highway_crosses" : joins == "end" ? "highway_ends" : "road_crosses";
+
+        /// <summary>The place, from the city. On the main thread.</summary>
+        private static Ask Read(JObject a)
+        {
+            var ask = new Ask { site = new RampSolver.Site { tries = 120 }, type = Fmt.S(a, "type"), left = City.Sys<CityConfigurationSystem>().leftHandTraffic };
+            string joins = Fmt.Req(a, "junction"), id = Fmt.S(a, "highway"), id2 = Fmt.S(a, "second_highway"), prefab = Fmt.S(a, "prefab");
+            ask.joins = joins == "highway_crosses" ? "cross" : joins == "highway_ends" ? "end" : joins == "road_crosses" ? "road" : throw new ToolError("\"junction\" is highway_crosses, highway_ends or road_crosses.");
+            var site = ask.site;
+            Mainline one = null, two = null;
+            if (id != null)
+            {
+                one = Mainline.Find(id, math.saturate(Fmt.F(a, "t", 0.5f)));
+                if (one.twin == null) throw new ToolError("The highway needs two one-way carriageways.");
+                ask.origin = one.centre;
+            }
+            else
+            {
+                if (!(a["at"] is JArray at)) throw new ToolError("Give \"highway\", the id of a segment of a highway that is there, or \"at\" [x,z] and \"heading_deg\" for new ones.");
+                ask.origin = Fmt.Pos(at);
+            }
+            if (id2 != null)
+            {
+                if (ask.joins != "cross") throw new ToolError("second_highway is for highway_crosses. A highway that ends is built from the interchange outwards: give second_heading_deg.");
+                two = Mainline.Find(id2, 0.5f);
+                if (two.twin == null) throw new ToolError("The second highway needs two one-way carriageways.");
+            }
+            ask.highway = one != null ? one.mine.kind : Kind(prefab ?? "Highway Oneway - 3 lanes");
+            ask.second = two != null ? two.mine.kind : Fmt.S(a, "second_prefab") != null ? Kind(Fmt.S(a, "second_prefab")) : ask.highway;
+            foreach (var k in new[] { ask.highway, ask.second }) if (!k.highway || !k.oneway || k.lanes < 1) throw new ToolError($"\"{k.name}\" is not a one-way highway type, such as Highway Oneway - 3 lanes.");
+            ask.ramp = MadeRoads.One("Highway Oneway - 1 lane", k => k.highway && k.oneway && k.lanes == 1) ?? throw new ToolError("This city has no one-lane highway ramp unlocked yet.");
+            if (ask.joins == "road")
+            {
+                string cross = Fmt.S(a, "crossing_road"); ask.road = cross != null ? RoadKind.Of(City.Find(cross, "road").entity) : MadeRoads.One("Medium Road", k => !k.highway && !k.oneway && k.lanes >= 2 && k.lanes <= 4);
+                if (ask.road == null || ask.road.oneway || ask.road.highway) throw new ToolError("crossing_road has to be a normal two-way road that is unlocked.");
+                site.roadWidth = ask.road.width;
+            }
+            ask.ring = MadeRoads.One("Medium Road Oneway", k => k.oneway && !k.highway && k.lanes == 2);
+            var limits = site.limits; limits.border = math.clamp(ask.highway.width - ask.highway.lanes * (float)limits.lane, 2f, 8f);
+            for (int n = ask.most = ask.highway.lanes; n <= 6; n++) if (n == ask.highway.lanes || Highway.Wider(ask.highway, n) != null) ask.most = n; else break;
+            limits.clear = math.clamp(math.ceil(math.max(ask.highway.above, ask.second.above) - ask.ramp.below + 0.5f), 10f, 14f);
+
+            // The two roads, first as they lie in the world.
+            float gap = Fmt.In(a, "carriageway_gap", 8f, 80f, 24f); var skip = new HashSet<Entity>();
+            if (one != null && two != null) ask.origin = Cross(one, two);
+            site.a = one != null ? Existing(ask, one, "A", skip) : New(a, "A", "heading_deg", "bend_radius", ask, ask.highway, math.max(gap, ask.highway.width), false);
+            if (two != null) site.b = Existing(ask, two, "B", skip);
+            else
+            {
+                if (a["second_heading_deg"] == null) throw new ToolError("Give \"second_heading_deg\": the compass direction, seen from the crossing, in which the second road lies (0 north, 90 east). For highway_ends that is the side it comes from.");
+                var b = New(a, "B", "second_heading_deg", "second_bend_radius", ask, ask.second, math.max(gap, ask.second.width), ask.joins == "end");
+                if (ask.joins == "road") { b.middle.name = "road"; b.middle.kind = RampSolver.Kind.Road; site.road = b.middle; } else site.b = b;
+            }
+            if (a["settings"] is JObject set)
+                foreach (var p in set.Properties())
+                {
+                    double[] v; try { v = p.Value is JArray l ? l.Select(x => (double)x).ToArray() : new[] { (double)p.Value }; } catch (Exception e) when (e is FormatException || e is ArgumentException || e is InvalidCastException || e is OverflowException) { v = null; }
+                    string wrong = Settings.Set(site, p.Name, v); if (wrong != null) throw new ToolError(Fmt.Cut(wrong, 300) + ". list_settings names them all.");
+                }
+            // The land and the water, and what passes through.
+            int m = (int)(kReach / kCell); var y = new double[2 * m + 1, 2 * m + 1];
+            for (int i = 0; i <= 2 * m; i++) for (int k = 0; k <= 2 * m; k++) { var p = ask.origin + new float2((i - m) * (float)kCell, (k - m) * (float)kCell); y[i, k] = Site.Water(p) is float w ? w + 3f : City.Ground(p); }
+            site.land = v => { double x = math.clamp(v.x / kCell + m, 0, 2 * m - 1e-6), z = math.clamp(v.z / kCell + m, 0, 2 * m - 1e-6); int i = (int)x, k = (int)z; x -= i; z -= k; return (y[i, k] * (1 - x) + y[i + 1, k] * x) * (1 - z) + (y[i, k + 1] * (1 - x) + y[i + 1, k + 1] * x) * z; };
+            if (Fmt.B(a, "keep_roads", true))
+            {
+                float r = Fmt.In(a, "look_around", 100f, 1200f, 600f);
+                foreach (var road in Site.Roads(new Bounds2(ask.origin - r, ask.origin + r), skip).OrderBy(x => math.distance(MathUtils.Position(x.curve, 0.5f).xz, ask.origin)).Take(200))
+                {
+                    var c = road.curve; if (MathUtils.Length(c.xz) < 8f) continue;
+                    if (c.a.y < City.Ground(c.a.xz) - 8f && c.d.y < City.Ground(c.d.xz) - 8f) continue; // a tunnel
+                    var pts = Enumerable.Range(0, 9).Select(i => MathUtils.Position(c, i / 8f)).ToList();
+                    var t = Track.Through("existing " + Fmt.Id(road.e), RampSolver.Kind.Fixed, pts.Select(p => Local(ask, p.xz)).ToList(), 5, pts.Select(p => (double)p.y).ToList()); t.width = road.width; site.through.Add(t);
+                }
+            }
+            if (Fmt.B(a, "inside_selection")) { site.inside = Selection.Need().points.Select(p => Local(ask, p)).ToArray(); site.mustStayInside = true; }
+            // So far as in the world; the solver knows only traffic on the right.
+            if (ask.left) { ask.site = site.Mirrored(); foreach (var o in ask.old) o.line = o.line.Mirrored(); }
+            return ask;
+        }
+
+        private static V Local(Ask ask, float2 p) => new V(p.x - ask.origin.x, p.y - ask.origin.y);
+
+        private static RoadKind Kind(string name) => RoadKind.Of(City.Find(name, "road").entity);
+
+        private static RampSolver.Highway New(JObject a, string name, string heading, string bend, Ask ask, RoadKind kind, float gap, bool towards)
+        {
+            if (a[heading] == null) throw new ToolError($"Give \"{heading}\", degrees: 0 is north, 90 east.");
+            double h = (90 - Fmt.Deg(a, heading, 0f)) * Math.PI / 180 + (towards ? Math.PI : 0), r = Fmt.F(a, bend, 0f);
+            if (r != 0 && Math.Abs(r) < 150) throw new ToolError($"{bend}: at least 150 m, above 0 for a bend to the left, below 0 to the right, 0 for straight.");
+            return RampSolver.Highway.Bent(name, new V(), h, towards ? -r : r, 1500, kind.lanes, gap);
+        }
+
+        /// <summary>Where the middle lines of two highways cross.</summary>
+        private static float2 Cross(Mainline one, Mainline two)
+        {
+            var p = Line(one, one.mine, one.dir, null).p; var q = Line(two, two.mine, two.dir, null).p; double best = 1e9; float2 at = one.centre;
+            foreach (var x in p) foreach (var z in q) { double d = (x - z).Length; if (d < best) { best = d; at = new float2((float)(x.x + z.x) / 2f, (float)(x.z + z.z) / 2f); } }
+            if (best > 60) throw new ToolError($"The two highways do not cross within {kReach:0} m of the segments given: the nearest they come is {best:0} m.");
+            return at;
+        }
+
+        /// <summary>A carriageway as far as it runs freely, in world places. old: gets its roads and nodes.</summary>
+        private static Track Line(Mainline m, Mainline.Way w, float2 dir, Old old)
+        {
+            float2 way = Layout.Tangent(EM.GetComponentData<Curve>(w.edge).m_Bezier, w.t); // of its traffic
+            var back = m.Follow(w, -way, (float)kReach); var on = m.Follow(w, way, (float)kReach);
+            var edges = Enumerable.Reverse(back.gone).Concat(on.gone.Skip(1)).ToList(); var pts = new List<float3>();
+            foreach (var e in edges)
+            {
+                var c = EM.GetComponentData<Curve>(e).m_Bezier; var ends = EM.GetComponentData<Edge>(e); // one-way: the curve runs with the traffic
+                if (old != null) { if (old.nodes.Count == 0) old.nodes.Add(ends.m_Start); old.nodes.Add(ends.m_End); old.edges.Add(e); }
+                for (int i = pts.Count == 0 ? 0 : 1; i <= 12; i++) pts.Add(MathUtils.Position(c, i / 12f));
+            }
+            return Track.Through("", RampSolver.Kind.Main, pts.Select(p => new V(p.x, p.z)).ToList(), 5, pts.Select(p => (double)p.y).ToList());
+        }
+
+        /// <summary>A highway that is there. Its middle line is worked out from one carriageway; the two have to run side by side.</summary>
+        private static RampSolver.Highway Existing(Ask ask, Mainline m, string name, HashSet<Entity> skip)
+        {
+            Old mine = new Old(), twin = new Old(); var o = new V(ask.origin.x, ask.origin.y);
+            foreach (var x in new[] { (old: mine, way: m.mine), (old: twin, way: m.twin) })
+            {
+                x.old.line = Line(m, x.way, m.dir, x.old); for (int i = 0; i < x.old.line.Count; i++) x.old.line.p[i] -= o;
+                foreach (var e in x.old.edges) skip.Add(e);
+                // Roads that join at the last node belong to the highway, and do not pass through.
+                foreach (var n in new[] { x.old.nodes[0], x.old.nodes[x.old.nodes.Count - 1] }) foreach (var e in Courses.Ends(n)) skip.Add(e);
+            }
+            var t = mine.line; var middle = t.Beside(name, (ask.left ? 1 : -1) * m.Gap / 2.0, false);
+            middle.first = 0; middle.first = -middle.Nearest(new V());
+            ask.old.Add(mine); ask.old.Add(twin);
+            return new RampSolver.Highway { middle = middle, lanes = m.mine.kind.lanes, gap = m.Gap, stays = true };
+        }
+
+        /// <summary>The roads of a plan as the game builds them, and the ones that go for it. Null, or why not. On the main thread.</summary>
+        private static string Roads(Ask ask, Plan plan, out List<Course> courses, out List<Entity> gone)
+        {
+            courses = new List<Course>(); gone = new List<Entity>();
+            // Existing highways are replaced from node to node. Which carriageway a track is, its place says: a type may have turned the highway round.
+            var own = new Dictionary<string, Old>();
+            foreach (var t in plan.tracks.Where(t => t.kind == RampSolver.Kind.Main))
+            {
+                var at = t.At(t.first + t.Length / 2, out double h);
+                var o = ask.old.Where(x => { x.line.At(x.line.Nearest(at), out double g); return Math.Cos(g - h) > 0.5; }).OrderBy(x => (x.line.At(x.line.Nearest(at), out _) - at).Length).FirstOrDefault();
+                if (o != null && t.floor != null) own[t.name] = o;
+            }
+            plan.Trim(kArm, (t, s, way) =>
+            {
+                if (!own.TryGetValue(t.name, out var o)) return s;
+                double best = 1e9;
+                foreach (var n in o.nodes) { double x = (t.Nearest(Flat(ask, EM.GetComponentData<Node>(n).m_Position)) - s) * way; if (x >= 0 && x < best) best = x; }
+                return s + way * (best < 1e9 ? best : 0);
+            });
+            var cut = new Pieces(plan, ask.most); if (ask.left) cut.Mirror();
+            var road = new List<Course>(); var used = new Dictionary<Old, List<int>>();
+            foreach (var b in cut.bits)
+            {
+                RoadKind same = b.track.StartsWith("B", StringComparison.Ordinal) ? ask.second : ask.highway;
+                var k = b.kind == RampSolver.Kind.Main ? (b.lanes == same.lanes ? same : Highway.Wider(same, b.lanes) ?? same) : b.ring ? ask.ring ?? Highway.Wider(ask.ramp, 2) : b.kind == RampSolver.Kind.Ramp ? (b.lanes == 1 ? ask.ramp : Highway.Wider(ask.ramp, b.lanes) ?? ask.ramp)
+                    : ask.road != null && b.twoWay ? ask.road : ask.ring;
+                if (k == null) return "this city has no one-way road unlocked for the roundabout";
+                var c = new Course { prefab = k.entity, curve = new Bezier4x3(World(ask, b.a), World(ask, b.b), World(ask, b.c), World(ask, b.d)), nodeA = World(ask, cut.nodes[b.from]), nodeB = World(ask, cut.nodes[b.to]) };
+                if (b.kind == RampSolver.Kind.Main && own.TryGetValue(b.track, out var o))
+                {
+                    if (!used.TryGetValue(o, out var at)) used[o] = at = new List<int>();
+                    foreach (bool start in new[] { true, false })
+                    {
+                        int i = o.nodes.FindIndex(n => math.distance(EM.GetComponentData<Node>(n).m_Position.xz, (start ? c.curve.a : c.curve.d).xz) < 9f);
+                        if (i < 0 || cut.bits.Count(x => x.from == (start ? b.from : b.to) || x.to == (start ? b.from : b.to)) > 1) continue; // only the ends of what is new
+                        var p = EM.GetComponentData<Node>(o.nodes[i]).m_Position; at.Add(i);
+                        if (start) { c.from = o.nodes[i]; c.curve.b += p - c.curve.a; c.curve.a = p; c.nodeA = p; } else { c.to = o.nodes[i]; c.curve.c += p - c.curve.d; c.curve.d = p; c.nodeB = p; }
+                    }
+                }
+                road.Add(c);
+            }
+            foreach (var o in own.Values.Distinct())
+            {
+                if (!used.TryGetValue(o, out var at) || at.Count < 2) return "the highway is not free for long enough on both sides of the middle, or its two directions do not run side by side";
+                for (int i = at.Min(); i < at.Max(); i++) gone.Add(o.edges[i]);
+            }
+            courses = road;
+            return null;
+        }
+
+        private static V Flat(Ask ask, float3 p) { var v = Local(ask, p.xz); return ask.left ? new V(-v.x, v.z) : v; }
+        private static float3 World(Ask ask, P p) => new float3((float)p.x + ask.origin.x, (float)p.y, (float)p.z + ask.origin.y);
+
+        /// <summary>Keeps the question and what came of it, the newest few.</summary>
+        private static string Keep(string text, string what)
+        {
+            try
+            {
+                string dir = Path.Combine(Config.Dir, "interchange-cases"); Directory.CreateDirectory(dir);
+                foreach (var f in Directory.GetFiles(dir, "case-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(kCases - 1)) File.Delete(f);
+                string name = $"case-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.txt";
+                File.WriteAllText(Path.Combine(dir, name), text + string.Concat(what.Split('\n').Select(l => "said " + l + "\n")));
+                return $"Kept as {name} for the mod's author.";
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Mod.log.Warn("interchange case: " + e.GetType().Name); return ""; }
+        }
+    }
+}
