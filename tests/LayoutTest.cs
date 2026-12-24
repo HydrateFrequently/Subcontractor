@@ -63,6 +63,11 @@ static class L { static int bad; static void Ok(string n, bool c, object x=null)
   // Joins.
   var j=Layout.Join(V(0,0,10),new float2(0,1),V(100,100,20),new float2(1,0)); Ok("quarter turn is an arc", Math.Abs(Layout.Radius(j)-100)<4, Layout.Radius(j)); Ok("join keeps an even slope", Math.Abs(MathUtils.Position(j,0.5f).y-15)<0.01);
   Ok("straight join", Layout.Radius(Layout.Join(V(0,0),new float2(0,1),V(0,100),new float2(0,1)))>1e5);
+  // Arcs where one curve bends too much: every one joins on without a kink and keeps its radius.
+  { int found=0,wrongs=0,wider=0; string say=""; var rn=new System.Random(5); for (int k=0;k<4000;k++) { var a=V((float)rn.NextDouble()*50,0,100); var b=V((float)(rn.NextDouble()-0.5)*160,150+(float)rn.NextDouble()*400,100+(float)rn.NextDouble()*10); double w=(rn.NextDouble()-0.5)*1.2; var u=new float2(0,1); var v=new float2((float)Math.Sin(w),(float)Math.Cos(w));
+     float ra; var l=Layout.Arcs(a,u,b,v,250,out ra); if (l==null) continue; found++; if (ra>Layout.Radius(Layout.Join(a,u,b,v))) wider++; bool ok=math.distance(l[0].a,a)<1e-3f&&math.distance(l[l.Count-1].d,b)<1e-3f&&math.dot(Layout.Tangent(l[0],0),u)>0.99999f&&math.dot(Layout.Tangent(l[l.Count-1],1),v)>0.99999f;
+     for (int i=0;i<l.Count;i++) { ok&=Layout.Radius(l[i])>ra*0.92f&&MathUtils.Length(l[i].xz)>23&&MathUtils.Length(l[i].xz)<153; if (i>0) ok&=l[i].a.Equals(l[i-1].d)&&math.dot(Layout.Tangent(l[i-1],1),Layout.Tangent(l[i],0))>0.99995f; } if (!ok) { wrongs++; if (say=="") say=a+" "+b+" "+v+" "+ra+": "+string.Join(" ",l.Select(x=>MathUtils.Length(x.xz)+"/"+Layout.Radius(x))); } }
+    Ok("arcs keep their radius and join on",wrongs==0&&found>1500&&wider>300,$"{found} found, {wider} wider than one curve, {wrongs} wrong {say}"); }
   // Routes.
   var r=new Layout.Route(new[]{new float2(0,0),new float2(0,1000)},null,null); Ok("straight route", Math.Abs(r.Length-1000)<0.5&&r.radius>1e5&&r.off<0.1);
   var circle=Enumerable.Range(0,7).Select(i=>new float2(500*(float)Math.Cos(i*Math.PI/6),500*(float)Math.Sin(i*Math.PI/6))).ToArray(); r=new Layout.Route(circle,null,null); Ok("points on a circle give wide bends", r.radius>450&&r.off<20, r.radius+" "+r.off);

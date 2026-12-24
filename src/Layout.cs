@@ -614,6 +614,52 @@ namespace CityMcp
             return new Bezier4x3(a, new float3(a.x + leave.x * h, math.lerp(a.y, b.y, 1f / 3f), a.z + leave.y * h), new float3(b.x - arrive.x * h, math.lerp(a.y, b.y, 2f / 3f), b.z - arrive.y * h), b);
         }
 
+        /// <summary>
+        /// From a to b as an exact arc, a straight part and another arc of the same radius, where one curve (Join) would bend too sharply. The widest
+        /// radius that fits, of the usual ones, or null when none of at least floor does. Pieces shorter than the game likes are left out of the choice.
+        /// </summary>
+        public static List<Bezier4x3> Arcs(float3 a, float2 leave, float3 b, float2 arrive, float floor, out float radius)
+        {
+            float chord = math.distance(a.xz, b.xz);
+            foreach (float r in new[] { 2000f, 1500f, 1100f, 850f, 700f, 600f, 500f, 420f, 350f, 300f, 250f }.Where(x => x >= floor))
+            {
+                List<Bezier4x3> best = null; float least = chord * 1.15f + 1f;
+                foreach (int first in new[] { 1, -1 })
+                    foreach (int last in new[] { 1, -1 })
+                    {
+                        // 1: a bend to the right. The straight part w touches both circles.
+                        float2 v = b.xz + Right(arrive) * (last * r) - a.xz - Right(leave) * (first * r);
+                        float k = (first - last) * r, t2 = math.lengthsq(v) - k * k; if (t2 < 0f) continue;
+                        float t = math.sqrt(t2); if (t2 + k * k < 1f) continue;
+                        float2 w = math.normalize(v * t + Right(v) * k);
+                        Func<float2, float2, int, float> turn = (from, to, side) => { float x = math.atan2(math.dot(Right(from), to), math.dot(from, to)) * side; return x < -1e-3f ? x + 2f * math.PI : math.max(0f, x); };
+                        float o = turn(leave, w, first), i = turn(w, arrive, last), length = (o + i) * r + t;
+                        if (o > 1.8f || i > 1.8f || length > least) continue;
+                        var parts = new[] { o * r, t, i * r };
+                        if (parts.Any(x => x > 0.05f && x < 25f)) continue;
+                        var l = new List<Bezier4x3>(); float3 at = a; float2 d = leave; float done = 0f;
+                        for (int n = 0; n < 3; n++)
+                        {
+                            if (parts[n] <= 0.05f) continue;
+                            float s = n == 0 ? first / r : n == 1 ? 0f : last / r; int cuts = math.max(1, (int)math.ceil(parts[n] / 150f - 0.01f));
+                            for (int c = 1; c <= cuts; c++)
+                            {
+                                float len = parts[n] / cuts, x = len * s; float2 side = Right(d);
+                                float2 q = at.xz + (s == 0f ? d * len : d * (math.sin(x) / s) + side * ((1f - math.cos(x)) / s)); float2 e = math.normalize(d * math.cos(x) + side * math.sin(x));
+                                done += len; var to = new float3(q.x, math.lerp(a.y, b.y, done / length), q.y);
+                                l.Add(Join(at, d, to, e)); at = to; d = e;
+                            }
+                        }
+                        if (l.Count == 0 || math.distance(at.xz, b.xz) > 0.3f) continue;
+                        // The last bit of rounding goes into the last piece, so that it ends exactly on the node.
+                        var z = l[l.Count - 1]; l[l.Count - 1] = Join(z.a, Tangent(z, 0f), b, arrive);
+                        best = l; least = length;
+                    }
+                if (best != null) { radius = r; return best; }
+            }
+            radius = 0f; return null;
+        }
+
         /// <summary>The tightest radius of a curve in metres.</summary>
         public static float Radius(Bezier4x3 c)
         {
