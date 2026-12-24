@@ -44,8 +44,19 @@ namespace CityMcp
                 });
         }
 
-        public static async Task<object> Draw(JObject a)
+        public static Task<object> Draw(JObject a) => Draw(a, null);
+
+        /// <summary>A picture that shows all of a plan, and what is around it. Small, because it stays in the chat.</summary>
+        internal static async Task<ImageResult> Plan(Overlay over)
         {
+            Canvas.Frame(over, out var c, out float r);
+            return (ImageResult)await Draw(new JObject { ["x"] = c.x, ["z"] = c.y, ["radius"] = r, ["size"] = 640 }, over);
+        }
+
+        /// <summary>over: a plan drawn on top of the map.</summary>
+        internal static async Task<object> Draw(JObject a, Overlay over)
+        {
+            float most = over == null ? 2500f : 6000f;
             int size = Fmt.I(a, "size", 512, 256, 768); // a picture stays in the chat and is read again at every step: 512 is about 350 tokens, 768 about 800
             var (c, r, outline) = await MainThreadSystem.City(() =>
             {
@@ -55,8 +66,10 @@ namespace CityMcp
                     Shape.Bounds(Selection.Need().points, out var lo, out var hi);
                     return ((lo + hi) * 0.5f, math.clamp(math.cmax(hi - lo) * 0.6f, 50f, 2500f), sel);
                 }
-                return (Fmt.Pos(a), math.clamp(Fmt.F(a, "radius"), 50f, 2500f), sel);
+                return (Fmt.Pos(a), math.clamp(Fmt.F(a, "radius"), 50f, most), sel);
             });
+            // So far out a house or a zone cell is under 2 pixels: only roads and tracks are read then, and coarser.
+            bool far = r > 2500f;
 
             const int G = 97; // ground samples per side
             var height = new float[G * G];
@@ -77,7 +90,8 @@ namespace CityMcp
             var box = new Bounds2(c - r, c + r);
             Entity[] nets = null, blocks = null;
             await MainThreadSystem.City<object>(() => { var l = City.Nets(box); nets = l.AsArray().ToArray(); l.Dispose(); return null; });
-            await MainThreadSystem.City<object>(() => { var l = City.Blocks(box); blocks = l.AsArray().ToArray(); l.Dispose(); return null; });
+            if (far) blocks = new Entity[0];
+            else await MainThreadSystem.City<object>(() => { var l = City.Blocks(box); blocks = l.AsArray().ToArray(); l.Dispose(); return null; });
 
             var roads = new List<Road>();
             var buildings = new HashSet<Entity>();
@@ -85,13 +99,13 @@ namespace CityMcp
             {
                 var em = City.EM; var e = nets[i];
                 if (!em.Exists(e) || !em.HasComponent<Game.Net.Edge>(e) || em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) return;
-                if (em.HasBuffer<ConnectedBuilding>(e)) foreach (var b in em.GetBuffer<ConnectedBuilding>(e, true)) buildings.Add(b.m_Building);
+                if (!far && em.HasBuffer<ConnectedBuilding>(e)) foreach (var b in em.GetBuffer<ConnectedBuilding>(e, true)) buildings.Add(b.m_Building);
                 if (em.HasComponent<Owner>(e)) return; // pieces inside buildings
                 var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
                 bool road = em.HasComponent<RoadData>(prefab), track = em.HasComponent<TrackData>(prefab);
-                if (!road && !track && !em.HasComponent<PathwayData>(prefab)) return;
+                if (!road && !track && (far || !em.HasComponent<PathwayData>(prefab))) return;
                 var curve = em.GetComponentData<Curve>(e);
-                int n = math.clamp((int)(curve.m_Length / 12f), 1, 16);
+                int n = math.clamp((int)(curve.m_Length / (far ? 40f : 12f)), 1, 16);
                 var line = new float2[n + 1];
                 for (int k = 0; k <= n; k++) line[k] = MathUtils.Position(curve.m_Bezier, k / (float)n).xz;
                 float width = em.HasComponent<NetGeometryData>(prefab) ? em.GetComponentData<NetGeometryData>(prefab).m_DefaultWidth : 4f;
@@ -156,19 +170,20 @@ namespace CityMcp
                         int shade = (int)math.clamp(200 + slope * 160, 120, 245);
                         v.Set(x, y, (shade * 235 / 255) << 16 | shade << 8 | shade * 215 / 255);
                     }
-                float grid = r <= 300 ? 100 : r <= 1000 ? 250 : 500;
+                float grid = r <= 300 ? 100 : r <= 1000 ? 250 : r <= 2500 ? 500 : 1000;
                 for (float g = math.ceil((c.x - r) / grid) * grid; g <= c.x + r; g += grid) v.Line(new[] { new float2(g, c.y - r), new float2(g, c.y + r) }, 0, 0x9AA39A, 1f);
                 for (float g = math.ceil((c.y - r) / grid) * grid; g <= c.y + r; g += grid) v.Line(new[] { new float2(c.x - r, g), new float2(c.x + r, g) }, 0, 0x9AA39A, 1f);
                 foreach (var q in cells) v.Polygon(q.corners, q.color, 0.45f);
                 foreach (var q in houses) v.Polygon(q.corners, q.color);
                 foreach (var q in roads) v.Line(q.line, q.width, q.color);
-                if (outline != null) v.Line(outline, 3f, 0xE0218A, 2.5f, true);
+                if (over != null) v.Plan(over);
+                else if (outline != null) v.Line(outline, 3f, 0xE0218A, 2.5f, true);
                 return new ImageResult
                 {
                     jpeg = ImageConversion.EncodeArrayToJPG(v.px, GraphicsFormat.R8G8B8A8_SRGB, (uint)size, (uint)size, 0, 85),
-                    note = $"North is up. x {c.x - r:0} to {c.x + r:0}, z {c.y - r:0} to {c.y + r:0}; {2 * r / size:0.##} m per pixel; grid lines at multiples of {grid:0} m. " +
-                           "Roads dark grey, highways orange, tracks brown, paths beige, water blue. Buildings: residential green, commercial blue, industrial yellow, office violet-blue, other purple. " +
-                           "Pale squares are empty zone cells, white when not zoned. The player's selection is outlined in pink. Buildings without a road connection are not drawn."
+                    note = (over == null ? "" : Canvas.Key) + $"North is up. x {c.x - r:0} to {c.x + r:0}, z {c.y - r:0} to {c.y + r:0}; {2 * r / size:0.##} m per pixel; grid lines at multiples of {grid:0} m. " +
+                           (over != null ? "Existing roads dark grey, highways orange, tracks brown, water blue." + (far ? " Buildings are left out." : "") : "Roads dark grey, highways orange, tracks brown, paths beige, water blue. Buildings: residential green, commercial blue, industrial yellow, office violet-blue, other purple. " +
+                           "Pale squares are empty zone cells, white when not zoned. The player's selection is outlined in pink. Buildings without a road connection are not drawn.")
                 };
             });
         }
