@@ -41,10 +41,12 @@ namespace CityMcp
             Line3.Segment line = ToolRaycastSystem.CalculateRaycastLine(cam);
             var ground = City.Sys<TerrainSystem>().GetHeightData();
             float t = 2f;
-            if (TerrainUtils.Raycast(ref ground, line, false, out float land, out _)) t = land;
-            var water = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
+            if (TerrainUtils.Raycast(ref ground, line, false, out float land, out _, out _)) t = land;
+            var depths = City.Sys<WaterSystem>().GetSurfaceData(out var deps);
             deps.Complete();
-            if (WaterUtils.Raycast(ref water, ref ground, line, false, out float wet)) t = math.min(t, wet);
+            // The game's water grid also covers dry land, as a coarser copy of the ground, so a hit counts only where there is water.
+            var water = new WaterSurfacesData(depths, default, false);
+            if (WaterUtils.Raycast(ref water, ref ground, line, false, out float wet, out _) && WaterUtils.SampleDepth(ref depths, MathUtils.Position(line, wet)) > 0.2f) t = math.min(t, wet);
             return t > 1f ? (float2?)null : MathUtils.Position(line, t).xz;
         }
     }
