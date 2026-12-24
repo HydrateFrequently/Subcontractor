@@ -809,17 +809,17 @@ namespace CityMcp
         }
 
         // What a helper is told before its job. The window shows these too, see Guides.Fixed.
-        internal const string AreaText = "[You build one area of a bigger plan. Only this area is yours: the mod refuses changes outside it, except a road that crosses the edge to end on an existing junction, road or road end up to 50 m past it. " +
-            "The contents include a 50 m margin around the area. \"join\" lists the open road ends and junctions there, and the main road ends in the area: join every one that your streets meet or line up with, with a street that ends on it (its id as the point's entity). Continue a main road that ends in your area with the same road type up to your next junction. Leave no street ending just short of another road. " +
-            "Other helpers build other areas at the same time, never next to yours. Zone only inside the area. Demolish only what you built yourself, never the plan's main roads. " +
-            "Build what the brief asks, check that your roads join, then end your reply in one or two lines. The mod checks that nothing was left unjoined.]\n";
-        internal static string PieceText => "[You build one piece of a bigger highway plan: one interchange or one stretch. Only this piece is yours. Earlier pieces are built and checked, later ones are not built yet, so leave the ends for them open. " +
-            "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. It finds a good spot along the highway by itself. If it is refused, follow its reason. " +
+        internal const string AreaText = "[You build one area of a bigger plan. Only this area is yours: changes outside are refused, except a road that crosses the edge to end on an existing junction, road or road end up to 50 m past it. " +
+            "The contents include a 50 m margin. \"join\" lists the open road ends and junctions there, and the main road ends in the area: join every one that your streets meet or line up with, with a street that ends on it (its id as the point's entity). Continue a main road that ends in your area with the same road type to your next junction. Leave no street ending just short of another road. " +
+            "Other helpers build at the same time, never next to you. Zone only inside the area. Demolish only what you built yourself, never the plan's main roads. " +
+            "Build what the brief asks and check that your roads join: the mod checks it too. End your reply in one or two lines.]\n";
+        internal static string PieceText => "[You build one piece of a bigger highway plan: an interchange or a stretch. Only this piece is yours. Earlier pieces are built and checked, later ones are not built yet: leave the ends for them open. " +
+            "An interchange on an existing highway: one call of place_interchange with the highway segment and t from there_now. It finds a good spot by itself. If it is refused, follow its reason. " +
             (Mod.Diagnostics ? "A stretch: one call of build_highway, not as a dry run, with its few points and the open ends it starts and ends at (both carriageways). The mod makes the bends, the heights and straight parts for later interchanges; do not work them out. "
                 : "A stretch: build_road with a one-way highway for each direction, from open end to open end by id, with smooth on the points. Traffic runs from the first point to the last. ") +
             "Avoid weaving where you can. Every road that crosses the highway goes over or under it. The mod checks that no highway ends stop short of each other and no traffic runs head-on. " +
-            "Do not look around more than you need. End your reply in one line.]\n";
-        internal const string MendText = "Build each of them now with build_road, going around what is in the way, and join them to the roads that are there. No area starts before they exist, and the mod checks that they do. " +
+            "Look around no more than you need. End your reply in one line.]\n";
+        internal const string MendText = "Build each now with build_road, around what is in the way, joined to the roads that are there. The mod checks them, and no area starts before they exist. " +
             "End your reply in one line: what you built, and anything you could not build and why.";
 
         /// <summary>One interchange or stretch: what it is, what is there, and the whole plan in a sentence. Nothing else, so its memory stays short.</summary>
