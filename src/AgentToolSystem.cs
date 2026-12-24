@@ -101,12 +101,12 @@ namespace CityMcp
         public bool? overlap_allowed;
         /// <summary>The player's Anarchy switch was on for this build.</summary>
         public bool? anarchy;
-        /// <summary>Zoned buildings this build removes (or, in a preview, would remove), counted as the game decides it, not guessed from the line.</summary>
-        public int? zoned_buildings_demolished;
         public int? trees_removed;
         public int? trees_left_protected;
         public int cost;
         public List<string> created;
+        /// <summary>Zoned buildings that the game takes away for it, also those that only a pillar of a bridge hits.</summary>
+        [Newtonsoft.Json.JsonIgnore] public int zoned;
         /// <summary>In place of created, for a grid or a row.</summary>
         public int? created_count;
         /// <summary>The open ends of new roads: where the agent connects the next piece, without looking again.</summary>
@@ -507,8 +507,7 @@ namespace CityMcp
             if (errors.Count > 0) r.errors = new List<string>(errors);
             if (warnings.Count > 0) r.warnings = new List<string>(warnings);
             m_Restore = r.ok && !m_Op.dryRun && m_Op.undo != null ? new Restore(m_Op, m_TempQuery) : null;
-            m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
-            if (m_Zoned > 0 && r.ok) r.zoned_buildings_demolished = m_Zoned;
+            r.zoned = m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
         }
 
         /// <summary>

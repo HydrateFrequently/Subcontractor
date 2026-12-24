@@ -25,6 +25,11 @@ static class F { static int bad; static void Ok(string n, bool c, object x=null)
   if (p!=null) { var o=Fit.Others(l,a,Fit.kSteep,true,true).Where(x=>x.cost<p.ask.cost-0.01f).Count(x=>Fit.Try(l,x,out Fit.Miss _)!=null); Ok("nothing that differs less fits", o==0, o); }
   p=Solve(l,a,false,false,out k); Ok("with nothing allowed to move it does not invent a road", p==null||Sound(p)&&!p.ask.Moved, (p?.ask.change??"none")+", tries "+k);
   p=Solve(l,a,false,true,out k); Ok("only the end that may move moves", p!=null&&p.ask.Moved&&math.all(p.ask.movedA==0f), p?.ask.change);
+  // A mountain that falls away faster than a road may: no bridge of 90 m unless it is asked for.
+  l=Flat(); l.ground=q=>q.y<600?200:q.y<900?200-(q.y-600)*0.4f:80; a=new Fit.Ask { points=new List<float2>{new float2(0,0),new float2(0,2600)}, slope=0.04f, floor=350f, reach=16f, above=5f, below=-1f };
+  p=Fit.Try(l,a,out m); Ok("a very high bridge is refused, with the place and the height", p==null&&m.kind=="high"&&m.by>40f, m?.text);
+  a.tall=150f; p=Fit.Try(l,a,out m); Ok("and built when a high bridge is asked for", p!=null&&p.highest>80f&&Sound(p), m?.text??p.highest.ToString());
+  l=Flat(); p=Fit.Try(l,Q(new float2(0,0),N,170,new float2(0,2600),N,100),out m); Ok("an open end that is 70 m up itself is not refused for its height", p!=null&&Sound(p), m?.text);
   // Buildings.
   Func<float2,bool,Fit.House> H=(q,placed)=>new Fit.House { at=q, front=N, half=new float2(16,16), bottom=100, top=130, placed=placed, name="House", id="2:2" };
   l=Flat(); l.houses.Add(H(new float2(5,600),false)); l.houses.Add(H(new float2(-20,900),false)); l.houses.Add(H(new float2(200,900),false)); a=Q(new float2(0,0),N,100,new float2(0,1500),N,100); p=Fit.Try(l,a,out m); Ok("zoned buildings are built over and counted, those beside it stay", p!=null&&p.gone.Count==2, m?.text??p.gone.Count.ToString());
