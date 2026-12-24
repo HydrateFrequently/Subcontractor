@@ -495,6 +495,13 @@ namespace CityMcp
             {
                 var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Join : 0f).Run(m_DefinitionQuery, m_TempQuery, m_WarnedQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
+                // A helper's road may run past its area to join a road, but never out of the player's own selection while Stay inside is on.
+                var player = Plans.KeptInSelection(job, Selection.Stay, Selection.Current?.points != null) ? Selection.Current.points : null;
+                if (outside == null && player != null)
+                {
+                    var past = new AreaCheck(EntityManager, player, m_Op).Run(m_DefinitionQuery, m_TempQuery, m_WarnedQuery);
+                    if (past != null) { r.ok = false; errors.Add(past); }
+                }
             }
             if (job != null && r.ok && !m_Op.dryRun)
             {

@@ -1166,6 +1166,9 @@ namespace CityMcp
         /// worked out the ramp. In a job of a plan, the same rule as for replace_road: only what this plan built or lists for demolition,
         /// and helpers keep the main roads. Null when allowed, and outside a plan, where the tool's own question to the player counts.
         /// </summary>
+        /// <summary>A helper of an area is held to the player's selection too, when Stay inside is on: its road may pass its area's edge to join a road, never the selection's.</summary>
+        public static bool KeptInSelection(object job, bool stay, bool selected) => job is Job j && j.area != null && stay && selected;
+
         public static string Replaces(object job, IEnumerable<string> ids, string what = "This ramp")
         {
             if (!(job is Job j) || j.plan == null) return null;
