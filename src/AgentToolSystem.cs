@@ -245,6 +245,7 @@ namespace CityMcp
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            Bench.Preload();
             Undo.Clear();
             Highway.Forget();
             Plans.CityChanged();

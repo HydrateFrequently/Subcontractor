@@ -33,6 +33,9 @@ namespace CityMcp
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
         public static Action<string, JObject, JObject, long, string> Called; // tool, args, answer, ms, the job of a split build or null
 
+        /// <summary>Why nobody but the standard test may change the city now, or null.</summary>
+        public static volatile string Reserved;
+
         internal static string Instructions =>
             "Controls a running Cities: Skylines II city. Units are metres; x is east, z is north, the map centre is 0,0. " +
             "Entity ids look like \"123:4\" and can go stale after building, so query again after changes. " +
@@ -162,7 +165,7 @@ namespace CityMcp
                 Work.Here = job; // the job's area, cost and undo follow this call, also into its main-thread work
                 Work.Check();
                 Known(tool, args);
-                string refused = Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
+                string refused = who?.bench == true ? null : Reserved != null && tool.writes ? Reserved : Contract.Refuse(tool.name, tool.writes, args, Chat.Busy);
                 if (refused != null) throw new ToolError(refused);
                 refused = Plans.Refuse(tool.name, tool.writes, args, who);
                 if (refused != null) throw new ToolError(refused);

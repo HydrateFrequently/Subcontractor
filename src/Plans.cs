@@ -13,6 +13,8 @@ namespace CityMcp
     {
         public bool chat;
         public string job;
+        /// <summary>The standard test (Bench): it needs no contract, and nothing else may change the city while it runs.</summary>
+        public bool bench;
     }
 
     /// <summary>

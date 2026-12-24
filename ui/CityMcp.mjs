@@ -296,6 +296,7 @@ function Agents({ a, busy, onDone }) {
 /** Settings: the text size, and what is needed only now and then. */
 function Settings({ s, agent, who, turn, redraw, usual }) {
   const text = (n) => { setTextSize(n); redraw(); };
+  const [sure, setSure] = React.useState(false);
   const row = (name, more, ...buttons) => h("div", { key: name, className: "citymcp-row citymcp-set-row" }, h("div", { className: "citymcp-text" }, name, more ? h("div", { className: "citymcp-dim" }, more) : null), h("div", { className: "citymcp-row" }, ...buttons));
   return h("div", { className: "citymcp-page citymcp-settings" },
     pageHead("Settings", () => turn("")),
@@ -307,7 +308,16 @@ function Settings({ s, agent, who, turn, redraw, usual }) {
     s.connected && agent.who ? row("Agent", who, agent.who === "app" ? act("Change", () => turn("agents")) : null) : null,
     // A second program (a test, Claude Code in a terminal) also needs Connect: without this row it could only pair while the chat was not connected.
     s.connected ? row("Other programs", s.clients > 1 ? s.clients - 1 + " used the city in the last 10 minutes" : "Let in a test or Claude Code in a terminal as well. It does not answer in the chat.", act("Connect another", () => { trigger(G, "connect"); turn(""); })) : null,
-    s.clients ? row("Connection", s.connected ? "Ends it for the chat and all other programs" : "Ends it for all programs", act("Disconnect", () => trigger(G, "disconnect"))) : null);
+    s.clients ? row("Connection", s.connected ? "Ends it for the chat and all other programs" : "Ends it for all programs", act("Disconnect", () => trigger(G, "disconnect"))) : null,
+    s.bench ? benchRow(row, s.bench, sure, setSure) : null);
+}
+
+/** Only with diagnostics on in config.json: the standard test (Bench.cs). It loads another city, so it asks first. */
+function benchRow(row, b, sure, setSure) {
+  const run = () => { setSure(false); trigger(G, "bench", "run"); };
+  if (b.running) return row("Standard test", b.status || "Running", act("Stop", () => trigger(G, "bench", "stop")));
+  if (sure) return row("Standard test", b.in_city ? "Saves your city under a new name, then leaves it and loads a test city. Start?" : "Loads a new test city. What is open now is not saved. Start?", act("Start", run), act("Cancel", () => setSure(false)));
+  return row("Standard test", b.last || "Tries the building tools in a test city, without AI. Takes some minutes.", act("Run", () => setSure(true)));
 }
 
 // Not in the window's state: closing the window or opening a menu must not lose the text.
