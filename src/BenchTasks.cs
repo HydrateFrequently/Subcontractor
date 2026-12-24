@@ -55,6 +55,7 @@ namespace CityMcp
             await Part("Even slope", new float2(450f, 250f), SlopeTask);
             // Last, so that the places of the parts before stay as they were. Flat along the highway, so that it has no cuttings: the joint asked for must be accepted.
             await Part("Ramps partway", new float2(1100f, 500f), c => RampTask(c, false), c => new[] { new Bounds2(c + new float2(-1000f, 240f), c + new float2(1000f, 360f)) });
+            await Networks();
         }
 
         // ---- the tasks ----
@@ -346,6 +347,7 @@ namespace CityMcp
         {
             /// <summary>ok: it answered with data, and did not refuse. Ok: and it says that it worked.</summary>
             public bool ok; public JObject data; public string text;
+            public byte[] picture;
             /// <summary>How long the call took, waits for pending work included.</summary>
             public long ms;
             public bool Ok => ok && (bool?)data["ok"] != false;
@@ -369,8 +371,8 @@ namespace CityMcp
                 for (; ; )
                 {
                     var r = Mcp.Run(name, a, stop.Token, () => false, who);
-                    var said = new Said { ok = r["isError"] == null, text = (string)r["content"]?[0]?["text"] };
-                    if (said.ok) try { said.data = Json.Parse(said.text); } catch (JsonException) { said.ok = false; }
+                    var parts = BenchReport.Answer(r);
+                    var said = new Said { ok = r["isError"] == null && parts.data != null, text = parts.text, data = parts.data, picture = parts.picture };
                     if (said.ok && (bool?)said.data["pending"] == true) { name = "wait_for_work"; a = new JObject { ["work_id"] = said.data["work_id"] }; continue; }
                     said.ms = watch.ElapsedMilliseconds;
                     m_Part.calls++;

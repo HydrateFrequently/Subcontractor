@@ -22,8 +22,13 @@ namespace CityMcp
         /// <summary>The chat's own count for the running prompt (not the helpers'): input, cached, output.</summary>
         public static (long input, long cached, long output) Prompt() { lock (s_Lock) { s_Prompt.TryGetValue("bridge", out var b); return (b.input, b.cached, b.output); } }
 
+        private static int s_Turns; private static long s_Longest; private static long? s_Thinking;
+
+        /// <summary>Of the chat's running prompt: the model's answers, the longest in tokens, and the thinking tokens. Null for what the app did not say.</summary>
+        public static (int? turns, long longest, long? thinking) Turns() { lock (s_Lock) return (s_Turns > 0 ? s_Turns : (int?)null, s_Longest, s_Thinking); }
+
         /// <summary>A new prompt starts: its count starts at 0, the session's goes on.</summary>
-        public static void Start() { lock (s_Lock) s_Prompt.Clear(); }
+        public static void Start() { lock (s_Lock) { s_Prompt.Clear(); s_Turns = 0; s_Longest = 0; s_Thinking = null; } }
 
         /// <summary>
         /// The running totals of one answer, or of a whole prompt when the bridge counts. input: all tokens sent, cached or not. Only growth is added to the session.
@@ -50,6 +55,13 @@ namespace CityMcp
                 string job = Json.Str(e["job"]);
                 long cached = e["cached"]?.Type == JTokenType.Integer ? Clamp(e["cached"]) : 0;
                 Set(job == null ? "bridge" : "job " + job, Clamp(e["input"]), Clamp(e["output"]), cached);
+                if (job == null)
+                    lock (s_Lock)
+                    {
+                        if (e["turns"]?.Type == JTokenType.Integer) s_Turns = (int)Math.Max(0, Math.Min(100000, Clamp(e["turns"])));
+                        if (e["longest"]?.Type == JTokenType.Integer) s_Longest = Math.Max(0, Clamp(e["longest"]));
+                        if (e["thinking"]?.Type == JTokenType.Integer && Clamp(e["thinking"]) >= 0) s_Thinking = Clamp(e["thinking"]);
+                    }
             }
         }
 

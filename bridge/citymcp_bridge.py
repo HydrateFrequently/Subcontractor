@@ -603,8 +603,19 @@ class Tokens:
             return False
         old = self.answers.get(self.now, {})
         new = {**old, **{k: v for k, v in u.items() if k in USAGE_KEYS and type(v) is int and 0 <= v < 10 ** 10}}
+        d = u.get("output_tokens_details")  # only when Claude Code passes it on
+        if type(d) is dict and type(d.get("thinking_tokens")) is int and 0 <= d["thinking_tokens"] < 10 ** 10:
+            new["thinking"] = d["thinking_tokens"]
         self.answers[self.now] = new
         return new != old
+
+    def turns(self):
+        """For the standard test: how many answers of the model, the longest one in tokens, and the thinking in all of them when it is known."""
+        a = list(self.answers.values())
+        out = {"turns": len(a), "longest": max((x.get("output_tokens", 0) for x in a), default=0)}
+        if any("thinking" in x for x in a):
+            out["thinking"] = sum(x.get("thinking", 0) for x in a)
+        return out
 
     def last(self):
         """The conversation's size at its newest request: all that was sent, cached or not."""
@@ -1054,7 +1065,7 @@ class Agent:
                 e = m.get("event") or {}
                 if job.tokens.feed(e) and time.monotonic() - sent > 0.5:
                     sent = time.monotonic()
-                    game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())))
+                    game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())), **job.tokens.turns())
                 if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
                     if not job.id:  # a helper's words stay out of the chat: the plan list shows what it does
                         out.add(e["delta"]["text"])
@@ -1067,7 +1078,7 @@ class Agent:
                         self.doing = doing
                         game.event("status", self.doing)
             elif kind == "result":
-                game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())))  # the last numbers, also when they came quickly
+                game.event("tokens", **tag, **dict(zip(("input", "output", "cached"), job.tokens.totals())), **job.tokens.turns())  # the last numbers, also when they came quickly
                 if job.id:
                     self.bill(m.get("total_cost_usd"))
                     why = str(m.get("result") or m.get("subtype")) if m.get("is_error") else None

@@ -39,7 +39,7 @@ namespace CityMcp
         /// <summary>Tools that most prompts do not need. Claude Code names them at the start and loads one only when the agent needs it. All others are always loaded, also those for highways.</summary>
         public static readonly HashSet<string> Rare = new HashSet<string> { "set_lane_connections", "set_lane_priority", "set_lane_rules", "set_light_phases", "set_bus_boarding",
             "terraform", "get_water_sources", "set_water_source", "set_line", "get_lines", "set_district", "get_districts", "set_work_area", "set_policy", "get_policies",
-            "rename", "save_game", "save_blueprint", "protect_object", "get_mod_stats" };
+            "rename", "save_game", "save_blueprint", "protect_object", "get_mod_stats", "check_traffic" };
 
         /// <summary>Tools that take "more": further calls in the same one.</summary>
         public static readonly HashSet<string> Batched = new HashSet<string> { "build_road", "place_building" };
@@ -86,6 +86,7 @@ namespace CityMcp
             T("get_lanes", false, "Lanes of a junction or segment, left to right for the driver: use and speed limit; at a junction also where each leads, who gives way and its green light phases. Marks what the Traffic and Traffic Manager mods have set, and says whether they are on. Use it before and after changing a junction.", "'id':{'type':'string','description':'node or segment id'}", "id", a => Read(() => Lanes.Get(a))),
             T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
             T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
+            T("check_traffic", false, "Whether cars can get through a highway network: which of its ends cannot reach each other, by the game's own path finder (works while paused), where an exit comes too soon after an entry, and after the game has run, where traffic is slow or stuck. Give the ids of its roads, or a place and radius for the highways there. Ends are named by their x,z.", "'ids':{'type':'array','items':{'type':'string'},'maxItems':400,'description':'road segments, such as created from a build'}," + Area.Replace("4000", "6000"), "", CityMcp.Traffic.Tool),
             T("get_terrain", false, "Grid of ground heights and water depths, and where the wind blows to at x, z.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
             T("get_policies", false, "Policies and their state, of the city or one district.", "'district_id':{'type':'string'}", "", a => Read(() => Policies(a))),
             T("get_districts", false, "All districts with position, size and active policies.", "", "", a => Read(Areas.List)),
