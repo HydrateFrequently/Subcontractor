@@ -88,6 +88,8 @@ namespace CityMcp
 
         /// <summary>Not deeper than this into the ground: at three times 4 m the game makes a tunnel of a road, and nobody asked for one.</summary>
         public const float kDeep = 11f;
+        /// <summary>From 8 m above the ground on the game makes a bridge; a little more for safety.</summary>
+        public const float kBridge = 8.2f;
 
         private static Miss No(string kind, float2 at, float by, string text) => new Miss { kind = kind, at = at, by = by, text = text };
 
@@ -119,7 +121,7 @@ namespace CityMcp
             float2 start = route.At(0f, out float2 out0), end = route.At(route.Length, out float2 in1);
             // Everything that it meets, once: the heights are then worked out over and under it without looking again.
             var wet = new List<Meet>(); var hits = new List<Meet>();
-            int piece = 0, block = 0; var beside = new List<Road>();
+            int piece = 0, block = 0; var beside = new List<Road>(); var beginning = new Dictionary<Road, float>();
             for (float s = 0f; s <= route.Length; s += 5f)
             {
                 var p = route.At(s, out float2 d);
@@ -138,10 +140,30 @@ namespace CityMcp
                     if (!Near(r, p, a.reach) || r.owner != null && r.owner == a.owner) continue;
                     float t; if (MathUtils.Distance(r.curve.xz, p, out t) > a.reach + r.width / 2f) continue;
                     var q = MathUtils.Position(r.curve, t);
-                    if (Behind(a, s, rest, q.xz, start, out0, end, in1) || Joined(a, r, s, start, a.ya) || Joined(a, r, rest, end, a.yb)) continue;
+                    if (r.planned)
+                    {
+                        // Two pieces of one plan that start at the same place lie side by side until they have parted; from there on they count.
+                        float upto; if (!beginning.TryGetValue(r, out upto)) upto = Joined(a, r, start, a.ya) ? 0f : -1000f;
+                        if (s <= kShared && s - upto < 11f) { beginning[r] = s; continue; }
+                    }
+                    if (Behind(a, s, rest, q.xz, start, out0, end, in1)) continue;
                     float under = q.y + r.body.min - a.above - kSpare;
                     // under a high bridge: only when it does not have to be dug for
-                    hits.Add(new Meet { s = s, piece = piece, road = r, at = q, need = q.y + r.body.max - a.below + kSpare, most = under >= mean[piece] - 1f && under >= mean[piece + 1] - 1f ? under : float.MaxValue });
+                    float over = q.y + r.body.max - a.below + kSpare;
+                    // Over a road on the ground it must be a real bridge, on a hillside too: the game lets nothing pass under a road on a bank.
+                    if (q.y - land.ground(q.xz) < kBridge) { var side = Layout.Right(d) * a.reach; over = math.max(over, math.max(land.ground(p - side), land.ground(p + side)) + kBridge); }
+                    hits.Add(new Meet { s = s, piece = piece, road = r, at = q, need = over, most = under >= mean[piece] - 1f && under >= mean[piece + 1] - 1f ? under : float.MaxValue });
+                }
+            }
+            // The same at the end, from there back.
+            if (hits.Any(h => h.road.planned))
+            {
+                var ending = new Dictionary<Road, float>();
+                for (int i = hits.Count - 1; i >= 0; i--)
+                {
+                    var h = hits[i]; if (!h.road.planned) continue;
+                    float rest = route.Length - h.s, upto; if (!ending.TryGetValue(h.road, out upto)) upto = Joined(a, h.road, end, a.yb) ? a.yb != null ? 50f : 0f : -1000f; // nearer than that Behind may have left it out
+                    if (rest <= kShared && rest - upto < 11f) { ending[h.road] = rest; hits.RemoveAt(i); }
                 }
             }
             foreach (var h in wet) Limit(low, along, h.piece, h.s, h.need, a, n, true);
@@ -181,6 +203,14 @@ namespace CityMcp
                 if (all.Count > levels.Count) { y = heights(false, false, levels); dropped = y != null; }
                 if (y == null && bridges) y = heights(true, false, all);
                 if (y == null && bridges && all.Count > levels.Count) { y = heights(true, false, levels); dropped = y != null; }
+                if (y == null && (a.gradeA != null || a.gradeB != null))
+                {
+                    // Rather a kink where it joins the old road than no road.
+                    var b = a.Copy(); b.gradeA = b.gradeB = null;
+                    var other = Try(land, b, out miss);
+                    if (other != null) { other.ask = a; other.sharp = true; }
+                    return other;
+                }
                 if (y == null)
                 {
                     var high1 = heights(false, true, levels) ?? (bridges ? heights(true, true, levels) : null);
@@ -284,17 +314,13 @@ namespace CityMcp
             return r;
         }
 
-        /// <summary>
-        /// Two pieces of one plan that start at the same place part from each other there: they lie side by side for a while and do not cross.
-        /// So near that end the other one does not count, but it does further on.
-        /// </summary>
-        private static bool Joined(Ask a, Road r, float s, float2 end, float? y)
+        /// <summary>Does a planned road begin or end where this one does?</summary>
+        private static bool Joined(Ask a, Road r, float2 end, float? y)
         {
-            if (!r.planned || s > kShared + a.reach) return false;
             foreach (var q in new[] { r.curve.a, r.curve.d }) if (math.distance(q.xz, end) < a.reach + 2f && (y == null || math.abs(q.y - y.Value) < 3f)) return true;
             return false;
         }
-        private const float kShared = 90f;
+        private const float kShared = 300f;
 
         /// <summary>Would the one road be refused where the other was? They pass the place at nearly the same line and height.</summary>
         public static bool Same(Plan a, Plan b, float2 at)
@@ -310,6 +336,18 @@ namespace CityMcp
             for (float s = 0f; s <= p.route.Length; s += 4f) { float2 _; var q = p.route.At(s, out _); float d = math.distance(q, at); if (d < best) { best = d; on = s; where = q; } }
             if (on >= 0f) y = p.At(on);
             return on >= 0f;
+        }
+
+        /// <summary>The middle line of a plan as curves from node to node.</summary>
+        public static List<Bezier4x3> Curves(Plan p)
+        {
+            var r = new List<Bezier4x3>();
+            for (int i = 0; i + 1 < p.along.Length; i++)
+            {
+                float2 da, db; var a = p.route.At(p.along[i], out da); var b = p.route.At(p.along[i + 1], out db);
+                r.Add(Layout.Join(new float3(a.x, p.y[i], a.y), da, new float3(b.x, p.y[i + 1], b.y), db));
+            }
+            return r;
         }
 
         private static bool Near(Road r, float2 p, float reach)

@@ -4,7 +4,9 @@ sealed class Ground { readonly float[][] h, w; readonly float2 from; readonly fl
  Ground(float x,float z,float d,string h,string w) { from=new float2(x,z); this.d=d; this.h=Read(h); this.w=w==null?this.h.Select(r=>new float[r.Length]).ToArray():Read(w); }
  static float[][] Read(string s) => s.Split(';').Select(r=>r.Split(',').Select(float.Parse).ToArray()).ToArray();
  float At(float[][] v,float2 p) { p=(p-from)/d; int n=v.Length-1; int x=math.clamp((int)math.floor(p.x),0,n-1), z=math.clamp((int)math.floor(p.y),0,n-1); float2 f=math.saturate(p-new float2(x,z)); return math.lerp(math.lerp(v[z][x],v[z][x+1],f.x),math.lerp(v[z+1][x],v[z+1][x+1],f.x),f.y); }
- public float Height(float2 p) => At(h,p); public float? Water(float2 p) { float deep=At(w,p); return deep>0.3f?Height(p)+deep:(float?)null; }
+ public float Height(float2 p) => At(h,p); 
+ // The surface is level between the places where there is water, also where the shore lies between two of them.
+ public float? Water(float2 p) { if (At(w,p)<=0.3f) return null; var q=(p-from)/d; int n=w.Length-1; int x=math.clamp((int)math.floor(q.x),0,n-1), z=math.clamp((int)math.floor(q.y),0,n-1); float sum=0; int k=0; for (int i=0;i<4;i++) { int a=x+i%2, b=z+i/2; if (w[b][a]>0.3f) { sum+=h[b][a]+w[b][a]; k++; } } return sum/k>Height(p)+0.3f?sum/k:(float?)null; }
  public float2 Lo => from; public float Size => d*(h.Length-1);
  /// An island between two channels, 2.8 km across.
  public static readonly Ground Island=new Ground(-1600,-1100,100,
