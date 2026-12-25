@@ -349,7 +349,10 @@ namespace CityMcp
             try
             {
                 string dir = Path.Combine(Config.Dir, Bench.TestCity ? "interchange-cases-test" : "interchange-cases"); Directory.CreateDirectory(dir);
-                foreach (var f in Directory.GetFiles(dir, "case-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(Bench.TestCity ? 400 : kCases - 1)) File.Delete(f);
+                // The newest few, and never more than so many MB together.
+                long room = (Bench.TestCity ? 30L : 5L) << 20, used = 0;
+                foreach (var f in Directory.GetFiles(dir, "case-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Select((f, i) => (f, i)))
+                    if (f.i >= (Bench.TestCity ? 400 : kCases - 1) || (used += new FileInfo(f.f).Length) > room - text.Length) File.Delete(f.f);
                 string name = $"case-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.txt";
                 File.WriteAllText(Path.Combine(dir, name), text + string.Concat(what.Split('\n').Select(l => "said " + l + "\n")));
                 return $"Kept as {name} for the mod's author.";

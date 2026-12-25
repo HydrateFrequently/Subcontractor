@@ -107,6 +107,19 @@ namespace CityMcp
             var before = await Roads(box, null); var old = new HashSet<string>(before.Select(s => s.id));
             var made = await Paid(id, what, "solve_interchange", args, dry.Number("cost"));
             if (!made.ok) { Note("Built", name, made, false); return true; }
+            try { await Measure(c, id, what, name, made, box, old, ends); }
+            // Whatever broke while it was looked at, it is taken away again before the next case.
+            catch (Exception e) when (!m_Stop.IsCancellationRequested && Bench.TestCity && !(e is ToolError t && t.halt)) { m_Report.Add(id + ".end", what + ": all its checks ran", false, "it broke off: " + Fmt.Cut(e.Message, 300)); }
+            var undone = await Call("undo_last", new JObject());
+            await Settle();
+            var after = await Roads(box, null); bool clean = undone.Ok && math.abs(Length(after) - Length(before)) < 5f;
+            m_Report.Add(id + ".undo", what + ": undo puts everything back", clean, undone.Ok ? FormattableString.Invariant($"{Length(before):0} m of road before, {Length(after):0} m after") : undone.Told);
+            Note("Built", name, clean ? made : new Said { text = "undo left something: " + undone.Told, ms = made.ms }, false);
+            return clean;
+        }
+
+        private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, HashSet<string> old, int ends)
+        {
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
             m_Report.Add(id + ".heights", what + " stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5 && made.data["nodes_missing"] == null, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m, nodes missing: {made.data["nodes_missing"] ?? 0}"));
             var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > 1; }).ToList());
@@ -115,12 +128,6 @@ namespace CityMcp
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, 8f);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, now, ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
-            var undone = await Call("undo_last", new JObject());
-            await Settle();
-            var after = await Roads(box, null); bool clean = undone.Ok && math.abs(Length(after) - Length(before)) < 5f;
-            m_Report.Add(id + ".undo", what + ": undo puts everything back", clean, undone.Ok ? FormattableString.Invariant($"{Length(before):0} m of road before, {Length(after):0} m after") : undone.Told);
-            Note("Built", name, clean ? made : new Said { text = "undo left something: " + undone.Told, ms = made.ms }, false);
-            return clean;
         }
 
         /// <summary>A trumpet in the middle of a highway that is there, and a cloverstack across it as a preview.</summary>
