@@ -152,13 +152,13 @@ namespace CityMcp
         {
             m_Pictured = 0; if (said.ok || (said.text ?? "").Contains(kLines)) return "";
             var spot = Faults.Worst(); if (spot == null) return ""; var (at, tried) = spot.Value;
-            string file = FormattableString.Invariant($"refused-{number:000}-{Name(name)}-try{tried}.jpg"); if (group == "Hills") file = "hills-" + file;
+            string file = FormattableString.Invariant($"refused-{number:000}-{FileName(name)}-try{tried}.jpg"); if (group == "Hills") file = "hills-" + file;
             Bench.Status("Picture of " + name + ", refused");
             if (!await Shot(file, at, 230f, 1100)) return "";
             m_Pictured = tried; m_Report.setup["Pictures of refused interchanges"] = ++m_Pictures + ", named in errors.tsv"; return file;
         }
 
-        private static string Name(string s) { s = System.Text.RegularExpressions.Regex.Replace(s, "[^A-Za-z0-9.-]+", "-").Trim('-', '.'); return s.Length > 60 ? s.Substring(0, 60).Trim('-', '.') : s; }
+        private static string FileName(string s) { s = System.Text.RegularExpressions.Regex.Replace(s, "[^A-Za-z0-9.-]+", "-").Trim('-', '.'); return s.Length > 60 ? s.Substring(0, 60).Trim('-', '.') : s; }
 
         /// <summary>What the screen shows of a place, from close by. The game's window is in it too: the errors are only on the screen, not on the map.</summary>
         private async Task<bool> Shot(string file, float3 at, float zoom, int wait)
@@ -248,7 +248,7 @@ namespace CityMcp
             foreach (string way in new[] { " leaves ", " joins " })
             {
                 var j = joints.FirstOrDefault(x => x.name.Contains(way)); if (j.name == null) continue;
-                string file = FormattableString.Invariant($"joint-{id.Replace('.', '-')}-{Name(name)}-{way.Trim()}-{j.angle:0}deg.jpg");
+                string file = FormattableString.Invariant($"joint-{id.Replace('.', '-')}-{FileName(name)}-{way.Trim()}-{j.angle:0}deg.jpg");
                 if (await Shot(file, j.at, 110f, 1500)) m_Report.look.Add(FormattableString.Invariant($"{what}: {j.name} at {j.angle:0.0} degrees, does it look good? ({file})"));
             }
             await Look(c, 1100f);
