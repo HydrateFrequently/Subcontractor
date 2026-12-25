@@ -24,6 +24,7 @@ static class BenchTest
     {
         var a = Run(true, 1000, 5000);
         Ok("counts", a.Line() == "2 passed, 0 failed, 1 not run", a.Line());
+        a.summary = "3 interchanges: 1 built"; Ok("what was tried comes before the checks", a.Line() == "3 interchanges: 1 built. Checks: 2 passed, 0 failed, 1 not run", a.Line()); a.summary = null;
         var back = BenchReport.Read(a.Json());
         Ok("reads its own file", back != null && back.checks.Count == 3 && back.setup["Anarchy"] == "off" && back.checks[1].value == 1000);
         Ok("the same run twice: no change", a.Changes(back).Count == 0, string.Join(" | ", a.Changes(back)));

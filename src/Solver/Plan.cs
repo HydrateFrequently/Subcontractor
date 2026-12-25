@@ -25,6 +25,8 @@ namespace RampSolver
         public Side side;
         /// <summary>Lanes of the ramp there: two when another ramp shares it.</summary>
         public int lanes = 1;
+        /// <summary>Length of the extra lane, or below 0 for the usual one.</summary>
+        public double extra = -1;
     }
 
     /// <summary>One interchange while it is being worked out: its roads, where they join, and in the end their heights.</summary>
@@ -105,6 +107,22 @@ namespace RampSolver
         {
             if (a.kind != b.kind) return a.kind == Kind.Main || a.kind == Kind.Road && b.kind == Kind.Ramp;
             return !mouths.Any(m => m.ramp == a && m.host == b && m.side != Side.On);
+        }
+
+        /// <summary>Lanes of a road at a place with those that ramps add there, and how far its middle moves to the right for them. most: the most it can have.</summary>
+        public int Lanes(Track t, double s, out double right, int most, int deep = 0)
+        {
+            int n = t.lanes; right = 0;
+            if (deep < 5)
+                foreach (var m in mouths)
+                {
+                    if (m.host != t || m.side == Side.On) continue;
+                    double far = t.kind == Kind.Ramp ? 1e6 : (m.extra < 0 ? limits.extra : m.extra) + Pieces.kShortest / 2;
+                    if (m.leaves ? s > m.station || s < m.station - far : s < m.station || s > m.station + far) continue;
+                    int more = Math.Min(Lanes(m.ramp, m.leaves ? m.ramp.first + 1 : m.ramp.Last - 1, out _, most, deep + 1), most - n); if (more <= 0) continue;
+                    n += more; right += (m.side == Side.Left ? -1 : 1) * more * limits.lane / 2;
+                }
+            return n;
         }
 
         /// <summary>From the middle of a road to the middle of a ramp's lane beside it, once the extra lane has become the ramp.</summary>
@@ -212,6 +230,7 @@ namespace RampSolver
         /// </summary>
         public void Trim(double arm, Func<Track, double, int, double> node = null, Func<Track, double, double> aside = null)
         {
+            if (m_Trimmed) return; m_Trimmed = true;
             var span = new Dictionary<Track, double[]>();
             foreach (var t in tracks.ToList())
             {
@@ -252,6 +271,7 @@ namespace RampSolver
             }
         }
 
+        private bool m_Trimmed;
         private static double Soft(double f) { f = Math.Max(0, Math.Min(1, f)); return f * f * (3 - 2 * f); }
 
         /// <summary>Takes away the part of a road that nothing uses, for a highway that ends here.</summary>
@@ -297,11 +317,13 @@ namespace RampSolver
         public double legBend = 700;
         public double stub = 30, stubAngle = 12 * Math.PI / 180, extra = 140;
         public double rampSlope = 0.06, highwaySlope = 0.04, roadSlope = 0.06;
-        public double clear = 10, clearFixed = 10, highest = 40;
+        public double clear = 11, clearFixed = 11, highest = 40;
         /// <summary>How deep a road may lie below the ground. From about 12 m the game makes a tunnel of it.</summary>
         public double dig = 9;
         /// <summary>The longest piece of a bridge, and how far beside a road below a pillar has to stand.</summary>
         public double bridge = 80, pillar = 3;
+        /// <summary>How far the frame of a pillar reaches across its road. The game takes the one that is nearest to the road's width less 1 m.</summary>
+        public double Frame(Track t) => Math.Max(0, t.width - 1);
         public double loop = 50, ramp = 65;
         /// <summary>The least distance between an entry and the next exit on the same side; closer than this traffic weaves.</summary>
         public double weave = 600;

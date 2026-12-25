@@ -22,6 +22,8 @@ namespace CityMcp
         private float2 m_Mouse;
         private bool m_WasMoving;
 
+        public static bool LeftDown => UnityEngine.InputSystem.Mouse.current?.leftButton.isPressed == true;
+
         private double Now => m_Clock.Elapsed.TotalSeconds;
 
         public static bool MouseDown
