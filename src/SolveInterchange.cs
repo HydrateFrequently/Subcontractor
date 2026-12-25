@@ -107,6 +107,7 @@ namespace CityMcp
                     if (Mod.Diagnostics && Bench.TestCity) await MainThreadSystem.City<object>(() => { Faults.Note(recipe.name, size, ask.origin, courses, b); return null; });
                     continue;
                 }
+                if (Mod.Diagnostics && Bench.TestCity && b.joints != null) { double size = Math.Max(plan.Size.x, plan.Size.z); await MainThreadSystem.City<object>(() => { Faults.Joints(recipe.name, size, ask.origin, courses, b); return null; }); }
                 var off = dry ? default : await Courses.Reached(courses);
                 return new
                 {

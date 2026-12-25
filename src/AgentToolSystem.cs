@@ -119,6 +119,8 @@ namespace CityMcp
         public List<string> warnings;
         /// <summary>The same one by one with what they stand on, for roads with exact curves while diagnostics is on. Never in an answer.</summary>
         [Newtonsoft.Json.JsonIgnore] public List<Fault> faults;
+        /// <summary>The planned roads where three or more meet, with their shapes, for a preview of the scripted test that the game accepted. Never in an answer.</summary>
+        [Newtonsoft.Json.JsonIgnore] public List<(Unity.Mathematics.float3 node, bool start, Fault.Thing road)> joints;
         /// <summary>even_slope and ready-made interchanges: the steepest piece after the change, from the heights the nodes really have.</summary>
         public double? slope_percent;
     }
@@ -544,6 +546,7 @@ namespace CityMcp
                         if (Mod.Diagnostics && m_Op.kind == OpKind.Courses && !m_Op.brief) (r.faults = r.faults ?? new List<Fault>()).Add(Fault.Of(EntityManager, iconEntities[i], kind.ToString(), l, icons[i].m_Priority < IconPriority.Error));
                     }
             r.ok = GetAllowApply();
+            if (r.ok && Mod.Diagnostics && Bench.TestCity && m_Op.kind == OpKind.Courses && !m_Op.brief && m_Op.dryRun) r.joints = Fault.Joints(EntityManager, m_TempQuery);
             string wrong = m_Op.verify?.Invoke();
             if (wrong != null) { r.ok = false; errors.Add(wrong); }
             // The limit of the call that asked for this change: a split build's job brings its own area, also when changes of several helpers alternate here.

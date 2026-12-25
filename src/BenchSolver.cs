@@ -30,6 +30,7 @@ namespace CityMcp
             var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
             File.WriteAllText(Path.Combine(m_Dir, "errors.tsv"), Faults.kHead); Faults.Take("", "");
+            File.WriteAllText(Path.Combine(m_Dir, "joints.tsv"), Faults.kJointHead); Faults.TakeJoints("", "");
             await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
             await Part("Interchange on a highway", default, Leveled(c => There(c, false)), null, Field);
             await Part("Interchange on a curved highway", default, Leveled(c => There(c, true)), null, Field);
@@ -143,6 +144,8 @@ namespace CityMcp
         /// <summary>Every error that the game showed for the variants of a case, one line each, with the road it stands on. The report has the sums.</summary>
         private void Errors(string group, string name)
         {
+            var j = Faults.TakeJoints(group, name);
+            if (j.Count > 0) try { File.AppendAllText(Path.Combine(m_Dir, "joints.tsv"), string.Concat(j)); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             var l = Faults.Take(group, name); if (l.Count == 0) return;
             try { File.AppendAllText(Path.Combine(m_Dir, "errors.tsv"), string.Concat(l.Select(x => x.line))); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             foreach (var x in l) if (!x.warning) { m_Errors.TryGetValue(x.kind, out int n); m_Errors[x.kind] = n + 1; }

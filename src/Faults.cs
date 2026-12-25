@@ -7,6 +7,7 @@ using Game.Common;
 using Game.Net;
 using Game.Objects;
 using Game.Tools;
+using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using Edge = Game.Net.Edge;
@@ -19,7 +20,7 @@ namespace CityMcp
     public sealed class Fault
     {
         /// <summary>A road, a node or an object, such as a pillar, with its middle.</summary>
-        public sealed class Thing { public string what, id; public float3 at; public bool planned; }
+        public sealed class Thing { public string what, id; public float3 at; public bool planned; /** For a road: its borders after the game cut them, see <see cref="Borders"/>. */ public string shape; }
 
         public string kind;
         public bool warning;
@@ -30,20 +31,87 @@ namespace CityMcp
         internal static Fault Of(EntityManager em, Entity icon, string kind, float3 at, bool warning) => new Fault
         {
             kind = kind, at = at, warning = warning,
-            on = em.HasComponent<Owner>(icon) ? Read(em, em.GetComponentData<Owner>(icon).m_Owner) : null,
+            on = em.HasComponent<Owner>(icon) ? Read(em, em.GetComponentData<Owner>(icon).m_Owner, kind == nameof(ErrorType.InvalidShape)) : null,
             hit = em.HasComponent<Target>(icon) ? Read(em, em.GetComponentData<Target>(icon).m_Target) : null
         };
 
-        private static Thing Read(EntityManager em, Entity e)
+        private static Thing Read(EntityManager em, Entity e, bool shape = false)
         {
             if (e == Entity.Null || !em.Exists(e)) return null;
             bool planned = em.HasComponent<Temp>(e); var r = new Thing { planned = planned, id = planned ? "" : Fmt.Id(e) };
-            if (em.HasComponent<Edge>(e) && em.HasComponent<Curve>(e)) { r.what = "road"; r.at = MathUtils.Position(em.GetComponentData<Curve>(e).m_Bezier, 0.5f); }
+            if (em.HasComponent<Edge>(e) && em.HasComponent<Curve>(e)) { r.what = "road"; r.at = MathUtils.Position(em.GetComponentData<Curve>(e).m_Bezier, 0.5f); if (shape) r.shape = Borders.Of(em, e); }
             else if (em.HasComponent<Node>(e)) { r.what = "node"; r.at = em.GetComponentData<Node>(e).m_Position; }
             else if (em.HasComponent<Transform>(e)) { r.what = "object"; r.at = em.GetComponentData<Transform>(e).m_Position; }
             else return null;
             r.what += " " + City.PrefabOf(e); return r;
         }
+
+        /// <summary>The planned roads that meet three or more at a node, such as where a ramp leaves or joins, with their shapes. Main thread.</summary>
+        internal static List<(float3 node, bool start, Thing road)> Joints(EntityManager em, EntityQuery temps)
+        {
+            var at = new Dictionary<Entity, List<Entity>>(); var r = new List<(float3, bool, Thing)>();
+            using (var all = temps.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                {
+                    if (!em.HasComponent<Edge>(e) || !em.HasComponent<EdgeGeometry>(e) || (em.GetComponentData<Temp>(e).m_Flags & (TempFlags.Delete | TempFlags.Cancel)) != 0) continue;
+                    var edge = em.GetComponentData<Edge>(e);
+                    foreach (var n in new[] { edge.m_Start, edge.m_End }) { if (!at.TryGetValue(n, out var l)) at[n] = l = new List<Entity>(); l.Add(e); }
+                }
+            foreach (var kv in at)
+                if (kv.Value.Count >= 3 && em.HasComponent<Node>(kv.Key))
+                    foreach (var e in kv.Value) { var t = Read(em, e, true); if (t != null) r.Add((em.GetComponentData<Node>(kv.Key).m_Position, em.GetComponentData<Edge>(e).m_Start == kv.Key, t)); }
+            return r;
+        }
+    }
+
+    /// <summary>
+    /// How a road of a preview looks after the game cut it at its nodes, for the scripted test: the lengths of the left and right border of both halves of
+    /// the road (EdgeGeometry m_Start, m_End) and of the node pieces at its start and end (EdgeNodeGeometry m_Left, m_Right), and where a border runs
+    /// backwards, by the game's own test for InvalidShape (Game.Net.ValidationHelpers.CheckSegmentShape: 8 steps, a cross product below 0).
+    /// </summary>
+    internal static class Borders
+    {
+        public const string kHead = "edge_start_m\tedge_end_m\tnode_start_m\tnode_end_m\tfolded";
+        public static readonly string kBlank = new string('\t', 4);
+
+        /// <summary>Five fields with tabs between them; lengths as left/right, a node as its left piece's then its right piece's.</summary>
+        public static string Of(EntityManager em, Entity e)
+        {
+            if (!em.HasComponent<EdgeGeometry>(e)) return kBlank;
+            var g = em.GetComponentData<EdgeGeometry>(e); var folded = new List<string>();
+            bool edge = math.any(g.m_Start.m_Length + g.m_End.m_Length > 0.1f);
+            if (edge) { Fold(g.m_Start, "edge start", folded); Fold(g.m_End, "edge end", folded); }
+            string a = Node(em, e, true, folded), b = Node(em, e, false, folded);
+            return string.Join("\t", L(g.m_Start), L(g.m_End), a, b, folded.Count == 0 ? (edge ? "none" : "too short to test") : string.Join(", ", folded));
+        }
+
+        private static string Node(EntityManager em, Entity e, bool start, List<string> folded)
+        {
+            EdgeNodeGeometry n;
+            if (start) { if (!em.HasComponent<StartNodeGeometry>(e)) return ""; n = em.GetComponentData<StartNodeGeometry>(e).m_Geometry; }
+            else { if (!em.HasComponent<EndNodeGeometry>(e)) return ""; n = em.GetComponentData<EndNodeGeometry>(e).m_Geometry; }
+            string w = start ? "node start" : "node end";
+            if (math.any(n.m_Left.m_Length > 0.05f) | math.any(n.m_Right.m_Length > 0.05f)) { Fold(n.m_Left, w + " left piece", folded); Fold(n.m_Right, w + " right piece", folded); }
+            return L(n.m_Left) + " " + L(n.m_Right);
+        }
+
+        /// <summary>The game's test, step by step: a border that runs backwards against the line across the road.</summary>
+        private static void Fold(Segment s, string what, List<string> folded)
+        {
+            float3 a = s.m_Left.a, b = s.m_Right.a, y = b - a;
+            for (int i = 1; i <= 8; i++)
+            {
+                float t = i / 8f; float3 d = MathUtils.Position(s.m_Left, t), c = MathUtils.Position(s.m_Right, t);
+                float3 l = d - a, r = c - b, across = c - d;
+                if (math.lengthsq(l) < 0.0001f) l = 0f;
+                if (math.lengthsq(r) < 0.0001f) r = 0f;
+                bool left = math.cross(l, y).y < 0f, right = math.cross(r, across).y < 0f;
+                if (left || right) folded.Add(FormattableString.Invariant($"{what} {(left ? right ? "both borders" : "left border" : "right border")} step {i}/8 at {d.x:0},{d.z:0}"));
+                a = d; b = c; y = across;
+            }
+        }
+
+        private static string L(Segment s) => FormattableString.Invariant($"{s.m_Length.x:0.0}/{s.m_Length.y:0.0}");
     }
 
     /// <summary>
@@ -51,7 +119,9 @@ namespace CityMcp
     /// </summary>
     internal static class Faults
     {
-        public const string kHead = "group\tcase\ttry\ttype\tsize_m\terror\tlevel\tx\tz\theight_m\tabove_ground_m\ton\troad\tpiece\tpiece_from_m\tpiece_to_m\tin_the_way\tits_road\tits_piece\tits_id\n";
+        public const string kHead = "group\tcase\ttry\ttype\tsize_m\terror\tlevel\tx\tz\theight_m\tabove_ground_m\ton\troad\tpiece\tpiece_from_m\tpiece_to_m\tin_the_way\tits_road\tits_piece\tits_id\t" + Borders.kHead + "\n";
+        public const string kJointHead = "group\tcase\ttype\tsize_m\tnode_x\tnode_z\tnode_height_m\tend\troad\tpiece\tprefab\t" + Borders.kHead + "\n";
+        private const int kJointBytes = 400000;
         private static readonly List<(string line, string kind, bool warning)> s_Lines = new List<(string, string, bool)>();
         private static int s_Tries;
 
@@ -65,10 +135,32 @@ namespace CityMcp
                 {
                     Course on = On(roads, f.on), hit = On(roads, f.hit); string blank = "\t";
                     Add(type, size, f.kind, f.warning, string.Join("\t", N(f.at.x - middle.x), N(f.at.z - middle.y), N(f.at.y), N(f.at.y - City.Ground(f.at.xz)), f.on?.what ?? "",
-                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? ""));
+                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? "", f.on?.shape ?? Borders.kBlank));
                 }
-                foreach (string e in said.errors ?? new List<string>()) if (!Placed(e)) Add(type, size, e, false, new string('\t', 12));
+                foreach (string e in said.errors ?? new List<string>()) if (!Placed(e)) Add(type, size, e, false, new string('\t', 17));
             }
+        }
+
+        private static readonly List<string> s_Joints = new List<string>();
+        private static int s_JointBytes;
+
+        /// <summary>The roads where ramps leave and join in a preview that the game accepted, to compare with the refused ones. A few hundred KB at most. Main thread.</summary>
+        public static void Joints(string type, double size, float2 middle, List<Course> roads, BuildResult said)
+        {
+            lock (s_Lines)
+                foreach (var j in said.joints ?? new List<(float3, bool, Fault.Thing)>())
+                {
+                    if (s_JointBytes > kJointBytes) return;
+                    var on = On(roads, j.road); string l = string.Join("\t", Clean(type), N(size), N(j.node.x - middle.x), N(j.node.z - middle.y), N(j.node.y), j.start ? "start" : "end",
+                        on == null ? "\t" : on.name, Clean(j.road.what), j.road.shape ?? Borders.kBlank);
+                    s_JointBytes += l.Length + 40; s_Joints.Add(l);
+                }
+        }
+
+        /// <summary>The joint lines since the last time, for the file. An empty group starts a new batch.</summary>
+        public static List<string> TakeJoints(string group, string name)
+        {
+            lock (s_Lines) { if (group == "") s_JointBytes = 0; var r = s_Joints.Select(l => group + "\t" + Clean(name) + "\t" + l + "\n").ToList(); s_Joints.Clear(); return r; }
         }
 
         /// <summary>What was noted since the last time, as lines for the file.</summary>
