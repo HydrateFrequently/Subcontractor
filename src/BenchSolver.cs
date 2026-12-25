@@ -267,7 +267,8 @@ namespace CityMcp
         {
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
             m_Report.Add(id + ".heights", what + " stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5 && made.data["nodes_missing"] == null, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m, nodes missing: {made.data["nodes_missing"] ?? 0}"));
-            var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > 1; }).ToList());
+            bool ring = what.Contains("Roundabout, three levels"); // a highway road of two lanes, and as round as it should be: Circles looks at it
+            var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > (ring ? 2 : 1); }).ToList());
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
             if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
