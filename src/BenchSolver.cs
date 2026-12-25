@@ -33,6 +33,10 @@ namespace CityMcp
             File.WriteAllText(Path.Combine(m_Dir, "joints.tsv"), Faults.kJointHead); Faults.TakeJoints("", "");
             File.WriteAllText(Path.Combine(m_Dir, "angles.tsv"), Faults.kAngleHead); Faults.TakeAngles("", "");
             await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
+            // First what needs no building: how the SPUIs that this player has are drawn.
+            try { File.WriteAllText(Path.Combine(m_Dir, "spui-prefabs.tsv"), await Main(() => Interchange.Dump("single point", "single-point", "spui"))); m_Report.setup["Ready-made SPUIs"] = "spui-prefabs.tsv"; }
+            catch (Exception e) when (!m_Stop.IsCancellationRequested) { m_Report.setup["Ready-made SPUIs"] = "not read: " + e.Message; }
+            await Part("Single point interchange, first tests", default, Leveled(Spui), null, Field);
             await Part("Interchange on a highway", default, Leveled(c => There(c, false)), null, Field);
             await Part("Interchange on a curved highway", default, Leveled(c => There(c, true)), null, Field);
             await Part("Interchange that meets a highway", default, Leveled(Stump), null, Field);
