@@ -29,6 +29,9 @@ namespace CityMcp
         /// <summary>null: the heights of the curve count exactly. Otherwise metres above the ground at both ends, and the road follows the
         /// ground between them as the player's own do.</summary>
         public float2? elevation;
+        /// <summary>For a road that undo builds again: the one that it stands for, and whether that was the agent's.</summary>
+        internal Heirs.Id? was;
+        public bool made;
     }
 
     /// <summary>
@@ -130,7 +133,8 @@ namespace CityMcp
             prefab = EM.GetComponentData<PrefabRef>(e).m_Prefab, curve = EM.GetComponentData<Curve>(e).m_Bezier,
             upgrades = EM.HasComponent<Upgraded>(e) ? EM.GetComponentData<Upgraded>(e).m_Flags : default,
             nodeA = EM.GetComponentData<Node>(EM.GetComponentData<Edge>(e).m_Start).m_Position, nodeB = EM.GetComponentData<Node>(EM.GetComponentData<Edge>(e).m_End).m_Position,
-            elevation = new float2(Above(EM.GetComponentData<Edge>(e).m_Start), Above(EM.GetComponentData<Edge>(e).m_End))
+            elevation = new float2(Above(EM.GetComponentData<Edge>(e).m_Start), Above(EM.GetComponentData<Edge>(e).m_End)),
+            was = Restore.Who(e), made = Older.IsMade(e)
         };
 
         private static float Above(Entity node) => EM.HasComponent<Elevation>(node) ? math.csum(EM.GetComponentData<Elevation>(node).m_Elevation) / 2f : 0f;
@@ -139,7 +143,7 @@ namespace CityMcp
         public static BuildOp Again(List<Course> old) => new BuildOp
         {
             kind = OpKind.Courses, brief = true, free = true,
-            prepare = op => op.courses = old.Select(c => new Course { prefab = c.prefab, curve = c.curve, upgrades = c.upgrades, elevation = c.elevation, nodeA = c.nodeA, nodeB = c.nodeB, from = NodeAt(c.A, 2.5f), to = NodeAt(c.B, 2.5f) }).ToList()
+            prepare = op => op.courses = old.Select(c => new Course { prefab = c.prefab, curve = c.curve, upgrades = c.upgrades, elevation = c.elevation, nodeA = c.nodeA, nodeB = c.nodeB, was = c.was, made = c.made, from = NodeAt(c.A, 2.5f), to = NodeAt(c.B, 2.5f) }).ToList()
         };
     }
 

@@ -260,6 +260,7 @@ namespace CityMcp
             Plans.CityChanged();
             PlanGame.Loaded();
             Reborn.Clear();
+            Heirs.Clear();
             Saves.Forget();
             Crowd.Forget();
             m_Joiner.Enabled = true;
@@ -600,6 +601,7 @@ namespace CityMcp
                 catch (Exception e) { Mod.log.Error(e, "trees on new roads"); }
             // The agent's own work only: not what undo builds again (no undo entry), and not the pieces of an older road that a new one split.
             if (!m_Op.dryRun && m_Op.undo != null) Older.Made(m_Created.Where(e => m_Own.Contains(e) && EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)));
+            if (!m_Op.dryRun && m_Op.undo == null && m_Op.kind == OpKind.Courses) Restore.Rebuilt(m_Op.courses, m_Created);
             if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
             m_Zoned = 0;
         }

@@ -251,6 +251,26 @@ namespace CityMcp
             return new uint2(math.min(o.m_Start, o.m_End), math.max(o.m_Start, o.m_End));
         }
 
+        private static Heirs.Id Id(Entity e, uint2? order) => new Heirs.Id { id = (long)e.Index << 32 | (uint)e.Version, first = order?.x ?? 1u, last = order?.y ?? 0u };
+        internal static Heirs.Id Who(Entity e) => Id(e, Order(e));
+
+        /// <summary>After undo has built replaced roads again: older undo steps find them as the ones that were there, and what was the agent's still is.</summary>
+        public static void Rebuilt(List<Course> courses, IEnumerable<Entity> created)
+        {
+            foreach (var e in created)
+            {
+                if (!Alive(e) || !EM.HasComponent<Edge>(e) || EM.HasComponent<Owner>(e)) continue;
+                var curve = EM.GetComponentData<Curve>(e).m_Bezier;
+                foreach (var c in courses)
+                {
+                    if (c.was == null || c.prefab != Prefab(e) || !On(c.curve, curve)) continue;
+                    Heirs.Add(c.was.Value, Who(e));
+                    if (c.made) Older.Made(new[] { e });
+                    break;
+                }
+            }
+        }
+
         private static void Remember(Track x, Entity e) { x.entity = e; x.prefab = Prefab(e); x.curve = EM.GetComponentData<Curve>(e).m_Bezier; x.order = Order(e); }
 
         private static async Task<UndoResult> Run(BuildOp op)
@@ -291,7 +311,7 @@ namespace CityMcp
                     var c = EM.GetComponentData<Curve>(e).m_Bezier;
                     var o = Order(e);
                     // The place decides first. Numbers alone prove nothing: a joined road has all numbers between those of its two parts.
-                    bool on = On(x.curve, c), same = e == x.entity || o != null && x.order != null && o.Value.x <= x.order.Value.y && o.Value.y >= x.order.Value.x;
+                    bool on = On(x.curve, c), same = e == x.entity || o != null && x.order != null && o.Value.x <= x.order.Value.y && o.Value.y >= x.order.Value.x || on && Heirs.Of(Id(x.entity, x.order), Id(e, o));
                     if (on && same) { if (Prefab(e) == prefab || Prefab(e) == other) r.Add(e); else wrong = "The type of this road was changed since." + kForget; }
                     else if (e == x.entity) wrong = "This road was joined with another one or reshaped since, so it is not only the agent's road any more." + kForget;
                     else covered |= EM.HasComponent<RoadData>(Prefab(e)) == road && Over(x.curve, c);

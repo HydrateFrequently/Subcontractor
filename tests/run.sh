@@ -31,11 +31,12 @@ maths ways WaysTest Ways
 build -out:bench.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/BenchTest.cs" "$s/BenchReport.cs" "$s/SaveName.cs" &
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} public void Info(object o) {} } public static class Mod { public static L log = new L(); public static bool Diagnostics => false; } }' > mod.cs
 build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Entities.dll -r:Unity.Collections.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FmtTest.cs" mod.cs "$s"/{Fmt,Work,Contract,ConfigFile}.cs &
+build -out:heirs.exe "$t/HeirsTest.cs" "$s/Heirs.cs" &
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
 build -out:solver.exe "$t/SolverTest.cs" "$s/BenchCases.cs" "$s"/Solver/*.cs &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
-bad=0; for x in shape split gaps dubins layout routesearch profile fit land gamerules netplan survey trees partway made blueprint canvas ways bench fmt geo solver; do echo "== $x"; mono $x.exe || bad=1; done
+bad=0; for x in shape split gaps dubins layout routesearch profile fit land gamerules netplan survey trees partway made blueprint canvas ways bench fmt geo heirs solver; do echo "== $x"; mono $x.exe || bad=1; done
 echo "== other mods"; mapfile -d '' mods < <(find "${CS2_MODS:-$HOME/.local/share/Steam/steamapps/compatdata/949230/pfx/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/pdx_mods}" \( -name Traffic.dll -o -name TrafficManager.dll \) -print0 2>/dev/null)
 mono modshape.exe "$game" "${mods[@]}" || bad=1
 echo "== server, login, bridge"; python3 "$t/test_server.py" "$out/stub.exe" || bad=1
