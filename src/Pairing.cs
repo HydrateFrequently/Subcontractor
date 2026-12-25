@@ -303,11 +303,14 @@ namespace CityMcp
 
         internal static bool Use(CancellationToken life) => Use(life, out var unused);
 
+        /// <summary>Goes up with every Stop and Disconnect, for what outlives the call that made it.</summary>
+        public static volatile int Stops;
+
         /// <summary>Ends the running tool calls of all clients and refuses new ones until ResumeWork. They stay connected.</summary>
         public static void StopWork()
         {
             List<CancellationTokenSource> old;
-            lock (s_Lock) old = s_Sessions.Select(s => s.work).ToList();
+            lock (s_Lock) { old = s_Sessions.Select(s => s.work).ToList(); Stops++; }
             foreach (var c in old) c.Cancel();
         }
 
@@ -329,7 +332,7 @@ namespace CityMcp
         public static void RevokeAll()
         {
             List<Session> gone;
-            lock (s_Lock) { gone = s_Sessions.ToList(); s_Sessions.Clear(); Forget(); s_Done = null; }
+            lock (s_Lock) { gone = s_Sessions.ToList(); s_Sessions.Clear(); Forget(); s_Done = null; Stops++; }
             End(gone); // before Drop, so a waiting poll sees it
             Mod.log.Info("Pairing: all clients disconnected");
             Chat.Drop();

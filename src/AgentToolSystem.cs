@@ -146,6 +146,7 @@ namespace CityMcp
         private Phase m_Phase;
         private float m_ShowFor;
         private bool m_ShowBench;
+        private int m_ShowStops;
         private readonly Turns m_Turns = new Turns();
         private ToolBaseSystem m_Player;
         private bool m_Held;
@@ -306,6 +307,11 @@ namespace CityMcp
                 }
                 else { m_Queue.AddFirst(m_Op); m_Op = null; }               // only a preview so far; do it again later
             }
+            if (m_Phase == Phase.Shown && MainThreadSystem.InCity) // without a city there is nothing left to take away
+            {
+                Dependency = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, Dependency);
+                applyMode = ApplyMode.Clear;
+            }
             m_Phase = Phase.Idle;
         }
 
@@ -333,7 +339,7 @@ namespace CityMcp
                     if (m_Failed == null && m_Op.show > 0f && !(m_Result.ok && !m_Op.dryRun) && m_Player == m_DefaultToolSystem && !Turns.LeftDown)
                     {
                         // Answered now, and only looked at from here on.
-                        m_ShowFor = m_Op.show; m_ShowBench = Bench.Running; m_Restore = null;
+                        m_ShowFor = m_Op.show; m_ShowBench = Bench.Running; m_ShowStops = Pairing.Stops; m_Restore = null;
                         applyMode = ApplyMode.None;
                         Finish();
                         m_Phase = Phase.Shown;
@@ -370,8 +376,8 @@ namespace CityMcp
             return StartNext(deps);
         }
 
-        /// <summary>Other work, a click, a tool that the player opens, the end of a test, or its time: whatever comes first.</summary>
-        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor && !(m_ShowBench && Bench.Hold);
+        /// <summary>Other work, a click, a tool that the player opens, Stop, the end of a test, or its time: whatever comes first.</summary>
+        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowStops != Pairing.Stops || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor && !(m_ShowBench && Bench.Hold);
 
         private JobHandle StepAside(JobHandle deps)
         {
