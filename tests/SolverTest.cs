@@ -198,8 +198,7 @@ internal static class SolverTest
             var s = Place(Solver.Recipes.First(x => x.name == "Trumpet"), 90, 0, 30);
             Check(Settings.Set(s, "loop_radius", new[] { 80.0 }) == null && Settings.Set(s, "joint_angle", new[] { 8.0 }) == null && Math.Abs(s.limits.stubAngle - 8 * Math.PI / 180) < 1e-9, "settings are taken");
             Check(Settings.Set(s, "loop_radius", new[] { 8000.0 }) != null && Settings.Set(s, "nonsense", new[] { 1.0 }) != null && Settings.Set(s, "ramp_slope", new[] { 50.0 }) != null, "wrong settings are refused");
-            int shown = 0; var m = new Morph(); var l = Solver.Choose(s, "end", "trumpet", p => { lock (m) { m.Show(p); shown++; } }); Check(l.Count == 2 && l[0].Value.Best != null && shown > 0, "both trumpets are tried: " + l.Count);
-            for (int i = 0; i < 200; i++) m.Step(0.05); var a = m.lines.First(x => x.name == "loop"); Check(a.seen > 0.99, "the picture appears"); m.Show(null); for (int i = 0; i < 200; i++) m.Step(0.05); Check(m.lines.Count == 0, "the picture goes away");
+            int shown = 0; var l = Solver.Choose(s, "end", "trumpet", p => Interlocked.Increment(ref shown)); Check(l.Count == 2 && l[0].Value.Best != null && shown > 0, "both trumpets are tried: " + l.Count);
             Check(Settings.List(null).Count() > 10 && Settings.List(l[0].Key).Count() >= 5, "settings are listed");
         });
         // What cannot be built says why.

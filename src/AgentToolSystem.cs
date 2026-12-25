@@ -59,6 +59,8 @@ namespace CityMcp
         /// <summary>Optional. A last check of the finished preview: an error text, or null.</summary>
         public Func<string> verify;
         public bool dryRun;
+        /// <summary>Above 0: when it is not built, the player goes on seeing the game's preview of it with its errors, for at most so many seconds. For what they should look at, not for tries.</summary>
+        public float show;
         /// <summary>Road services: take the service away instead of adding it.</summary>
         public bool remove;
         /// <summary>Road services: the flags to change, worked out by the game's own code.</summary>
@@ -127,7 +129,8 @@ namespace CityMcp
     /// </summary>
     public partial class AgentToolSystem : ObjectToolBaseSystem
     {
-        private enum Phase { Idle, Settle, Check, Applied }
+        /// <summary>Shown: an answered preview that stays up to be looked at. Nothing leads from there to Apply.</summary>
+        private enum Phase { Idle, Settle, Check, Applied, Shown }
 
         private const double kReadySeconds = 20;
         private readonly System.Diagnostics.Stopwatch m_Wait = new System.Diagnostics.Stopwatch();
@@ -141,6 +144,8 @@ namespace CityMcp
         /// <summary>Buildings that the game marked with a warning for this preview: when it is applied, the game deletes them (ToolApplySystem).</summary>
         private EntityQuery m_WarnedQuery;
         private Phase m_Phase;
+        private float m_ShowFor;
+        private bool m_ShowBench;
         private readonly Turns m_Turns = new Turns();
         private ToolBaseSystem m_Player;
         private bool m_Held;
@@ -245,7 +250,7 @@ namespace CityMcp
             // This system joins a new road with the straight one it continues, or moves the node between them. Then nobody can say which part
             // is the agent's, and undo would take the player's part too. It only works on previews, and these frames have only the agent's.
             // Also off for removing roads: it would join what is left at the junction, and earlier undo steps would not find their road any more.
-            bool join = !m_Held || m_Op == null;
+            bool join = !m_Held || m_Op == null && m_Phase != Phase.Shown;
             if (m_Joiner.Enabled != join) m_Joiner.Enabled = join;
         }
 
@@ -325,6 +330,16 @@ namespace CityMcp
                     // Last moment before the change becomes real: a stopped or broken request is thrown away here.
                     if (m_Failed == null && m_Op.cancel.IsCancellationRequested) m_Failed = Work.Stopped;
                     if (m_Failed == null) try { Inspect(); } catch (Exception e) { m_Failed = e; m_Restore = null; Mod.log.Error(e, "preview check"); }
+                    if (m_Failed == null && m_Op.show > 0f && !(m_Result.ok && !m_Op.dryRun) && m_Player == m_DefaultToolSystem && !Turns.LeftDown)
+                    {
+                        // Answered now, and only looked at from here on.
+                        m_ShowFor = m_Op.show; m_ShowBench = Bench.Running; m_Restore = null;
+                        applyMode = ApplyMode.None;
+                        Finish();
+                        m_Phase = Phase.Shown;
+                        m_Wait.Restart();
+                        return deps;
+                    }
                     deps = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, default);
                     if (m_Failed == null && m_Result.ok && !m_Op.dryRun)
                     {
@@ -338,6 +353,14 @@ namespace CityMcp
                         Finish();
                     }
                     return deps;
+                case Phase.Shown:
+                    applyMode = ApplyMode.None;
+                    if (!ShownLongEnough()) return deps;
+                    // Taken away in a frame of its own, so that the next work never meets it.
+                    deps = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, deps);
+                    applyMode = ApplyMode.Clear;
+                    m_Phase = Phase.Idle;
+                    return deps;
                 case Phase.Applied:
                     Collect();
                     if (NextStep()) { applyMode = ApplyMode.Clear; return Preview(deps); }
@@ -346,6 +369,9 @@ namespace CityMcp
             }
             return StartNext(deps);
         }
+
+        /// <summary>Other work, a click, a tool that the player opens, the end of a test, or its time: whatever comes first.</summary>
+        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor && !(m_ShowBench && Bench.Hold);
 
         private JobHandle StepAside(JobHandle deps)
         {

@@ -25,6 +25,7 @@ namespace CityMcp
     internal static class SolveInterchange
     {
         private const double kReach = 1400, kCell = 40, kArm = 60;
+        private const float kShow = 60f;
         private const int kBuilds = 5, kSeconds = 40, kCases = 30;
         private static EntityManager EM => City.EM;
 
@@ -61,12 +62,22 @@ namespace CityMcp
             List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Mod.Diagnostics ? Case.Write(ask.site, ask.type ?? "", kCell, kReach) : null;
             try
             {
-                found = await Task.Run(() => Solver.Choose(ask.site, ask.joins, ask.type, p => SolvePreviewSystem.Show(p, ask.origin, ask.left, 60f), () => token.IsCancellationRequested || watch.Elapsed.TotalSeconds > kSeconds));
+                Plan newest = null, shown = null;
+                var solving = Task.Run(() => Solver.Choose(ask.site, ask.joins, ask.type, p => System.Threading.Volatile.Write(ref newest, p), () => token.IsCancellationRequested || watch.Elapsed.TotalSeconds > kSeconds));
+                // Meanwhile the player sees the best so far as the game's own preview, as often as it changes, but not each of the many tries.
+                while (await Task.WhenAny(solving, Task.Delay(400)) != solving)
+                {
+                    var p = System.Threading.Volatile.Read(ref newest); if (p == null || p == shown || token.IsCancellationRequested) continue;
+                    shown = p; List<Course> look = null; List<Entity> away = null;
+                    try { if (await MainThreadSystem.City(() => Roads(ask, p, out look, out away)) == null) await Tools.Build(Preview(look, away)); }
+                    catch (Exception e) when (!(e is ToolError t && t.halt)) { if (!(e is ToolError)) Mod.log.Warn("solver preview: " + e); } // only a picture
+                }
+                found = await solving;
                 Work.Check();
             }
             catch (Exception e) when (!(e is ToolError))
             {
-                SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f); Mod.log.Warn("solver: " + e);
+                Mod.log.Warn("solver: " + e);
                 throw new ToolError($"The solver failed on this place, which is a fault of the mod. {Keep(text, "error " + e.GetType().Name + " " + e.Message)}");
             }
             if (found.Count == 0) throw new ToolError($"There is no type \"{Fmt.Cut(ask.type, 40)}\" for {Word(ask.joins)}. Types: {string.Join("; ", Solver.Recipes.Where(r => r.joins == ask.joins && !r.drawn).Select(r => r.name))}.");
@@ -75,7 +86,7 @@ namespace CityMcp
             var plans = found.SelectMany(f => f.Value.plans.Select((p, i) => (recipe: f.Key, plan: p, i))).OrderBy(x => x.i).ThenBy(x => x.plan.score).Take(kBuilds).ToList();
             foreach (var (recipe, plan, _) in plans)
             {
-                Work.Check(); SolvePreviewSystem.Show(plan, ask.origin, ask.left, 60f);
+                Work.Check();
                 List<Course> courses = null; List<Entity> gone = null; string why = await MainThreadSystem.City(() => Roads(ask, plan, out courses, out gone));
                 if (why != null) { refused.Add($"{recipe.name}: {why}"); continue; }
                 // A job of a plan rebuilds only highway that its plan built or lists; a highway from before the agent's work only when the player agreed.
@@ -85,11 +96,10 @@ namespace CityMcp
                 if (older > 0 && !dry && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. {recipe.name} replaces {older} highway segments that were there before your work. Ask the player first; when they agree, call again with replace_highway true. One undo_last gives the old highway back.");
                 var b = await Tools.Build(new BuildOp
                 {
-                    kind = OpKind.Courses, courses = courses, dryRun = dry,
+                    kind = OpKind.Courses, courses = courses, dryRun = dry, show = kShow,
                     prepare = op => { if (gone.Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call this again."); op.entities = gone; }
                 });
                 if (!b.ok) { refused.Add($"{recipe.name} ({Math.Max(plan.Size.x, plan.Size.z):0} m): {string.Join(", ", (b.errors ?? new List<string>()).Take(3))}"); continue; }
-                if (!dry) SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f);
                 var off = dry ? default : await Courses.Reached(courses);
                 return new
                 {
@@ -97,14 +107,15 @@ namespace CityMcp
                     settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = found.Any(f => f.Key == recipe && f.Value.steeper) ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
                     others = found.Where(f => f.Key != recipe && f.Value.Best != null).Take(4).Select(f => new { type = f.Key.name, size_m = Math.Round(Math.Max(f.Value.Best.Size.x, f.Value.Best.Size.z)), highest_road_m = Math.Round(f.Value.Best.Top) }).ToArray(),
                     ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
-                    note = dry ? "Nothing was built. The player sees the plan in blue for a minute. Change it with type and settings; list_settings names them." + (older > 0 ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
+                    note = dry ? "Nothing was built. The player sees the plan for a minute, or until they click. Change it with type and settings; list_settings names them." + (older > 0 ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
                         : "Ends with roads 1 are open: go on from them with build_highway or build_road, by id. One undo_last takes all of it back and gives the old highway back." + (b.zoned > 0 ? $" It demolished {b.zoned} zoned buildings, which undo_last cannot bring back: tell the player how many." : "")
                 };
             }
-            SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f);
             string kept = Keep(text, string.Join("\n", refused));
             throw new ToolError($"Nothing was built. {string.Join("; ", refused.Take(6))}. {(none == found.Count ? "No type fits with these values: give more room, another place or angle, or change the setting that the reason names." : "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant.")} {kept}");
         }
+
+        private static BuildOp Preview(List<Course> roads, List<Entity> away) => new BuildOp { kind = OpKind.Courses, courses = roads, dryRun = true, brief = true, show = kShow, prepare = op => { if (away.Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile."); op.entities = away; } };
 
         private static string Word(string joins) => joins == "cross" ? "highway_crosses" : joins == "end" ? "highway_ends" : "road_crosses";
 

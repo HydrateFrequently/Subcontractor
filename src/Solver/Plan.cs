@@ -212,6 +212,7 @@ namespace RampSolver
         /// </summary>
         public void Trim(double arm, Func<Track, double, int, double> node = null, Func<Track, double, double> aside = null)
         {
+            if (m_Trimmed) return; m_Trimmed = true;
             var span = new Dictionary<Track, double[]>();
             foreach (var t in tracks.ToList())
             {
@@ -252,6 +253,7 @@ namespace RampSolver
             }
         }
 
+        private bool m_Trimmed;
         private static double Soft(double f) { f = Math.Max(0, Math.Min(1, f)); return f * f * (3 - 2 * f); }
 
         /// <summary>Takes away the part of a road that nothing uses, for a highway that ends here.</summary>

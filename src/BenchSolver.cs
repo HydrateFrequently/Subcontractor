@@ -75,7 +75,7 @@ namespace CityMcp
             await Look(c, 1100f);
             for (int i = from; i < to; i++)
             {
-                var k = all[i]; Bench.Status(FormattableString.Invariant($"Interchange {i + 1} of {all.Count}: {k.name}"));
+                var k = all[i]; await Held(); Bench.Status(FormattableString.Invariant($"Interchange {i + 1} of {all.Count}: {k.name}"));
                 var set = new JObject { ["tries"] = k.Tries }; foreach (var s in k.settings) set[s.Key] = s.Value;
                 var a = new JObject { ["junction"] = k.junction, ["type"] = k.type, ["at"] = At(c), ["heading_deg"] = 0, ["second_heading_deg"] = k.Second, ["prefab"] = FormattableString.Invariant($"Highway Oneway - {k.lanes} lanes"), ["settings"] = set };
                 if (k.bend != 0) a["bend_radius"] = k.bend; if (k.secondBend != 0) a["second_bend_radius"] = k.secondBend; if (k.gap > 0) a["carriageway_gap"] = k.gap;
@@ -84,6 +84,7 @@ namespace CityMcp
                 {
                     var dry = await Call("solve_interchange", With(a, "dry_run", true));
                     Note(k.group, k.name, dry, k.edge);
+                    await Seen(k.name, dry);
                     if (k.build && dry.ok && !await Build(c, FormattableString.Invariant($"solver.{i}"), k.name, a, dry, k.junction == "highway_ends" ? 3 : 4))
                     {
                         var next = await Field(); if (next == null) return;
@@ -94,6 +95,23 @@ namespace CityMcp
                 catch (Exception e) when (!m_Stop.IsCancellationRequested && Bench.TestCity && !(e is ToolError t && t.halt)) { Note(k.group, k.name, new Said { text = "it broke off: " + e.Message }, false); }
             }
         }
+
+        private readonly Dictionary<string, int> m_Seen = new Dictionary<string, int>();
+
+        /// <summary>Leaves the game's preview up for the player: a moment when it is fine, longer when the game refuses it for a reason that is still new. Hold stops there.</summary>
+        private async Task Seen(string name, Said said)
+        {
+            int ms = 500;
+            if (!said.ok)
+            {
+                if ((said.text ?? "").Contains(kLines)) return; // no roads to look at
+                string kind = System.Text.RegularExpressions.Regex.Replace(said.text ?? "", @"-?\d+(\.\d+)?", "#"); m_Seen.TryGetValue(kind, out int n); m_Seen[kind] = n + 1; ms = n < 4 ? 3000 : 300;
+                Bench.Status(name + ", refused: " + Fmt.Cut((said.text ?? "").Replace("Nothing was built. ", ""), 160));
+            }
+            await Task.Delay(ms, m_Stop); await Held();
+        }
+
+        private async Task Held() { while (Bench.Hold) await Task.Delay(200, m_Stop); }
 
         /// <summary>Writes one result down, and counts it for its group.</summary>
         private void Note(string group, string name, Said said, bool edge)
