@@ -160,24 +160,37 @@ namespace RampSolver
         /// <summary>
         /// The game cuts a road where it goes from the ground onto a bridge or into a cutting: 2, 4 and 12 m above or below the land. It refuses a joint
         /// with such a cut in the stretch where the two are one surface (seen in its test city on 2026-12-25). So that stretch lies on the ground, or is
-        /// lifted until all of it is a bridge.
+        /// lifted until all of it is a bridge. See Limits.Beside.
         /// </summary>
         private static double OneKind(Plan plan, Meeting m)
         {
-            const double kGround = 1.5, kBridge = 4.6, kFar = 10; double lo = 1e9, hi = -1e9;
+            const double kGround = 1.2, kBridge = 4.6; double lo = 1e9, hi = -1e9; int[] ra = Stretch(plan, m, m.a, m.b, m.ia), rb = Stretch(plan, m, m.b, m.a, m.ib);
             foreach (bool a in new[] { true, false })
             {
-                Track t = a ? m.a : m.b; var l = a ? m.ia : m.ib; int more = (int)(kFar / t.step);
-                for (int i = Math.Max(0, l.Min() - more), e = Math.Min(t.Count - 1, l.Max() + more); i <= e; i++) { double y = t.y[i] - plan.Ground(t, i); lo = Math.Min(lo, y); hi = Math.Max(hi, y); }
+                Track t = a ? m.a : m.b; var r = a ? ra : rb;
+                for (int i = r[0]; i <= r[1]; i++) { double y = t.y[i] - plan.Ground(t, i); lo = Math.Min(lo, y); hi = Math.Max(hi, y); }
             }
             double least = hi <= kGround ? -kGround : kBridge; if (lo >= least || hi <= -kBridge && lo > -11.5) return 0;
             double moved = 0;
             foreach (bool a in new[] { true, false })
             {
-                Track t = a ? m.a : m.b; var l = a ? m.ia : m.ib; int more = (int)(kFar / t.step);
-                for (int i = Math.Max(0, l.Min() - more), e = Math.Min(t.Count - 1, l.Max() + more); i <= e; i++) moved = Math.Max(moved, Lift(t, i, plan.Ground(t, i) + least));
+                Track t = a ? m.a : m.b; var r = a ? ra : rb;
+                for (int i = r[0]; i <= r[1]; i++) moved = Math.Max(moved, Lift(t, i, plan.Ground(t, i) + least));
             }
             return moved;
+        }
+
+        /// <summary>The part of a road that has to stay of one kind at a joint: where the two are one surface, and on until their borders have met.</summary>
+        private static int[] Stretch(Plan plan, Meeting m, Track t, Track other, int[] at)
+        {
+            int more = (int)(10 / t.step), a = at.Min() - more, b = at.Max() + more;
+            foreach (var x in plan.mouths)
+            {
+                if (x.side == Side.On || !(x.ramp == t && x.host == other || x.host == t && x.ramp == other)) continue;
+                double s = x.host == t ? x.station : x.leaves ? t.first : t.Last, far = plan.Beside(x); int i = t.Index(s), k = t.Index(s + (x.leaves ? far : -far));
+                if (i < a - 2 || i > b + 2) continue; a = Math.Min(a, k); b = Math.Max(b, k);
+            }
+            return new[] { Math.Max(0, a), Math.Min(t.Count - 1, b) };
         }
 
         private static double Lift(Track t, int i, double h)

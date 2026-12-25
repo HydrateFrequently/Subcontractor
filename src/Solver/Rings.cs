@@ -15,7 +15,7 @@ namespace RampSolver
             var knobs = new[] { new Knob("ring_radius", 70, 95, 160, "radius of the roundabout"), new Knob("reach", 240, 270, 420, "from the crossing to where the ramps leave and join") };
             yield return new Recipe { name = "Roundabout, two levels", about = "the road ends at a large roundabout over the highway", joins = "road", least = 65, most = 115, knobs = knobs, build = (s, k) => Ring(s, k, false) };
             yield return new Recipe { name = "Roundabout, three levels", about = "a large roundabout between two highways", joins = "cross", least = 65, most = 115, knobs = knobs, build = (s, k) => Ring(s, k, true) };
-            yield return new Recipe { name = "Pinavia", about = "all traffic runs around a wide ring; each road in climbs over it once, and nobody changes lanes", joins = "cross", least = 65, most = 115, build = Pinavia,
+            yield return new Recipe { name = "Pinavia", about = "all traffic runs around a wide ring; each road in climbs over it once, and nobody changes lanes", joins = "cross", least = 70, most = 110, build = Pinavia,
                 knobs = new[] { new Knob("ring_size", 180, 260, 420, "from the middle to the sides of the ring"), new Knob("ring_radius", 100, 130, 200, "bend of the ring at its corners"), new Knob("entry_radius", 110, 170, 260, "bend of the roads in and out"), new Knob("outer_radius", 100, 150, 260, "bend of the right turns") } };
         }
 
@@ -82,7 +82,8 @@ namespace RampSolver
                 ring[i] = Path.Corners("ring " + (i + 1), new[] { side(i - 1, -lane), side(i, lane) }, new[] { k("ring_radius") }, l.ramp, out why); if (ring[i] == null) return why;
                 outof[i] = Path.Corners("out " + (i + 1), new[] { side(i, 1.5 * lane), new Line(to, ho) }, new[] { re }, l.ramp, out why); if (outof[i] == null) return why;
                 V r0 = from + V.Right(hi) * (1.5 * lane), r1 = to + V.Right(ho) * (1.5 * lane); double sr = k("outer_radius");
-                rest[i] = Path.Corners("right " + (i + 1), new[] { new Line(r0, hi), side(i, 4.5 * lane), new Line(r1, ho) }, new[] { sr, sr }, l.ramp, out why); if (rest[i] == null) return why;
+                // It parts from the road and joins it at the angle of a joint, as any ramp does.
+                rest[i] = Path.Corners("right " + (i + 1), new[] { new Line(r0, hi - l.stubAngle), side(i, 4.5 * lane), new Line(r1, ho + l.stubAngle) }, new[] { sr, sr }, l.ramp, out why); if (rest[i] == null) return why;
                 into[i].width = 2 * lane + 4; into[i].lanes = 2; outof[i].width = 2 * lane + 4; outof[i].lanes = 2; ring[i].width = 3 * lane + 4; ring[i].lanes = 3;
             }
             for (int i = 0; i < 4; i++) { plan.Add(into[i], 2); plan.Add(ring[i], 1); plan.Add(outof[i], 0.5); plan.Add(rest[i], 0.4); }
@@ -103,6 +104,11 @@ namespace RampSolver
                 plan.Join(joint, 45, "in " + (i + 1), "ring " + (i + 1), "ring " + (next + 1), "out " + (i + 1));
                 plan.Join(into[i].p[0], 60, "in " + (i + 1), "right " + (i + 1)); plan.Join(outof[i].p[outof[i].Count - 1], 60, "out " + (i + 1), "right " + (i + 1));
                 plan.Join(outof[i].p[outof[i].Count - 1], 60, "out " + (i + 1), "right " + (i + 1), outs[next].name); plan.Join(into[i].p[0], 60, "in " + (i + 1), "right " + (i + 1), ins[i].name);
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                plan.mouths.Add(new Mouth { ramp = rest[i], host = into[i], station = into[i].first, leaves = true, side = Side.Right });
+                plan.mouths.Add(new Mouth { ramp = rest[i], host = outof[i], station = outof[i].Last, side = Side.Right });
             }
             foreach (var x in ins) plan.Cut(x, x.first, -start);
             for (int i = 0; i < 4; i++) { var whole = i < 2 ? (i == 0 ? A[0] : A[1]) : i == 2 ? B[0] : B[1]; var tail = whole.Part(start, whole.Last); tail.name = whole.name + " on"; plan.Add(tail, 0); foreach (var g in plan.joints.ToArray()) if (g.names.Contains(whole.name) && g.names[0].StartsWith("out")) plan.Join(g.at, g.reach, g.names[0], g.names[1], tail.name); }

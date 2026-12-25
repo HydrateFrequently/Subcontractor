@@ -31,6 +31,7 @@ namespace CityMcp
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
             File.WriteAllText(Path.Combine(m_Dir, "errors.tsv"), Faults.kHead); Faults.Take("", "");
             File.WriteAllText(Path.Combine(m_Dir, "joints.tsv"), Faults.kJointHead); Faults.TakeJoints("", "");
+            File.WriteAllText(Path.Combine(m_Dir, "angles.tsv"), Faults.kAngleHead); Faults.TakeAngles("", "");
             await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
             await Part("Interchange on a highway", default, Leveled(c => There(c, false)), null, Field);
             await Part("Interchange on a curved highway", default, Leveled(c => There(c, true)), null, Field);
@@ -109,8 +110,10 @@ namespace CityMcp
                 try
                 {
                     var dry = await Call("solve_interchange", With(a, "dry_run", true));
-                    Note(k.group, k.name, dry, k.edge);
+                    string picture = await Refusal(k.group, k.name, i + 1, dry);
+                    Note(k.group, k.name, dry, k.edge, picture);
                     await Seen(k.name, dry);
+                    if (picture != "") await Look(c, 1100f);
                     if (k.build && dry.ok && !await Build(c, FormattableString.Invariant($"solver.{i}"), k.name, a, dry, k.junction == "highway_ends" ? 3 : 4))
                     {
                         var next = await Field(); if (next == null) return;
@@ -139,21 +142,57 @@ namespace CityMcp
 
         private async Task Held() { while (Bench.Hold) await Task.Delay(200, m_Stop); }
 
+        private int m_Pictured, m_Pictures;
+
+        /// <summary>
+        /// A picture of the preview that the game refused, with its red segments and error icons, close to where most of them are. Its name stands in
+        /// errors.tsv behind the errors of that variant. "" when there is none.
+        /// </summary>
+        private async Task<string> Refusal(string group, string name, int number, Said said)
+        {
+            m_Pictured = 0; if (said.ok || (said.text ?? "").Contains(kLines)) return "";
+            var spot = Faults.Worst(); if (spot == null) return ""; var (at, tried) = spot.Value;
+            string file = FormattableString.Invariant($"refused-{number:000}-{Name(name)}-try{tried}.jpg"); if (group == "Hills") file = "hills-" + file;
+            Bench.Status("Picture of " + name + ", refused");
+            if (!await Shot(file, at, 230f, 1100)) return "";
+            m_Pictured = tried; m_Report.setup["Pictures of refused interchanges"] = ++m_Pictures + ", named in errors.tsv"; return file;
+        }
+
+        private static string Name(string s) { s = System.Text.RegularExpressions.Regex.Replace(s, "[^A-Za-z0-9.-]+", "-").Trim('-', '.'); return s.Length > 60 ? s.Substring(0, 60).Trim('-', '.') : s; }
+
+        /// <summary>What the screen shows of a place, from close by. The game's window is in it too: the errors are only on the screen, not on the map.</summary>
+        private async Task<bool> Shot(string file, float3 at, float zoom, int wait)
+        {
+            try
+            {
+                await Main<object>(() =>
+                {
+                    var cam = City.Sys<Game.Rendering.CameraUpdateSystem>().gamePlayController ?? throw new ToolError("no camera");
+                    cam.pivot = new UnityEngine.Vector3(at.x, at.y, at.z); cam.angle = new float2(20f, 55f); cam.zoom = zoom; return null;
+                });
+                await Task.Delay(wait, m_Stop); // the details of a new view come in after a moment
+                File.WriteAllBytes(Path.Combine(m_Dir, file), ((ImageResult)await Tools.Screenshot(new JObject { ["width"] = 1600 })).jpeg); return true;
+            }
+            catch (Exception e) when (!m_Stop.IsCancellationRequested) { Quiet.Warn("interchange batch, picture: " + e.Message); return false; }
+        }
+
         private readonly Dictionary<string, int> m_Errors = new Dictionary<string, int>();
 
         /// <summary>Every error that the game showed for the variants of a case, one line each, with the road it stands on. The report has the sums.</summary>
-        private void Errors(string group, string name)
+        private void Errors(string group, string name, string picture)
         {
+            var angles = Faults.TakeAngles(group, name);
+            if (angles.Count > 0) try { File.AppendAllText(Path.Combine(m_Dir, "angles.tsv"), string.Concat(angles)); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             var j = Faults.TakeJoints(group, name);
             if (j.Count > 0) try { File.AppendAllText(Path.Combine(m_Dir, "joints.tsv"), string.Concat(j)); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
-            var l = Faults.Take(group, name); if (l.Count == 0) return;
+            var l = Faults.Take(group, name, picture, m_Pictured); if (l.Count == 0) return;
             try { File.AppendAllText(Path.Combine(m_Dir, "errors.tsv"), string.Concat(l.Select(x => x.line))); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             foreach (var x in l) if (!x.warning) { m_Errors.TryGetValue(x.kind, out int n); m_Errors[x.kind] = n + 1; }
             m_Report.setup["Road errors, all in errors.tsv"] = string.Join(", ", m_Errors.OrderByDescending(x => x.Value).Take(12).Select(x => FormattableString.Invariant($"{Fmt.Cut(x.Key, 80)} {x.Value}")));
         }
 
         /// <summary>Writes one result down, and counts it for its group.</summary>
-        private void Note(string group, string name, Said said, bool edge)
+        private void Note(string group, string name, Said said, bool edge, string picture = "")
         {
             // What the game refused before the answer that it took counts too: the solver's first choice should be right.
             var before = said.ok ? (said.data["refused"] as JArray ?? new JArray()).Select(x => (string)x).ToList() : new List<string>();
@@ -165,7 +204,7 @@ namespace CityMcp
                 File.AppendAllText(Path.Combine(m_Dir, "cases.tsv"), string.Join("\t", group, clean(name), result, FormattableString.Invariant($"{said.ms / 1000.0:0.0}"), said.ok ? (string)said.data["type"] : "", size, clean(text)) + "\n");
             }
             catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
-            Errors(group, name);
+            Errors(group, name, picture);
             // Each interchange counts once: a built one was a preview before.
             if (group == "Built") { if (said.Ok) { m_Built++; m_Shown--; } } else if (said.Ok) m_Shown++; else if (result == "no lines fit") m_None++; else m_No++;
             m_Report.summary = FormattableString.Invariant($"{m_Built + m_Shown + m_No + m_None} interchanges: {m_Built} built and taken away again, {m_Shown} accepted as a preview only, {m_No} refused by the game, {m_None} without a solution");
@@ -182,9 +221,9 @@ namespace CityMcp
         {
             string what = "Built: " + name; var box = Around(c, 1500f, 1500f);
             var before = await Roads(box, null); var old = new HashSet<string>(before.Select(s => s.id));
-            var made = await Paid(id, what, "solve_interchange", args, dry.Number("cost"));
+            var made = await Paid(id, what, "solve_interchange", args, dry.Number("cost")); var joints = Faults.Built();
             if (!made.ok) { Note("Built", name, made, false); return true; }
-            try { await Measure(c, id, what, name, made, box, before, old, ends); }
+            try { await Measure(c, id, what, name, made, box, before, old, ends, joints); }
             // Whatever broke while it was looked at, it is taken away again before the next case.
             catch (Exception e) when (!m_Stop.IsCancellationRequested && Bench.TestCity && !(e is ToolError t && t.halt)) { m_Report.Add(id + ".end", what + ": all its checks ran", false, "it broke off: " + Fmt.Cut(e.Message, 300)); }
             var undone = await Call("undo_last", new JObject());
@@ -195,7 +234,7 @@ namespace CityMcp
             return clean;
         }
 
-        private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, List<Seg> before, HashSet<string> old, int ends)
+        private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, List<Seg> before, HashSet<string> old, int ends, List<(string name, float3 at, double angle)> joints)
         {
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
             m_Report.Add(id + ".heights", what + " stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5 && made.data["nodes_missing"] == null, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m, nodes missing: {made.data["nodes_missing"] ?? 0}"));
@@ -205,6 +244,14 @@ namespace CityMcp
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, await Main(() => Connected(now, before)), ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
+            // Joints from close by, one where a ramp leaves and one where it joins: whether an angle looks good only a person can say.
+            foreach (string way in new[] { " leaves ", " joins " })
+            {
+                var j = joints.FirstOrDefault(x => x.name.Contains(way)); if (j.name == null) continue;
+                string file = FormattableString.Invariant($"joint-{id.Replace('.', '-')}-{Name(name)}-{way.Trim()}-{j.angle:0}deg.jpg");
+                if (await Shot(file, j.at, 110f, 1500)) m_Report.look.Add(FormattableString.Invariant($"{what}: {j.name} at {j.angle:0.0} degrees, does it look good? ({file})"));
+            }
+            await Look(c, 1100f);
         }
 
         /// <summary>A trumpet in the middle of a highway that is there, and a cloverstack across it as a preview.</summary>
@@ -220,12 +267,12 @@ namespace CityMcp
             {
                 await Look(c, 1100f);
                 var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["highway"] = id, ["second_heading_deg"] = 180, ["replace_highway"] = true, ["prefab"] = kHighway };
-                var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Existing highway", "Trumpet " + on, dry, false);
+                var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Existing highway", "Trumpet " + on, dry, false, await Refusal("", "Trumpet " + on, 900, dry));
                 bool clean = !dry.ok || await Build(c, "solver.there." + curved, "Trumpet " + on, a, dry, 3);
                 if (clean)
                 {
                     var b = new JObject { ["junction"] = "highway_crosses", ["type"] = "Cloverstack", ["highway"] = (await Roads(Around(c, 300f, 300f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, middle)).Select(s => s.id).FirstOrDefault(), ["second_heading_deg"] = 170, ["prefab"] = kHighway, ["dry_run"] = true };
-                    Note("Existing highway", "Cloverstack " + on, await Call("solve_interchange", b), false);
+                    var over = await Call("solve_interchange", b); Note("Existing highway", "Cloverstack " + on, over, false, await Refusal("", "Cloverstack " + on, 901, over));
                 }
             }
             await Call("undo_last", new JObject()); await Settle();
@@ -253,7 +300,7 @@ namespace CityMcp
                 {
                     var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["at"] = At(c), ["legs"] = new JArray(ids.Select(i => (object)new JObject { ["highway"] = i }).ToArray()) };
                     if (!all) a["heading_deg"] = 90;
-                    var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Legs into highways that are there", what, dry, false);
+                    var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Legs into highways that are there", what, dry, false, await Refusal("", what, 910, dry));
                     if (dry.ok) await Build(c, key, what, a, dry, 3);
                 }
                 for (int i = 0; i < built; i++) { await Call("undo_last", new JObject()); await Settle(); }

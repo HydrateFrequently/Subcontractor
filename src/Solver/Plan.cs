@@ -132,6 +132,9 @@ namespace RampSolver
             return n;
         }
 
+        /// <summary>How far behind a joint its two roads have to stay in one piece.</summary>
+        public double Beside(Mouth m) => limits.Beside(Lanes(m.ramp, m.leaves ? m.ramp.first + 1 : m.ramp.Last - 1, out _, 5), m.host.lanes);
+
         /// <summary>From the middle of a road to the middle of a ramp's lane beside it, once the extra lane has become the ramp.</summary>
         public double Aside(Track host) => host.kind == Kind.Ramp ? limits.lane : (host.lanes + 1) * limits.lane / 2;
 
@@ -339,7 +342,7 @@ namespace RampSolver
         /// <summary>The joint of a ramp: a short straight at an angle from the node where the highway loses its extra lane.</summary>
         /// <summary>The bend with which the two directions of a highway go over to another gap at the end of a leg.</summary>
         public double legBend = 700;
-        public double stub = 30, stubAngle = 12 * Math.PI / 180, extra = 140;
+        public double stub = 30, stubAngle = 15 * Math.PI / 180, extra = 140;
         public double rampSlope = 0.06, highwaySlope = 0.04, roadSlope = 0.06;
         public double clear = 11, clearFixed = 11, highest = 40;
         /// <summary>How deep a road may lie below the ground. From about 12 m the game makes a tunnel of it.</summary>
@@ -355,6 +358,12 @@ namespace RampSolver
         public double loop = 50, ramp = 65;
         /// <summary>The least distance between an entry and the next exit on the same side; closer than this traffic weaves.</summary>
         public double weave = 600;
+        /// <summary>
+        /// How far behind a joint both roads have to stay in one piece: until their facing borders meet, and a little more. The game cuts the roads of a node
+        /// back to there. When a node or a change from the ground to a bridge comes before, it refuses the joint as InvalidShape: 22 of 26 refused joints
+        /// had such a change 30 to 55 m behind them, and only 5 % of the accepted ones (2026-12-25).
+        /// </summary>
+        public double Beside(int ramp, int host) => Math.Min(90, (Width(ramp) + Width(host)) / 2 / Math.Sin(Math.Max(0.05, stubAngle)) + 12);
         public double Width(int lanes) => lanes * lane + border;
     }
 }

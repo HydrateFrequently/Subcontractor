@@ -51,6 +51,7 @@ namespace RampSolver
         public Pieces(Plan plan, int most = 5)
         {
             m_Plan = plan; m_Most = most; var roads = plan.tracks.Where(t => t.kind != Kind.Fixed).ToList();
+            Handover.Slide(plan); roads = plan.tracks.Where(t => t.kind != Kind.Fixed).ToList();
             foreach (var t in roads) m_Stops[t] = new List<Stop>();
             Slide(plan);
             foreach (var m in plan.mouths)
@@ -148,8 +149,9 @@ namespace RampSolver
                     foreach (var m in m_Plan.mouths)
                     {
                         double from = m.host == t && m.side != Side.On ? m.station : m.ramp == t && m.side != Side.On ? m.leaves ? t.first : t.Last : 1e9; if (from > 1e8) continue;
-                        if (m.leaves && Math.Abs(from - a) < 2) least = Math.Max(least, a + 60);
-                        if (!m.leaves && Math.Abs(from - b) < 2) end = b - 60;
+                        double beside = m_Plan.Beside(m);
+                        if (m.leaves && Math.Abs(from - a) < 2) least = Math.Max(least, a + beside);
+                        if (!m.leaves && Math.Abs(from - b) < 2) end = b - beside;
                     }
                     double cut = b;
                     if (!(b - a < kLongest && Good(t, a, b, right, wide, true)))
@@ -191,17 +193,32 @@ namespace RampSolver
             return Make(t, a, b, right, 1, 0, 0).off < kFit;
         }
 
-        private static Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
+        private Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
         {
             var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, ring = t.level, from = from, to = to, length = b - a };
-            double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a, near = Math.Min(t.step * 2, l / 4);
+            double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a;
             // As long as the line itself where it is moved to the side of a bend.
             double k = 0; int n = Math.Max(4, (int)(l / 5)); V was = p; for (int i = 1; i <= n; i++) { var x = t.Beside(a + l * i / n, right, out _); k += (x - was).Length; was = x; }
             k /= 3; double turn = Math.Abs(Track.Wrap(h1 - h0)); if (turn > 0.2 && turn < 2.6) k *= 4 * Math.Tan(turn / 4) / turn; // the handles of a round bend
-            double y0 = t.Height(a), y1 = t.Height(b), s0 = (t.Height(a + near) - y0) / near, s1 = (y1 - t.Height(b - near)) / near;
+            double y0 = t.Height(a), y1 = t.Height(b), s0 = Slope(t, a), s1 = Slope(t, b);
             bit.a = new P(p, y0); bit.d = new P(q, y1); bit.b = new P(p + V.Along(h0) * k, y0 + s0 * k); bit.c = new P(q - V.Along(h1) * k, y1 - s1 * k);
             for (int i = 1; i < 6; i++) { double best = 1e9; var c = bit.At(i / 6.0); for (int j = -4; j <= 4; j++) best = Math.Min(best, (t.Beside(a + l * Math.Max(0, Math.Min(1, i / 6.0 + j * 0.01)), right, out _) - c).Length); bit.off = Math.Max(bit.off, best); }
             return bit;
+        }
+
+        /// <summary>
+        /// The slope of a road at a place, one for the pieces on both sides of a node. Where a ramp leaves or joins it is that of the road there: a slope
+        /// that begins or ends right at a joint gives an ugly surface.
+        /// </summary>
+        private double Slope(Track t, double s)
+        {
+            double near = t.step * 2;
+            if (!t.level && (s < t.first + 1 || s > t.Last - 1))
+            {
+                bool leaves = s < t.first + 1;
+                foreach (var m in m_Plan.mouths) if (m.ramp == t && m.leaves == leaves && !m.host.level && (m.side != Side.On || t.kind == Kind.Ramp && m.host.kind != Kind.Ramp)) return Slope(m.host, m.side == Side.On ? (m.leaves ? m.host.Last : m.host.first) : m.station);
+            }
+            double a = Math.Max(t.first, s - near), b = Math.Min(t.Last, s + near); return (t.Height(b) - t.Height(a)) / (b - a);
         }
 
         /// <summary>Numbers the nodes from 0. Each is in the middle of the ends that meet there, except on a road that carries on, whose line it is on.</summary>

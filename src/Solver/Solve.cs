@@ -147,7 +147,7 @@ namespace RampSolver
         }
 
         /// <summary>Where the posts of a pillar stand at a place. Where a lane begins or ends the game may take those of either side: all of them.</summary>
-        private static V[] Posts(Plan p, Track up, int i)
+        internal static V[] Posts(Plan p, Track up, int i)
         {
             var r = new List<V>();
             foreach (int side in new[] { -1, 1 })

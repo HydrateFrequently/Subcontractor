@@ -52,7 +52,8 @@ namespace CityMcp
             r.Add(Of("Joints", trumpet).Bent(900).Built());
             // A long flyover, for the pillars.
             r.Add(Of("Joints", T("Stack")).Built());
-            foreach (double a in new[] { 4.0, 6, 8, 10, 12, 15, 20, 25 }) r.Add(Of("Joint angle", diamond, "Diamond").With("joint_angle", a));
+            // Some of them built too, for close pictures: where it starts to look bad only a person can say.
+            foreach (double a in new[] { 4.0, 6, 8, 10, 12, 15, 20, 25 }) { var c = Of("Joint angle", diamond, "Diamond").With("joint_angle", a); r.Add(a == 8 || a == 12 || a == 20 || a == 25 ? c.Built() : c); }
             foreach (double l in new[] { 12.0, 20, 30, 45, 60 }) r.Add(Of("Joint length", diamond, "Diamond").With("joint_length", l));
             foreach (double a in new[] { 6.0, 20 }) foreach (double l in new[] { 15.0, 60 }) r.Add(Of("Joint angle and length", diamond, "Diamond").With("joint_angle", a).With("joint_length", l));
             foreach (double l in new[] { 40.0, 80, 200 }) r.Add(Of("Extra lane", diamond, "Diamond").With("extra_lane", l));

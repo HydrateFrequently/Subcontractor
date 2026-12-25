@@ -7,6 +7,7 @@ using Game.Common;
 using Game.Net;
 using Game.Objects;
 using Game.Tools;
+using RampSolver;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -119,27 +120,83 @@ namespace CityMcp
     /// </summary>
     internal static class Faults
     {
-        public const string kHead = "group\tcase\ttry\ttype\tsize_m\terror\tlevel\tx\tz\theight_m\tabove_ground_m\ton\troad\tpiece\tpiece_from_m\tpiece_to_m\tin_the_way\tits_road\tits_piece\tits_id\t" + Borders.kHead + "\n";
+        public const string kHead = "group\tcase\ttry\ttype\tsize_m\terror\tlevel\tx\tz\theight_m\tabove_ground_m\ton\troad\tpiece\tpiece_from_m\tpiece_to_m\tin_the_way\tits_road\tits_piece\tits_id\t" + Borders.kHead + "\t" + kLooks + "\tpicture\n";
+        /// <summary>The joint nearest to an error, and how far away that is.</summary>
+        private const string kLooks = "joint\tjoint_away_m\tjoint_angle_deg\tangle_after_30_m_deg\tramp_slope_pct\troad_slope_pct\tslopes_apart_pct\theights_apart_m";
+        public const string kAngleHead = "group\tcase\ttry\ttype\tgame\tx\tz\theight_m\tabove_ground_m\tramp\troad\tway\tangle_deg\tangle_after_30_m_deg\tramp_slope_pct\troad_slope_pct\tslopes_apart_pct\theights_apart_m\tramp_piece_m\n";
         public const string kJointHead = "group\tcase\ttype\tsize_m\tnode_x\tnode_z\tnode_height_m\tend\troad\tpiece\tprefab\t" + Borders.kHead + "\n";
         private const int kJointBytes = 400000;
         private static readonly List<(string line, string kind, bool warning)> s_Lines = new List<(string, string, bool)>();
         private static int s_Tries;
 
         /// <summary>Notes what the game said about one variant. Errors without a place, such as a limit of the mod, count too. On the main thread.</summary>
-        public static void Note(string type, double size, float2 middle, List<Course> roads, BuildResult said)
+        public static void Note(string type, double size, float2 middle, List<Course> roads, BuildResult said, List<Looks> joints)
         {
             lock (s_Lines)
             {
-                s_Tries++; if (s_Lines.Count > 20000) return;
+                s_Tries++; Angles(type, "refused", middle, joints); s_Spots.Clear();
+                foreach (var f in said.faults ?? new List<Fault>()) if (!f.warning) s_Spots.Add(f.at);
+                if (s_Lines.Count > 20000) return;
                 foreach (var f in said.faults ?? new List<Fault>())
                 {
                     Course on = On(roads, f.on), hit = On(roads, f.hit); string blank = "\t";
                     Add(type, size, f.kind, f.warning, string.Join("\t", N(f.at.x - middle.x), N(f.at.z - middle.y), N(f.at.y), N(f.at.y - City.Ground(f.at.xz)), f.on?.what ?? "",
-                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? "", f.on?.shape ?? Borders.kBlank));
+                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? "", f.on?.shape ?? Borders.kBlank, Nearest(joints, f.at, middle)));
                 }
-                foreach (string e in said.errors ?? new List<string>()) if (!Placed(e)) Add(type, size, e, false, new string('\t', 17));
+                foreach (string e in said.errors ?? new List<string>()) if (!Placed(e)) Add(type, size, e, false, new string('\t', 25));
             }
         }
+
+        private static readonly List<string> s_Angles = new List<string>();
+        private static readonly List<float3> s_Spots = new List<float3>();
+        private static List<(string name, float3 at, double angle)> s_Built = new List<(string, float3, double)>();
+
+        /// <summary>Notes the joints of a variant that the game took.</summary>
+        public static void Taken(string type, float2 middle, List<Looks> joints)
+        {
+            lock (s_Lines)
+            {
+                s_Tries++; Angles(type, "taken", middle, joints); s_Spots.Clear();
+                s_Built = joints.Select(j => ($"{j.ramp} {(j.leaves ? "leaves" : "joins")} {j.host}", new float3((float)j.at.x + middle.x, (float)j.at.y, (float)j.at.z + middle.y), j.angle)).ToList();
+            }
+        }
+
+        private static void Angles(string type, string game, float2 middle, List<Looks> joints)
+        {
+            if (s_Angles.Count > 5000) return;
+            foreach (var j in joints)
+                s_Angles.Add(string.Join("\t", s_Tries.ToString(CultureInfo.InvariantCulture), Clean(type), game, N(j.at.x), N(j.at.z), N(j.at.y), N(j.at.y - City.Ground(new float2((float)j.at.x, (float)j.at.z) + middle)), j.ramp, j.host, j.leaves ? "leaves" : "joins", Look(j), N(j.length)));
+        }
+
+        private static string Look(Looks j) => string.Join("\t", N(j.angle), N(j.later), N(j.rampSlope), N(j.hostSlope), N(j.slopeOff), N(j.step));
+
+        private static string Nearest(List<Looks> joints, float3 at, float2 middle)
+        {
+            Looks best = null; double near = 1e9;
+            foreach (var j in joints) { double x = j.at.x + middle.x - at.x, z = j.at.z + middle.y - at.z, d = Math.Sqrt(x * x + z * z); if (d < near) { near = d; best = j; } }
+            return best == null ? new string('\t', 7) : string.Join("\t", $"{best.ramp} {(best.leaves ? "leaves" : "joins")} {best.host}", N(near), Look(best));
+        }
+
+        /// <summary>Lines for the file with every joint that was planned, its angle and slopes.</summary>
+        public static List<string> TakeAngles(string group, string name)
+        {
+            lock (s_Lines) { var r = s_Angles.Select(l => group + "\t" + Clean(name) + "\t" + l + "\n").ToList(); s_Angles.Clear(); return r; }
+        }
+
+        /// <summary>Where to look at the variant that the game refused last, which is the one that still stands there: the place with the most errors around it. And which try it was.</summary>
+        public static (float3 at, int tried)? Worst()
+        {
+            lock (s_Lines)
+            {
+                if (s_Spots.Count == 0) return null; float3 best = s_Spots[0]; int most = 0;
+                foreach (var p in s_Spots) { int n = s_Spots.Count(q => math.distance(p.xz, q.xz) < 90f); if (n > most) { most = n; best = p; } }
+                var near = s_Spots.Where(q => math.distance(best.xz, q.xz) < 90f).ToList(); float3 sum = default; foreach (var q in near) sum += q;
+                return (sum / near.Count, s_Tries);
+            }
+        }
+
+        /// <summary>The joints of the last variant that the game took.</summary>
+        public static List<(string name, float3 at, double angle)> Built() { lock (s_Lines) return s_Built; }
 
         private static readonly List<string> s_Joints = new List<string>();
         private static int s_JointBytes;
@@ -164,9 +221,10 @@ namespace CityMcp
         }
 
         /// <summary>What was noted since the last time, as lines for the file.</summary>
-        public static List<(string line, string kind, bool warning)> Take(string group, string name)
+        public static List<(string line, string kind, bool warning)> Take(string group, string name, string picture = "", int pictured = 0)
         {
-            lock (s_Lines) { var r = s_Lines.Select(l => (group + "\t" + Clean(name) + "\t" + l.line + "\n", l.kind, l.warning)).ToList(); s_Lines.Clear(); s_Tries = 0; return r; }
+            string last = pictured.ToString(CultureInfo.InvariantCulture) + "\t";
+            lock (s_Lines) { var r = s_Lines.Select(l => (group + "\t" + Clean(name) + "\t" + l.line + "\t" + (picture != "" && l.line.StartsWith(last, StringComparison.Ordinal) ? picture : "") + "\n", l.kind, l.warning)).ToList(); s_Lines.Clear(); s_Tries = 0; return r; }
         }
 
         /// <summary>A few errors that stand for all: one of each kind before a second one of any.</summary>

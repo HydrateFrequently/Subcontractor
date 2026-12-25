@@ -14,6 +14,7 @@ using RampSolver;
 internal static class SolverTest
 {
     private static int s_Bad, s_Good, s_Posts, s_OnRoad; private static readonly List<string> s_Where = new List<string>();
+    private static readonly List<double> s_Slopes = new List<double>(); private static double s_Steps;
     private static readonly object s_Lock = new object();
     private static void Check(bool ok, string what) { lock (s_Lock) { if (ok) s_Good++; else { s_Bad++; Console.WriteLine("FAIL " + what); } } }
 
@@ -29,7 +30,7 @@ internal static class SolverTest
     private static Answer Run(Site s, Recipe r) { var q = Solver.Run(s, r); var steep = q.Best == null ? s.Steeper() : null; return steep == null ? q : Solver.Run(steep, r); }
 
     /// <summary>The general settings that change the shape, from the least to the most that is of use.</summary>
-    private static readonly string[] s_Limits = { "joint_length 15 60", "joint_angle 6 20", "extra_lane 60 200", "ramp_slope 5 10", "highway_slope 3 6", "clearance 8 14", "longest_span 60 150", "pillar_gap 1 6", "least_loop_radius 40 65", "least_ramp_radius 50 100", "compact 0 5", "flow 0 5", "low 0 5" };
+    private static readonly string[] s_Limits = { "joint_length 15 60", "joint_angle 6 25", "extra_lane 60 200", "ramp_slope 5 10", "highway_slope 3 6", "clearance 8 14", "longest_span 60 150", "pillar_gap 1 6", "least_loop_radius 40 65", "least_ramp_radius 50 100", "compact 0 5", "flow 0 5", "low 0 5" };
 
     private const string s_Real = "440 442 442 443 443 443 443 443 442 443 442/438 438 441 442 443 443 443 443 443 443 441/440 440 438 442 442 443 443 443 443 443 438/448 447 442 442 442 443 443 443 443 443 440/467 464 458 448 441 442 442 442 442 442 441/497 493 489 465 445 442 442 442 442 442 441/516 517 506 479 455 444 441 442 441 442 442/523 525 517 494 474 453 446 442 441 442 442/519 530 524 518 486 463 456 454 452 445 444/528 528 531 531 501 480 469 474 469 460 462/527 535 542 557 528 499 498 514 507 494 489";
 
@@ -101,6 +102,13 @@ internal static class SolverTest
             Check(b.length > 12, $"{what}: a piece of {b.track} is {b.length:0} m short"); Check(b.length < 200, $"{what}: a piece of {b.track} is {b.length:0} m long");
             Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
             foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 10 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
+        }
+        // Where a ramp leaves or joins, both roads meet at one height and with one slope.
+        foreach (var j in Looks.Of(p, c))
+        {
+            Check(j.step < 0.3, $"{what}: {j.ramp} and {j.host} meet with a step of {j.step:0.00} m"); Check(j.slopeOff < 0.6, $"{what}: {j.ramp} meets {j.host} with {j.rampSlope:0.0}% against {j.hostSlope:0.0}%, {j.slopeOff:0.0} apart");
+            Check(Math.Abs(j.angle - p.limits.stubAngle * 180 / Math.PI) < 1.5, $"{what}: {j.ramp} meets {j.host} at {j.angle:0.0} degrees");
+            lock (s_Lock) { s_Slopes.Add(j.slopeOff); s_Steps = Math.Max(s_Steps, j.step); }
         }
         // The posts at the nodes: where they stand on a road below, counted for the last line.
         foreach (var g in p.tracks.Where(t => t.kind == Kind.Ramp || t.kind == Kind.Main || t.kind == Kind.Road))
@@ -223,7 +231,7 @@ internal static class SolverTest
         Func<V, double> place = v => { double x = Math.Max(0, Math.Min(9.999, v.x / 200 + 5)), z = Math.Max(0, Math.Min(9.999, v.z / 200 + 5)); int i = (int)x, k = (int)z; x -= i; z -= k; return (real[k][i] * (1 - x) + real[k][i + 1] * x) * (1 - z) + (real[k + 1][i] * (1 - x) + real[k + 1][i + 1] * x) * z; };
         foreach (var x in Solver.Recipes.Where(x => !x.drawn))
         {
-            var r = x; work.Add(() => { string what = r.name + " at the place of the first run"; var s = Place(r, 90, 0, 120); s.land = place; var q = Solver.Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return; Sound(what, q.Best); q.Best.Trim(60); Level(what, q.Best); Cut(what, r, q.Best); });
+            var r = x; work.Add(() => { string what = r.name + " at the place of the first run"; var s = Place(r, 90, 0, 120); s.land = place; var q = Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return; Sound(what, q.Best); q.Best.Trim(60); Level(what, q.Best); Cut(what, r, q.Best); });
         }
         // Hilly land: hills of so many metres from top to valley, the slopes far steeper than any road.
         foreach (var x in Solver.Recipes.Where(x => !x.drawn)) foreach (double high in new[] { 30.0, 70, 130 }) foreach (int at in new[] { 1, 2, 3 })
@@ -291,6 +299,7 @@ internal static class SolverTest
         foreach (string x in slow) Console.WriteLine("slow: " + x);
         foreach (string x in hills) Console.WriteLine("hills, nothing fits: " + x);
         foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
+        s_Slopes.Sort(); if (s_Slopes.Count > 0) Console.WriteLine($"joints: {s_Slopes.Count}, slopes apart by {s_Slopes[s_Slopes.Count / 2]:0.00}% in the middle, {s_Slopes[s_Slopes.Count * 99 / 100]:0.00}% at 99 of 100, {s_Slopes.Last():0.00}% at most; steps up to {s_Steps:0.00} m");
         Check(s_OnRoad <= 0.01 * s_Posts, $"{s_OnRoad} of {s_Posts} pillars stand on a road below: " + string.Join("; ", s_Where.Take(8))); Console.WriteLine($"pillars on a road below: {s_OnRoad} of {s_Posts}");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;

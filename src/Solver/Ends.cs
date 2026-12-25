@@ -19,10 +19,10 @@ namespace RampSolver
         {
             var trumpet = new[] { s_Loop, s_Outer, new Knob("around", 12, 17, 45, "from the loop to the ramp around it"), new Knob("swing", 20, 60, 105, "degrees that the ramp around the loop first turns away from the highway"),
                 new Knob("swing_radius", 100, 170, 340, "bend of that first turn"), new Knob("loop_stretch", 0, 40, 110, "straight in the middle of the loop, which moves it away from the stem"), new Knob("loop_reach", 0, 10, 160, "straight across the highway before the loop") };
-            yield return New("Trumpet", "a loop into the highway, and a ramp around it out of the highway", 45, 135, trumpet, Trumpet);
-            yield return New("Trumpet, other way round", "a loop out of the highway, and a ramp around it into the highway", 45, 135, trumpet, (s, k) => { var b = Trumpet(Flip(s), k); return b.plan != null ? new Built { plan = b.plan.Flipped() } : b; });
+            yield return New("Trumpet", "a loop into the highway, and a ramp around it out of the highway", 50, 130, trumpet, Trumpet);
+            yield return New("Trumpet, other way round", "a loop out of the highway, and a ramp around it into the highway", 50, 130, trumpet, (s, k) => { var b = Trumpet(Flip(s), k); return b.plan != null ? new Built { plan = b.plan.Flipped() } : b; });
             yield return New("Semi-directional T", "two flyovers that leave and join on the right", 60, 120, new[] { s_Left, s_Outer, new Knob("swing", 0, 6, 40, "degrees that the flyovers first turn away from the highway"), new Knob("swing_radius", 140, 220, 360, "bend of that first turn"), new Knob("lead", 0, 40, 200, "straight before and after the bends") }, (s, k) => Tee(s, k, false));
-            yield return New("Full Y", "two flyovers that leave and join on the left, between the two directions, which move apart for it", 70, 110, new[] { s_Left, s_Outer, new Knob("spread", 30, 60, 130, "how far the two directions of the highway move apart"), new Knob("lead", 0, 20, 160, "straight before and after the bends") }, (s, k) => Tee(s, k, true));
+            yield return New("Full Y", "two flyovers that leave and join on the left, between the two directions, which move apart for it", 70, 105, new[] { s_Left, s_Outer, new Knob("spread", 30, 60, 130, "how far the two directions of the highway move apart"), new Knob("lead", 0, 20, 160, "straight before and after the bends") }, (s, k) => Tee(s, k, true));
         }
 
         private static Recipe New(string name, string about, double least, double most, Knob[] knobs, Func<Site, Func<string, double>, Built> build) => new Recipe { name = name, about = about, joins = "end", least = least, most = most, knobs = knobs, build = build };
@@ -82,10 +82,11 @@ namespace RampSolver
             if (around == null) return why;
             // The straight part of the ramp around the loop decides how far out it passes: long enough to clear the loop.
             double gap = Gap(around, loop); double want = (loop.width + around.width) / 2 + 3;
-            for (int i = 0; i < 9 && gap < want; i++)
+            for (int i = 0; i < 13 && gap < want; i++)
             {
+                int more = i < 5 ? i + 1 : 2 * i - 3;
                 Crossings.Drop(plan, around);
-                around = plan.Fit("around", far, back, t, new[] { Part.Bend(-al, k("swing_radius")), Part.Straight(30), Part.Rest(rr + (i + 1) * 9), Part.Straight(20 + (i + 1) * 14) }, -rr * 2 - 200, -40, 0.4, out why, Side.Right, Side.On);
+                around = plan.Fit("around", far, back, t, new[] { Part.Bend(-al, k("swing_radius")), Part.Straight(30), Part.Rest(rr + more * 9), Part.Straight(20 + more * 14) }, -rr * 2 - 200, -40, 0.4, out why, Side.Right, Side.On);
                 if (around == null) return why;
                 gap = Gap(around, loop);
             }
