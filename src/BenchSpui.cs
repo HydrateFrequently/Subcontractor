@@ -30,7 +30,7 @@ namespace CityMcp
             foreach (string road in new[] { "Small Road", kRoad })
                 foreach (bool bridge in new[] { false, true })
                     foreach (double bend in new[] { 25.0, 40, 50 })
-                        await SpuiCase(FormattableString.Invariant($"Shared junction, {road}, {(bridge ? "bridge" : "ground")}, bends of {bend:0} m"), c, () => Junction(c, road, bridge ? kSpuiBridge : 0, bend), bend);
+                        await SpuiCase(FormattableString.Invariant($"Shared junction, {road}, {(bridge ? "bridge" : "ground")}, bends of {bend:0} m"), c, () => SharedJunction(c, road, bridge ? kSpuiBridge : 0, bend), bend);
             // The road needs no node over the highway when one piece of 80 m spans it.
             foreach (string road in new[] { "Small Road", kRoad })
                 foreach (double up in new[] { 8.6, 9, 10, 11 })
@@ -42,7 +42,7 @@ namespace CityMcp
         private static Course Straight(Entity prefab, float3 a, float3 d, string name) => new Course { prefab = prefab, curve = new Bezier4x3(a, math.lerp(a, d, 1f / 3f), math.lerp(a, d, 2f / 3f), d), name = name };
 
         /// <summary>Two carriageways of three lanes on the ground, their middles 24 m apart.</summary>
-        private static List<Course> Below(float2 c)
+        private static List<Course> Carriageways(float2 c)
         {
             var wide = City.Find(kWide, "road").entity; double right = City.Sys<Game.City.CityConfigurationSystem>().leftHandTraffic ? -12 : 12; var r = new List<Course>();
             for (int i = -2; i < 2; i++) { r.Add(Straight(wide, P(c, right, 0, i * 75), P(c, right, 0, (i + 1) * 75), "A+")); r.Add(Straight(wide, P(c, -right, 0, -i * 75), P(c, -right, 0, -(i + 1) * 75), "A-")); }
@@ -51,7 +51,7 @@ namespace CityMcp
 
         private static List<Course> Crossing(float2 c, string road, double up)
         {
-            var e = City.Find(road, "road").entity; var r = Below(c);
+            var e = City.Find(road, "road").entity; var r = Carriageways(c);
             r.Add(Straight(e, P(c, -100, up, 0), P(c, -40, up, 0), "road")); r.Add(Straight(e, P(c, -40, up, 0), P(c, 40, up, 0), "road")); r.Add(Straight(e, P(c, 40, up, 0), P(c, 100, up, 0), "road"));
             return r;
         }
@@ -60,10 +60,10 @@ namespace CityMcp
         /// The road from west to east, and four ramps that end their bend alongside it, 10 m from its middle, at the same node. That is the way the
         /// SPUI is drawn that R likes (2026-12-25); only the method is taken from it.
         /// </summary>
-        private static List<Course> Junction(float2 c, string road, double up, double bend)
+        private static List<Course> SharedJunction(float2 c, string road, double up, double bend)
         {
             var e = City.Find(road, "road").entity; var ramp = City.Find(kRamp, "road").entity; float3 node = P(c, 0, up, 0);
-            var r = up > 0 ? Below(c) : new List<Course>(); const double beside = 10, more = 40; double k = bend * 0.5523;
+            var r = up > 0 ? Carriageways(c) : new List<Course>(); const double beside = 10, more = 40; double k = bend * 0.5523;
             int side = City.Sys<Game.City.CityConfigurationSystem>().leftHandTraffic ? -1 : 1;
             r.Add(Straight(e, P(c, -60, up, 0), node, "road")); r.Add(Straight(e, node, P(c, 60, up, 0), "road"));
             foreach (int z in new[] { -1, 1 })
