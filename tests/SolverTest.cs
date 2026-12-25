@@ -66,6 +66,8 @@ internal static class SolverTest
             Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
             foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 9 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
         }
+        // The right turns are on the outside: exits before every entry, except between the loops of a cloverleaf.
+        foreach (var m in p.mouths) if (m.ramp.name.StartsWith("right") && m.host.kind == Kind.Main) foreach (var o in p.mouths) if (o.host == m.host && o.leaves != m.leaves) Check(o.station > m.station == m.leaves, $"{what}: {m.ramp.name} lies inside of {o.ramp.name}");
         foreach (string w in p.ways)
         {
             int i = w.IndexOf(" to ", StringComparison.Ordinal); if (i < 0) continue; string from = w.Substring(0, i), to = w.Substring(i + 4); if (r.name == "Half diamond" && (from == "road") == (to == "A+")) continue;
@@ -120,6 +122,7 @@ internal static class SolverTest
             var r = Solver.Recipes.First(x => x.name == "Trumpet"); var s = Place(r, 80, 1500, 24); var q = Solver.Run(s.Mirrored().Mirrored(), r); var one = Solver.Run(s, r); Check(Math.Abs(q.Best.score - one.Best.score) < 1e-6, "twice mirrored is the same");
             var left = Solver.Choose(s.Mirrored(), "end", null).First().Value.Best; Check(left != null, "a trumpet with traffic on the left");
             double before = left.tracks.First(t => t.name == "A+").Length; left.Trim(60); double after = left.tracks.First(t => t.name == "A+").Length; Check(after < before - 500 && after > 300, $"roads are trimmed: {before:0} to {after:0} m");
+            { Track x = left.tracks.First(t => t.name == "A+"), z = left.tracks.First(t => t.name == "A-"); Check((x.p[0] - z.p[z.Count - 1]).Length < 40 && (z.p[0] - x.p[x.Count - 1]).Length < 40, "both directions end side by side"); }
             var c = new Pieces(left); foreach (string w in left.ways) { var x = w.Split(new[] { " to " }, StringSplitOptions.None); Check(c.Drives(x[0], x[1]), "trimmed, no way " + w); }
             double most = c.nodes.Max(k => Math.Abs(k.x)); c.Mirror(); Check(Math.Abs(c.nodes.Max(k => Math.Abs(k.x)) - most) < 1e-9, "mirrored roads keep their place");
         });

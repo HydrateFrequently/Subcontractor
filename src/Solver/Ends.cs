@@ -53,7 +53,7 @@ namespace RampSolver
                 // The far carriageway swings out and back, gently enough for a highway.
                 double half = 260 + spread * 2, ease = 180 + spread * 3;
                 var f = far; var moved = f.Moved(s => { double u = Math.Max(0, Math.Min(1, (half + ease - Math.Abs(s)) / ease)); return spread * u * u * u * (10 - 15 * u + 6 * u * u); });
-                plan.tracks[plan.tracks.IndexOf(far)] = moved; far = moved;
+                plan.tracks[plan.tracks.IndexOf(far)] = moved; far = moved; plan.bent[far.name] = half + ease;
             }
             var B = site.Carriageways(site.b, plan, 0.3); way = B[0]; back = B[1];
             return plan;

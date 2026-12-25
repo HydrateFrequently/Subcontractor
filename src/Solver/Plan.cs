@@ -45,6 +45,9 @@ namespace RampSolver
         public double highest = 40, score;
         public readonly Dictionary<string, double> used = new Dictionary<string, double>();
 
+        /// <summary>Stretches of highways that are not where the highway would be by itself: they belong to the interchange.</summary>
+        public readonly Dictionary<string, double> bent = new Dictionary<string, double>();
+
         public Plan(Limits l) { limits = l; highest = l.highest; }
 
         public Track Add(Track t, double rank) { tracks.Add(t); ranks[t.name] = (x, i) => rank; return t; }
@@ -170,6 +173,7 @@ namespace RampSolver
         /// </summary>
         public void Trim(double arm, Func<Track, double, int, double> node = null)
         {
+            var span = new Dictionary<Track, double[]>();
             foreach (var t in tracks.ToList())
             {
                 if (t.kind != Kind.Main && t.kind != Kind.Road || t.level) continue;
@@ -178,8 +182,17 @@ namespace RampSolver
                 foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
                 foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
                 if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) if (t.y != null && Math.Abs(t.y[i] - (t.floor != null ? t.floor[i] : Ground(t, i))) > 0.3) need(t.Station(i));
+                if (bent.TryGetValue(t.name, out double far)) { need(-far); need(far); }
                 if (lo > hi) continue;
-                lo -= arm; hi += arm; if (node != null && t.floor != null) { lo = node(t, lo, -1); hi = node(t, hi, 1); }
+                span[t] = new[] { lo - arm, hi + arm };
+            }
+            foreach (var x in span.ToList())
+            {
+                // Both directions of a new highway end side by side, so that it can go on from there.
+                var t = x.Key; double lo = x.Value[0], hi = x.Value[1]; bool stays = node != null && t.floor != null;
+                if (t.name.EndsWith("+", StringComparison.Ordinal) || t.name.EndsWith("-", StringComparison.Ordinal))
+                    foreach (var o in span) if (!stays && o.Key != t && o.Key.name.Length == t.name.Length && o.Key.name.Substring(0, t.name.Length - 1) == t.name.Substring(0, t.name.Length - 1)) { lo = Math.Min(lo, t.Nearest(o.Key.At(o.Value[1], out _))); hi = Math.Max(hi, t.Nearest(o.Key.At(o.Value[0], out _))); }
+                if (stays) { lo = node(t, lo, -1); hi = node(t, hi, 1); }
                 Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));
             }
         }
@@ -204,6 +217,7 @@ namespace RampSolver
             foreach (var t in tracks) { var f = to[t] = t.Flipped(Other(t.name)); r.tracks.Add(f); if (ranks.TryGetValue(t.name, out var k)) { var was = t; r.ranks[f.name] = (x, i) => k(was, was.Count - 1 - i); } }
             foreach (var j in joints) r.joints.Add(new Joint { at = new V(-j.at.x, j.at.z), reach = j.reach, names = j.names.Select(Other).ToArray() });
             foreach (var m in mouths) r.mouths.Add(new Mouth { ramp = to[m.ramp], host = to[m.host], station = -m.station, leaves = !m.leaves, side = m.side, lanes = m.lanes });
+            foreach (var x in bent) r.bent[Other(x.Key)] = x.Value;
             foreach (string w in ways) { int i = w.IndexOf(" to ", StringComparison.Ordinal); r.ways.Add(Other(w.Substring(i + 4)) + " to " + Other(w.Substring(0, i))); }
             return r;
         }

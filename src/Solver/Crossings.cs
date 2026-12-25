@@ -150,10 +150,10 @@ namespace RampSolver
             return null;
         }
 
-        /// <summary>Its own exit and entry are far enough from the others on the highway.</summary>
+        /// <summary>Its own exit and entry are far enough from the others on the highway, the exit before every entry and the entry after every exit.</summary>
         private static bool Apart(Plan plan, Track t)
         {
-            foreach (var m in plan.mouths) if (m.ramp == t && m.host.kind == Kind.Main) foreach (var o in plan.mouths) if (o != m && o.host == m.host && o.side == m.side && Math.Abs(o.station - m.station) < (o.leaves == m.leaves ? 120 : 20)) return false;
+            foreach (var m in plan.mouths) if (m.ramp == t && m.host.kind == Kind.Main) foreach (var o in plan.mouths) if (o != m && o.host == m.host && o.side == m.side && (Math.Abs(o.station - m.station) < (o.leaves == m.leaves ? 120 : 20) || o.leaves != m.leaves && o.station < m.station == m.leaves)) return false;
             return true;
         }
 
