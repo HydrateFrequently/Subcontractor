@@ -60,10 +60,10 @@ namespace RampSolver
             Prepare(site);
             var random = new Random(site.seed); double[] best = null; double least = 1e9; var first = new Dictionary<string, string>();
             var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) { whole = k.whole } : k).ToArray();
-            for (int n = 0; n < site.tries && !(stop != null && stop()); n++)
+            for (int n = 0; n < (r.Best != null && r.Best.onRoads > 0 ? 2 : 1) * site.tries && !(stop != null && stop()); n++)
             {
                 // First the usual values, then anywhere, and in the end closer and closer around the best so far.
-                double near = best == null ? 1 : n < site.tries / 3 ? 1 : 0.35 * (1 - (double)n / site.tries) + 0.03;
+                double near = best == null ? 1 : n < site.tries / 3 || n >= site.tries ? 1 : 0.35 * (1 - (double)n / site.tries) + 0.03;
                 var at = knobs.Select((k, i) => n == 0 ? k.usual : near >= 1 ? k.from + random.NextDouble() * (k.to - k.from) : Math.Max(k.from, Math.Min(k.to, best[i] + (random.NextDouble() - 0.5) * 2 * near * (k.to - k.from)))).ToArray();
                 // A choice is made anew while anything goes, and stays with the best after that.
                 for (int i = 0; i < at.Length; i++) if (knobs[i].whole) at[i] = near >= 1 ? knobs[i].from + n % (int)(knobs[i].to - knobs[i].from + 1) : best[i];
@@ -71,11 +71,19 @@ namespace RampSolver
                 r.tried++;
                 var b = recipe.build(site, Get); if (b.plan != null) foreach (var h in new[] { site.a, site.b }) if (h != null) b.plan.legs.Add(h); string why = b.why ?? Judge(site, recipe, b.plan, best == null && n % 4 == 0 ? 1 : 0);
                 if (why != null) { string kind = Plain(why); if (!first.TryGetValue(kind, out string f)) first[kind] = f = why; r.refused.TryGetValue(f, out int c); r.refused[f] = c + 1; continue; }
+                // A post on a road is refused by the game: any plan without one is better, and the search goes on for it.
+                if (!recipe.drawn && b.plan.score < least) { int bad = b.plan.onRoads = OnRoads(b.plan); if (bad > 0) b.plan.score += kBad + bad; }
                 for (int i = 0; i < knobs.Length; i++) b.plan.used[knobs[i].name] = Math.Round(at[i], 1);
                 if (b.plan.score < least) { least = b.plan.score; best = at; seen?.Invoke(b.plan); r.plans.Insert(0, b.plan); if (r.plans.Count > 5) r.plans.RemoveAt(5); }
             }
             return r;
         }
+
+        /// <summary>Added to the score of a plan with a post on a road, more than any good one has.</summary>
+        private const double kBad = 100;
+
+        /// <summary>How many posts would stand on a road. Cutting a plan moves some of its ends, so it is done with a copy, which is the plan in the mirror.</summary>
+        private static int OnRoads(Plan plan) { var copy = plan.Flipped(); Levels.Again(copy); return PostList.Of(new Pieces(copy)).Count(p => p.room < 0); }
 
         /// <summary>Reasons that only differ in their numbers count as one; the numbers of the first are kept.</summary>
         private static string Plain(string why) => System.Text.RegularExpressions.Regex.Replace(why, @"\d+(\.\d+)?", "#");
@@ -90,6 +98,7 @@ namespace RampSolver
                 if (m.side == Side.On || m.station >= m.host.first - 1 && m.station <= m.host.Last + 1) continue; var to = Stumps.At(p, m.host, m.station < 0 ? -1 : 1);
                 return to == null ? $"{m.ramp.name} would need {m.host.name} to be longer" : FormattableString.Invariant($"{m.host.name} is {Math.Max(m.host.first - m.station, m.station - m.host.Last):0} m too short for {m.ramp.name}: the interchange needs more room before the highway {to.stump.id}");
             }
+            p.Mate();
             if (!recipe.weaves) { string w = Weaves(p); if (w != null) return w; }
             string why = Levels.Solve(p, flips); if (why != null) return why;
             why = Stumps.Reached(p) ?? Spans(p); if (why != null) return why;

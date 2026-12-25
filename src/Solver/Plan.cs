@@ -27,6 +27,8 @@ namespace RampSolver
         public int lanes = 1;
         /// <summary>Length of the extra lane, or below 0 for the usual one.</summary>
         public double extra = -1;
+        /// <summary>For an entry with an exit soon after it, and for that exit: the other one. One extra lane runs from the first to the second.</summary>
+        public Mouth mate;
     }
 
     /// <summary>One interchange while it is being worked out: its roads, where they join, and in the end their heights.</summary>
@@ -47,6 +49,8 @@ namespace RampSolver
         /// <summary>The land as it is shaped for these roads: they lie on it, and only cut so deep into the real one as the limits allow.</summary>
         public Func<V, double> graded;
         public double highest = 40, score;
+        /// <summary>How many posts of pillars would stand on a road below, which the game refuses.</summary>
+        public int onRoads;
         public readonly Dictionary<string, double> used = new Dictionary<string, double>();
 
         /// <summary>Stretches of highways that are not where the highway would be by itself: they belong to the interchange.</summary>
@@ -74,6 +78,7 @@ namespace RampSolver
         public double Slope(Track t) => t.level ? 0 : t.kind == Kind.Main ? limits.highwaySlope : t.kind == Kind.Ramp ? limits.rampSlope : limits.roadSlope;
         private double[] Land(Track t) { if (!m_Land.TryGetValue(t, out var y) || y.Length != t.Count) m_Land[t] = y = t.p.Select(q => land == null ? 0 : land(q)).ToArray(); return y; }
         private readonly Dictionary<Track, double[]> m_Land = new Dictionary<Track, double[]>();
+        public double Ground(V q) => land == null ? 0 : land(q);
         public double Ground(Track t, int i) => t.kind == Kind.Fixed ? t.y[i] : Land(t)[i];
         public double Floor(Track t, int i) => Floors(t)[i];
         private readonly Dictionary<Track, double[]> m_Ends = new Dictionary<Track, double[]>();
@@ -123,13 +128,31 @@ namespace RampSolver
             if (deep < 5)
                 foreach (var m in mouths)
                 {
-                    if (m.host != t || m.side == Side.On) continue;
-                    double far = t.kind == Kind.Ramp ? 1e6 : (m.extra < 0 ? limits.extra : m.extra) + Pieces.kShortest / 2;
+                    if (m.host != t || m.side == Side.On || m.mate != null && m.leaves) continue;
+                    double far = t.kind == Kind.Ramp ? 1e6 : m.mate != null ? m.extra : (m.extra < 0 ? limits.extra : m.extra) + Pieces.kShortest / 2;
                     if (m.leaves ? s > m.station || s < m.station - far : s < m.station || s > m.station + far) continue;
                     int more = Math.Min(Lanes(m.ramp, m.leaves ? m.ramp.first + 1 : m.ramp.Last - 1, out _, most, deep + 1), most - n); if (more <= 0) continue;
                     n += more; right += (m.side == Side.Left ? -1 : 1) * more * limits.lane / 2;
                 }
             return n;
+        }
+
+        /// <summary>
+        /// Where an exit follows an entry so closely that their extra lanes would meet, as between the loops of a cloverleaf, one lane runs through. Two lanes
+        /// that overlap begin and end a few tens of metres from the joints, and the game refuses such short pieces between wide nodes (rc7, 2026-12-25).
+        /// </summary>
+        public void Mate()
+        {
+            foreach (var m in mouths) m.mate = null;
+            foreach (var g in mouths.Where(m => m.side != Side.On && m.host.kind == Kind.Main).GroupBy(m => Tuple.Create(m.host, m.side)))
+            {
+                var l = g.OrderBy(m => m.station).ToList();
+                for (int i = 1; i < l.Count; i++)
+                {
+                    Mouth a = l[i - 1], b = l[i]; double apart = b.station - a.station; if (a.leaves || !b.leaves || apart > 2.2 * limits.extra || Lanes(a.ramp, a.ramp.Last - 1, out _, 5) != Lanes(b.ramp, b.ramp.first + 1, out _, 5)) continue;
+                    a.mate = b; b.mate = a; a.extra = b.extra = apart;
+                }
+            }
         }
 
         /// <summary>How far behind a joint its two roads have to stay in one piece.</summary>
@@ -348,13 +371,15 @@ namespace RampSolver
         /// <summary>How deep a road may lie below the ground. From about 12 m the game makes a tunnel of it.</summary>
         public double dig = 9;
         /// <summary>The longest piece of a bridge, and how far beside a road below a pillar has to stand.</summary>
-        public double bridge = 80, pillar = 3;
+        public double bridge = 80, pillar = 3.5;
         /// <summary>
         /// How far from the middle of a road its posts stand: one below the middle of a narrow road, two below a wide one (0: one). The game chooses the
         /// frame that is nearest to the road's width less 1 m, and the frame says where its posts are; it does not look at what lies below. The frame
         /// itself ends 3 m under the surface, clear of the road below. Read from the game's code and road types on 2026-12-25 (SubObjectSystem).
         /// </summary>
-        public double Post(Track t, int lanes) => t.kind == Kind.Road || t.level ? t.width < 14 ? 0 : 6 : lanes <= 2 ? 0 : lanes == 3 ? 4 : lanes == 4 ? 5.75 : 7.25;
+        public double Post(Track t, int lanes) => Post(t.kind == Kind.Road || t.level, t.width, lanes);
+        public double Post(Bit b) => Post(b.kind == Kind.Road || b.ring, b.width, b.lanes);
+        private static double Post(bool street, double width, int lanes) => street ? width < 14 ? 0 : 6 : lanes <= 2 ? 0 : lanes == 3 ? 4 : lanes == 4 ? 5.75 : 7.25;
         /// <summary>How wide the road of a roundabout is.</summary>
         public double ringWidth = 12;
         public double loop = 50, ramp = 65;

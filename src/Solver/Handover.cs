@@ -27,8 +27,7 @@ namespace RampSolver
                 if (best != 0) { Move(plan, m, best); any = true; }
             }
             if (!any) return;
-            plan.meetings = Levels.Meetings(plan);
-            foreach (var x in plan.meetings) x.aOver = x.a.y[x.ia[x.ia.Length / 2]] > x.b.y[x.ib[x.ib.Length / 2]];
+            Levels.Again(plan);
         }
 
         /// <summary>The place so many steps into the ramp, or back into the highway when below 0: track and number.</summary>

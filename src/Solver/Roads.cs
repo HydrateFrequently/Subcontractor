@@ -80,6 +80,9 @@ namespace RampSolver
             var road = halves[0].road;
             if (ring > 0)
             {
+                // The nodes on the ring have posts, and those may not stand on the highway below.
+                double clear = (site.a.gap + halves[0].host.width) / 2 + plan.limits.pillar + 2 + 6 * Math.Abs(Math.Cos(halves[0].angle)), least = ring + clear / Math.Sin(halves[0].angle);
+                if (j < least) return FormattableString.Invariant($"road_distance has to be at least {least:0} m with ring_radius {ring:0}, or the roundabouts reach over the highway");
                 Lay(plan, site, road, "road in", road.first, -j - ring); Lay(plan, site, road, "road", -j + ring, j - ring); Lay(plan, site, road, "road out", j + ring, road.Last);
                 foreach (var h in halves) { var at = h.road.At(-j, out _); Ring(plan, h.Name("ring"), at, ring, 2); plan.Join(at, ring + 25, h.Name("ring"), "road", "road in", "road out", h.Name("off"), h.Name("on")); }
             }

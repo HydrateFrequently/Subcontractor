@@ -42,6 +42,8 @@ namespace CityMcp
             public int most;
             /// <summary>Where the ramps of the last plan leave and join, in the city: only for the scripted test.</summary>
             public List<Looks> joints = new List<Looks>();
+            /// <summary>Where the posts of the last plan are expected, for the scripted test.</summary>
+            public List<Post> posts = new List<Post>();
             /// <summary>Open ends of highways that legs run into: the node, and whether traffic leaves the interchange there.</summary>
             public readonly List<(Entity node, bool leaves, string id)> meets = new List<(Entity, bool, string)>();
             /// <summary>Highways too far away for that: the direction from the crossing and how far away they begin, as the solver sees it.</summary>
@@ -106,7 +108,7 @@ namespace CityMcp
                 if (!b.ok)
                 {
                     double size = Math.Max(plan.Size.x, plan.Size.z); refused.Add($"{recipe.name} ({size:0} m): {string.Join(", ", Faults.Few(b.errors, 3))}");
-                    if (Mod.Diagnostics && Bench.TestCity) await MainThreadSystem.City<object>(() => { Faults.Note(recipe.name, size, ask.origin, courses, b, ask.joints); return null; });
+                    if (Mod.Diagnostics && Bench.TestCity) await MainThreadSystem.City<object>(() => { Faults.Note(recipe.name, size, ask.origin, courses, b, ask.joints, ask.posts); return null; });
                     continue;
                 }
                 if (Mod.Diagnostics && Bench.TestCity) Faults.Taken(recipe.name, ask.origin, ask.joints);
@@ -380,7 +382,9 @@ namespace CityMcp
                 var at = t.At(s, out double h); return (o.line.At(o.line.Nearest(at), out _) - at).Dot(V.Right(h));
             });
             string near = Short(ask, plan); if (near != null) return near;
-            var cut = new Pieces(plan, ask.most); if (ask.left) cut.Mirror();
+            var cut = new Pieces(plan, ask.most);
+            if (Mod.Diagnostics && Bench.TestCity) { ask.posts = PostList.Of(cut); if (ask.left) foreach (var p in ask.posts) p.at.x = -p.at.x; }
+            if (ask.left) cut.Mirror();
             if (Mod.Diagnostics && Bench.TestCity) ask.joints = Looks.Of(plan, cut);
             var meets = ask.meets.Where(m => Courses.Alive(m.node)).Select(m => (m.node, m.leaves, m.id, at: EM.GetComponentData<Node>(m.node).m_Position)).ToList(); int met = 0;
             if (meets.Count < ask.meets.Count) return "the highway that a leg should run into changed meanwhile";

@@ -115,12 +115,8 @@ internal static class SolverTest
         {
             Check(c.bits.Any(x => x != b && (x.from == b.to || x.twoWay && x.to == b.to)), $"{what}: {b.track} leads nowhere at {b.d.Flat}"); Check(c.bits.Any(x => x != b && (x.to == b.from || x.twoWay && x.from == b.from)), $"{what}: nothing leads into {b.track} at {b.a.Flat}");
         }
-        // The posts at the nodes: where they stand on a road below, counted for the last line.
-        foreach (var g in p.tracks.Where(t => t.kind == Kind.Ramp || t.kind == Kind.Main || t.kind == Kind.Road))
-        {
-            var free = Solver.Free(p, g, false);
-            foreach (var b in c.bits) if (b.track == g.name) { double s = g.Nearest(b.a.Flat); int i = g.Index(s); if (g.y[i] - p.Ground(g, i) <= 3) continue; Interlocked.Increment(ref s_Posts); if (!free[i]) { Interlocked.Increment(ref s_OnRoad); lock (s_Lock) s_Where.Add($"{what}: {b.track} at {b.a.Flat}"); } }
-        }
+        // The posts as the game puts them, also where it cuts a long piece itself: those that stand on a road below, counted for the last line.
+        foreach (var post in PostList.Of(c)) { Interlocked.Increment(ref s_Posts); if (post.room < 0) { Interlocked.Increment(ref s_OnRoad); lock (s_Lock) s_Where.Add($"{what}: {post}"); } }
         // The right turns are on the outside: exits before every entry, except between the loops of a cloverleaf.
         foreach (var m in p.mouths) if (m.ramp.name.StartsWith("right") && m.host.kind == Kind.Main) foreach (var o in p.mouths) if (o.host == m.host && o.leaves != m.leaves) Check(o.station > m.station == m.leaves, $"{what}: {m.ramp.name} lies inside of {o.ramp.name}");
         foreach (string w in p.ways)
@@ -305,7 +301,7 @@ internal static class SolverTest
         foreach (string x in hills) Console.WriteLine("hills, nothing fits: " + x);
         foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
         s_Slopes.Sort(); if (s_Slopes.Count > 0) Console.WriteLine($"joints: {s_Slopes.Count}, slopes apart by {s_Slopes[s_Slopes.Count / 2]:0.00}% in the middle, {s_Slopes[s_Slopes.Count * 99 / 100]:0.00}% at 99 of 100, {s_Slopes.Last():0.00}% at most; steps up to {s_Steps:0.00} m");
-        Check(s_OnRoad <= 0.01 * s_Posts, $"{s_OnRoad} of {s_Posts} pillars stand on a road below: " + string.Join("; ", s_Where.Take(8))); Console.WriteLine($"pillars on a road below: {s_OnRoad} of {s_Posts}");
+        Check(s_OnRoad <= 0.001 * s_Posts, $"{s_OnRoad} of {s_Posts} pillars stand on a road below: " + string.Join("; ", s_Where.Take(8))); Console.WriteLine($"pillars on a road below: {s_OnRoad} of {s_Posts}");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;
     }

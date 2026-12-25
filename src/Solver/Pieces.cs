@@ -27,6 +27,11 @@ namespace RampSolver
         public double length;
         /// <summary>Metres that the curve is beside the planned line at most.</summary>
         public double off;
+        /// <summary>From border to border, with its extra lanes.</summary>
+        public double width;
+        public double Height(double t) { double u = 1 - t; return a.y * u * u * u + 3 * b.y * u * u * t + 3 * c.y * u * t * t + d.y * t * t * t; }
+        /// <summary>The length of the curve on the map, which is what the game measures.</summary>
+        public double Run() { double r = 0; V was = a.Flat; for (int i = 1; i <= 24; i++) { V q = At(i / 24.0); r += (q - was).Length; was = q; } return r; }
         public V At(double t) { double u = 1 - t, i = u * u * u, j = 3 * u * u * t, k = 3 * u * t * t, l = t * t * t; return new V(a.x * i + b.x * j + c.x * k + d.x * l, a.z * i + b.z * j + c.z * k + d.z * l); }
     }
 
@@ -43,6 +48,7 @@ namespace RampSolver
 
         private sealed class Stop { public double s; public int node; }
         private readonly Plan m_Plan;
+        public Plan plan => m_Plan;
         private readonly int m_Most;
         private readonly Dictionary<Track, List<Stop>> m_Stops = new Dictionary<Track, List<Stop>>();
         private readonly List<int> m_Into = new List<int>(); // a node that became part of another one
@@ -74,11 +80,11 @@ namespace RampSolver
         /// <summary>The node where an extra lane begins or ends has a pillar too. Where one cannot stand there, the lane is made a little shorter or longer.</summary>
         private static void Slide(Plan plan)
         {
-            foreach (var m in plan.mouths) m.extra = plan.limits.extra;
+            foreach (var m in plan.mouths) m.extra = plan.limits.extra; plan.Mate();
             foreach (var g in plan.mouths.Where(m => m.side != Side.On && m.host.kind != Kind.Ramp && m.host.kind != Kind.Fixed).GroupBy(m => m.host).OrderBy(g => g.Key.y.Max()))
             {
                 var t = g.Key; bool[] free = Solver.Free(plan, t, false), wide = Solver.Free(plan, t, true);
-                foreach (var m in g)
+                foreach (var m in g.Where(m => m.mate == null))
                 {
                     int way = m.leaves ? -1 : 1; double best = m.extra, least = 1e9;
                     for (double by = 0; by <= Math.Max(30, m.extra * 0.4); by += t.step)
@@ -142,28 +148,71 @@ namespace RampSolver
             for (int i = 0; i + 1 < stops.Count; i++)
             {
                 double a = stops[i].s, b = stops[i + 1].s; int n = stops[i].node; double right; int lanes = m_Plan.Lanes(t, (a + b) / 2, out right, m_Most);
-                while (b - a > 1)
+                if (b - a <= 1) continue;
+                // Beside a ramp, until the two are apart, a road stays one piece: the game makes that stretch one surface.
+                double early = kShortest, late = kShortest;
+                foreach (var m in m_Plan.mouths)
                 {
-                    // Beside a ramp, until the two are apart, a road stays one piece: the game makes that stretch one surface.
-                    double least = a + kShortest, end = b;
-                    foreach (var m in m_Plan.mouths)
-                    {
-                        double from = m.host == t && m.side != Side.On ? m.station : m.ramp == t && m.side != Side.On ? m.leaves ? t.first : t.Last : 1e9; if (from > 1e8) continue;
-                        double beside = m_Plan.Beside(m);
-                        if (m.leaves && Math.Abs(from - a) < 2) least = Math.Max(least, a + beside);
-                        if (!m.leaves && Math.Abs(from - b) < 2) end = b - beside;
-                    }
-                    double cut = b;
-                    if (!(b - a < kLongest && Good(t, a, b, right, wide, true)))
-                        for (double s = Grid(t, Math.Min(a + kLongest, end - (end == b ? kShortest : 0))); ; s -= t.step)
-                        {
-                            if (s < least) { cut = Best(t, a, b, right, free, wide); break; }
-                            if (Good(t, a, s, right, wide, false)) { cut = s; break; }
-                        }
+                    double from = m.host == t && m.side != Side.On ? m.station : m.ramp == t && m.side != Side.On ? m.leaves ? t.first : t.Last : 1e9; if (from > 1e8) continue;
+                    if (m.leaves && Math.Abs(from - a) < 2) early = Math.Max(early, m_Plan.Beside(m));
+                    if (!m.leaves && Math.Abs(from - b) < 2) late = Math.Max(late, m_Plan.Beside(m));
+                }
+                var cuts = Simple(t, a, b, right, wide, early, late) ?? Search(t, a, b, right, free, wide, early, late);
+                foreach (double cut in cuts)
+                {
                     int next = cut == b ? stops[i + 1].node : Node();
                     bits.Add(Make(t, a, cut, right, lanes, n, next)); n = next; a = cut;
                 }
             }
+        }
+
+        /// <summary>Always the longest piece that is good, or null where that leads nowhere. The last cut is the end.</summary>
+        private List<double> Simple(Track t, double a, double b, double right, bool[] wide, double early, double late)
+        {
+            var r = new List<double>(); double least = a + early, end = late > kShortest ? b - late : b;
+            while (!(b - a < kLongest && Good(t, a, b, right, wide, true)))
+            {
+                double cut = Grid(t, Math.Min(a + kLongest, end - (end == b ? kShortest : 0)));
+                while (cut >= least && !Good(t, a, cut, right, wide, false)) cut -= t.step;
+                if (cut < least) return null;
+                r.Add(cut); a = cut; least = a + kShortest;
+            }
+            r.Add(b); return r;
+        }
+
+        /// <summary>
+        /// The best of all ways to cut a stretch, where no simple one will do. A pillar on a road is by far the worst, and the game puts one in the middle
+        /// of a bridge piece that is too long; then come lines that are off, pillars right beside a road, and short pieces.
+        /// </summary>
+        private List<double> Search(Track t, double a, double b, double right, bool[] free, bool[] wide, double early, double late)
+        {
+            const double kLeast = 16, kOnRoad = 25;
+            var at = new List<double> { a }; for (double s = Grid(t, a + kLeast) + t.step; s < b - kLeast + 0.01; s += t.step) if (s >= a + kLeast) at.Add(s);
+            at.Add(b); int last = at.Count - 1; var cost = Enumerable.Repeat(1e9, at.Count).ToArray(); var from = new int[at.Count]; cost[0] = 0;
+            for (int j = 1; j <= last; j++)
+            {
+                int k = t.Index(at[j]); double end = j == last || t.y[k] - m_Plan.Ground(t, k) <= kHigh || wide[k] ? 0 : free[k] ? 1.5 : kOnRoad;
+                for (int i = j - 1; i >= 0; i--)
+                {
+                    double s = at[i], l = at[j] - s; if (l > kLongest && !(i == 0 && j == last && l < kLongest * 1.4)) break; if (l < kLeast && last > 1) continue;
+                    double c = cost[i] + end + 0.2 + (l < kShortest ? 2.5 : l < 45 ? 0.6 : 0) + (l > kLongest ? 1 : 0) + (i == 0 && j < last && l < early - 0.01 || j == last && i > 0 && l < late - 0.01 ? 8 : 0);
+                    if (c >= cost[j]) continue;
+                    var bit = Make(t, s, at[j], right, 1, 0, 0); c += bit.off < kFit ? 0 : bit.off + (bit.off > 1.2 ? 9 : 0);
+                    if (c < cost[j] && l > m_Plan.limits.bridge * 0.8 && High(t, s, at[j]))
+                    {
+                        double run = bit.Run(); int parts = PostList.Cuts(run, m_Plan.limits.bridge);
+                        for (int q = 1; q < parts; q++) { int x = t.Index(s + l * q / parts); c += t.y[x] - m_Plan.Ground(t, x) <= kHigh ? 0.5 : wide[x] ? 1 : free[x] ? 3 : kOnRoad; }
+                    }
+                    if (c < cost[j]) { cost[j] = c; from[j] = i; }
+                }
+            }
+            var r = new List<double>(); for (int j = last; j > 0; j = from[j]) r.Insert(0, at[j]); return r;
+        }
+
+        private bool High(Track t, double a, double b)
+        {
+            for (int x = t.Index(a), k = t.Index(b); x <= k; x++) if (t.y[x] - m_Plan.Ground(t, x) > kHigh) return true;
+            return false;
         }
 
         /// <summary>Below this height above the land a road has no pillars.</summary>
@@ -172,30 +221,18 @@ namespace RampSolver
         /// <summary>The place of the line before a distance: where a pillar can stand is known for those.</summary>
         private static double Grid(Track t, double s) => t.first + Math.Floor((s - t.first) / t.step + 1e-6) * t.step;
 
-        /// <summary>Where nothing is quite right: the place that is the least wrong.</summary>
-        private double Best(Track t, double a, double b, double right, bool[] free, bool[] wide)
-        {
-            double best = b, whole = Make(t, a, b, right, 1, 0, 0).off, least = b - a > kLongest * 1.4 ? 1e9 : whole + (whole > 1.2 ? 4 : 0) + (b - a > kLongest ? 1 : 0);
-            for (double s = Grid(t, Math.Min(a + kLongest, b - kShortest)); s >= a + kShortest; s -= t.step)
-            {
-                // A pillar on a road is worse than a line that is a little off.
-                double off = Make(t, a, s, right, 1, 0, 0).off, bad = off + (off > 1.2 ? 4 : 0) + (t.y[t.Index(s)] - m_Plan.Ground(t, t.Index(s)) <= kHigh || wide[t.Index(s)] ? 0 : free[t.Index(s)] ? 1.5 : 6) + (s - a > m_Plan.limits.bridge + 1 && t.y[t.Index(s)] - m_Plan.Ground(t, t.Index(s)) > kHigh ? 3 : 0) + (s - a < 45 ? 0.6 : 0) + 0.2; if (bad < least) { least = bad; best = s; }
-            }
-            return best;
-        }
-
         /// <summary>A piece from a to b follows the line closely, is not too long for a bridge, and ends where a pillar can stand.</summary>
         private bool Good(Track t, double a, double b, double right, bool[] free, bool last)
         {
-            int i = t.Index(a), k = t.Index(b); double high = 0; for (int x = i; x <= k; x++) high = Math.Max(high, t.y[x] - m_Plan.Ground(t, x));
-            if (high > kHigh && b - a > m_Plan.limits.bridge + 1) return false;
-            if (!last && high > kHigh && !free[k]) return false;
-            return Make(t, a, b, right, 1, 0, 0).off < kFit;
+            int k = t.Index(b); bool high = High(t, a, b);
+            if (high && b - a > m_Plan.limits.bridge + 1) return false;
+            if (!last && t.y[k] - m_Plan.Ground(t, k) > kHigh && !free[k]) return false;
+            var bit = Make(t, a, b, right, 1, 0, 0); return bit.off < kFit && !(high && PostList.Cuts(bit.Run(), m_Plan.limits.bridge) > 1);
         }
 
         private Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
         {
-            var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, ring = t.level, from = from, to = to, length = b - a };
+            var bit = new Bit { track = t.name, kind = t.kind, lanes = lanes, twoWay = t.twoWay, ring = t.level, from = from, to = to, length = b - a, width = t.width + Math.Max(0, lanes - t.lanes) * m_Plan.limits.lane };
             double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a;
             // As long as the line itself where it is moved to the side of a bend.
             double k = 0; int n = Math.Max(4, (int)(l / 5)); V was = p; for (int i = 1; i <= n; i++) { var x = t.Beside(a + l * i / n, right, out _); k += (x - was).Length; was = x; }

@@ -27,6 +27,13 @@ namespace RampSolver
         /// <summary>Heights are smoothed over this many metres to both sides, and the demands are widened by as much, so that they hold afterwards.</summary>
         private const double kSmooth = 15;
 
+        /// <summary>Finds the meetings of a finished plan anew, after its lines changed.</summary>
+        public static void Again(Plan plan)
+        {
+            plan.meetings = Meetings(plan);
+            foreach (var x in plan.meetings) x.aOver = x.a.y[x.ia[x.ia.Length / 2]] > x.b.y[x.ib[x.ib.Length / 2]];
+        }
+
         public static List<Meeting> Meetings(Plan plan)
         {
             var r = new List<Meeting>(); var all = plan.tracks;
