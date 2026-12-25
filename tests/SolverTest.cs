@@ -25,6 +25,9 @@ internal static class SolverTest
         return s;
     }
 
+    /// <summary>The general settings that change the shape, from the least to the most that is of use.</summary>
+    private static readonly string[] s_Limits = { "joint_length 15 60", "joint_angle 6 20", "extra_lane 60 200", "ramp_slope 5 10", "highway_slope 3 6", "clearance 8 14", "longest_span 60 150", "pillar_gap 1 6", "least_loop_radius 40 65", "least_ramp_radius 50 100", "compact 0 5", "flow 0 5", "low 0 5" };
+
     private static void Sound(string what, Plan p)
     {
         var l = p.limits;
@@ -96,6 +99,23 @@ internal static class SolverTest
                     if (q.Best == null) q = Solver.Run(Place(x, g, c, 80), x);
                     Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best != null) { Sound(what, q.Best); Cut(what, x, q.Best); }
                     if (w.ElapsedMilliseconds > 8000) lock (s_Lock) slow.Add($"{what}: {w.ElapsedMilliseconds / 1000.0:0.0} s");
+                });
+            }
+        }
+        // Each setting at its least and its most, one at a time, the others free: it is kept, and the plan is sound.
+        foreach (var r in Solver.Recipes)
+        {
+            var all = r.knobs.Where(k => k.to > k.from).SelectMany(k => new[] { Tuple.Create(k.name, k.from), Tuple.Create(k.name, k.to) }).ToList();
+            foreach (string t in s_Limits) { var w = t.Split(' '); all.Add(Tuple.Create(w[0], double.Parse(w[1]))); all.Add(Tuple.Create(w[0], double.Parse(w[2]))); }
+            foreach (var k in all)
+            {
+                var x = r; var set = k; work.Add(() =>
+                {
+                    string what = $"{x.name}, {set.Item1} {set.Item2:0.##}"; Answer q = null; string no = null;
+                    foreach (int tries in new[] { 16, 120 }) { if (q?.Best != null) break; var s = Place(x, 90, 0, tries); no = Settings.Set(s, set.Item1, new[] { set.Item2 }); if (no != null) break; q = Solver.Run(s, x); }
+                    Check(no == null && q.Best != null, $"{what}: {no ?? q?.Why}"); if (q?.Best == null) return;
+                    if (q.Best.used.TryGetValue(set.Item1, out double got)) Check(Math.Abs(got - set.Item2) < 0.06, $"{what}: used {got}");
+                    Sound(what, q.Best); Cut(what, x, q.Best);
                 });
             }
         }
