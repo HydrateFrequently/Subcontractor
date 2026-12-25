@@ -22,6 +22,11 @@ namespace CityMcp
         private const string kMissing = "Subcontractor needs the Instachange mod, which works out its interchanges, and it is not turned on. Add Instachange from Paradox Mods in the game's mod list, then start the game again.",
             kOther = "This version of the Instachange mod does not work together with this version of Subcontractor. Update both mods, then start the game again.";
         private static readonly TimeSpan s_Again = TimeSpan.FromSeconds(5);
+        /// <summary>
+        /// How long it is waited for beyond the seconds of the question: it may first have to end a search for the player's own tool, and reads the city.
+        /// Then, and after Stop, how long it has to give back what it found. A mod that hangs must not hold up the agent or the Stop button.
+        /// </summary>
+        internal static TimeSpan Margin = TimeSpan.FromSeconds(60), Grace = TimeSpan.FromSeconds(3);
 
         private static readonly object s_Lock = new object();
         private static Func<string, string> s_Describe;
@@ -124,11 +129,29 @@ namespace CityMcp
                     try { var p = Read(x).plans.FirstOrDefault(); if (p != null) better(p); }
                     catch (Exception e) { Mod.log.Warn("Instachange, on the way: " + e.Message); } // only a picture
                 };
-                var r = Read(await s_Solve(question.ToString(Formatting.None), heard, stop).ConfigureAwait(false));
+                string text = await Answered(question, heard, stop).ConfigureAwait(false); if (text == null) return new Answer { stopped = true };
+                var r = Read(text);
                 if (r.faults != null && r.faults.Count > 0) Mod.log.Warn("Instachange left types out, which is a fault in it: " + r.faults.ToString(Formatting.None));
                 return r;
             }
             catch (Exception e) { throw Broken(e); }
+        }
+
+        /// <summary>What it answers, or null when it was stopped and gave nothing back.</summary>
+        private static async Task<string> Answered(JObject question, Action<string> heard, CancellationToken stop)
+        {
+            var s = question["seconds"]; double seconds = s != null && (s.Type == JTokenType.Integer || s.Type == JTokenType.Float) ? Math.Max(0, Math.Min(600, (double)s)) : 40;
+            string asked = question.ToString(Formatting.None);
+            using (var end = CancellationTokenSource.CreateLinkedTokenSource(stop))
+            {
+                var token = end.Token; var solving = Task.Run(() => s_Solve(asked, heard, token));
+                try { await Task.WhenAny(solving, Task.Delay(TimeSpan.FromSeconds(seconds) + Margin, token)).ConfigureAwait(false); }
+                finally { if (!solving.IsCompleted) end.Cancel(); }
+                if (!solving.IsCompleted) await Task.WhenAny(solving, Task.Delay(Grace)).ConfigureAwait(false);
+                if (!solving.IsCompleted) { if (stop.IsCancellationRequested) return null; throw new TimeoutException("no answer in time"); }
+                try { return await solving.ConfigureAwait(false); }
+                catch (OperationCanceledException) { return null; }
+            }
         }
 
         private static void Need() { string no = Problem; if (no != null) throw new ToolError(no); }
@@ -148,11 +171,15 @@ namespace CityMcp
                 string wrong = p.type == null || p.size_m?.Length != 2 || p.roads.Count == 0 ? "a plan without a type, a size or roads"
                     : p.nodes.Any(n => !Place(n.at)) ? "a node without a place"
                     : p.roads.Any(x => string.IsNullOrEmpty(x.prefab) || x.curve == null || x.curve.Length != 4 || !x.curve.All(Place)) ? "a road without a type or a curve"
-                    : p.roads.Any(x => x.from < 0 || x.from >= p.nodes.Count || x.to < 0 || x.to >= p.nodes.Count || x.from == x.to) || p.lights.Any(i => i < 0 || i >= p.nodes.Count) ? "a node that is not there" : null;
+                    : p.roads.Any(x => x.from < 0 || x.from >= p.nodes.Count || x.to < 0 || x.to >= p.nodes.Count || x.from == x.to) || p.lights.Any(i => i < 0 || i >= p.nodes.Count) ? "a node that is not there"
+                    : p.nodes.Any(n => n.joins != null && !Id(n.joins)) || !p.remove.All(Id) ? "an id that is none" : null;
                 if (wrong != null) throw new FormatException(wrong);
             }
             return r;
         }
+
+        /// <summary>The game's entity as text, such as 123:4.</summary>
+        private static bool Id(string s) { var p = (s ?? "").Split(':'); return p.Length == 2 && p.All(x => x.Length > 0 && x.All(c => c >= '0' && c <= '9') && int.TryParse(x, out _)); }
 
         private static bool Place(double[] p) => p != null && p.Length == 3 && p.All(v => !double.IsNaN(v) && !double.IsInfinity(v));
     }

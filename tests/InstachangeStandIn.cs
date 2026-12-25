@@ -13,6 +13,11 @@ namespace Instachange {
   public static async Task<string> Solve(string question, Action<string> better, CancellationToken stop) {
    Asked = question; await Task.Delay(20);
    if (question.Contains("\"wait\"")) { try { await Task.Delay(5000, stop); } catch (OperationCanceledException) { } return "{\"ok\":false,\"stopped\":true,\"plans\":[],\"refused\":[],\"faults\":[]}"; }
+   if (question.Contains("\"hangs\"")) await Task.Delay(-1);
+   if (question.Contains("\"blocks\"")) Thread.Sleep(6000);
+   if (question.Contains("\"cancels\"")) { await Task.Delay(5000, stop); }
+   if (question.Contains("\"no id\"")) return "{\"ok\":true,\"plans\":[" + kPlan.Replace("4708:1", "4708") + "]}";
+   if (question.Contains("\"no node\"")) return "{\"ok\":true,\"plans\":[" + kPlan.Replace("4711:3", "x:3") + "]}";
    if (question.Contains("\"wrong\"")) return "{\"ok\":false,\"plans\":[],\"problems\":[{\"code\":\"question\",\"text\":\"no such junction\"},{\"code\":\"place\",\"text\":\"no such highway\"}]}";
    if (question.Contains("\"none\"")) return "{\"ok\":false,\"plans\":[],\"refused\":[{\"type\":\"Full Y\",\"code\":\"too_short\",\"text\":\"A- is 26 m too short\",\"missing_m\":26}],\"faults\":[\"Pinavia\"]}";
    if (question.Contains("\"nowhere\"")) return "{\"ok\":true,\"plans\":[" + kPlan.Replace("\"to\":1", "\"to\":9") + "]}";
