@@ -1,71 +1,213 @@
 @font-face { font-family: "CityMcp Mono"; src: url("CityMcpMono.ttf"); }
 .citymcp-plainbutton { pointer-events: auto; padding: 8rem 14rem; border-radius: 4rem; background-color: rgba(24, 33, 51, 0.9); color: #fff; font-size: 14rem; }
 .citymcp-plainbutton:hover { background-color: rgba(56, 74, 110, 0.95); }
-.citymcp-window { font-family: "CityMcp Mono", var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); width: 460rem; height: 480rem; pointer-events: auto; display: flex; flex-direction: column; border-radius: 4rem; background-color: rgb(24, 33, 51); color: #fff; font-size: 12rem; }
-.citymcp-head { cursor: move; display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8rem 12rem; background-color: rgba(0, 0, 0, 0.25); }
-/* Buttons look like buttons: a frame and a background, lighter under the mouse. Long-hand properties only: the game's browser takes no var() in shorthands. */
-.citymcp-act { flex: 0 0 auto; white-space: nowrap; padding: 1rem 6rem; margin-left: 5rem; border-width: 1rem; border-style: solid; border-color: rgba(255, 255, 255, 0.28); border-radius: 3rem; background-color: rgba(255, 255, 255, 0.07); }
-.citymcp-act:hover { background-color: rgba(89, 204, 255, 0.2); border-color: rgba(89, 204, 255, 0.7); }
-.citymcp-act.citymcp-on { border-color: #59ccff; background-color: rgba(89, 204, 255, 0.16); }
-/* The corner to drag for another size. */
-.citymcp-grip { position: absolute; right: 0; bottom: 0; width: 14rem; height: 14rem; cursor: nwse-resize; border-right-width: 3rem; border-bottom-width: 3rem; border-right-style: solid; border-bottom-style: solid; border-right-color: rgba(255, 255, 255, 0.35); border-bottom-color: rgba(255, 255, 255, 0.35); border-bottom-right-radius: 4rem; z-index: 2; }
-.citymcp-grip:hover { border-right-color: #59ccff; border-bottom-color: #59ccff; }
-.citymcp-row { display: flex; flex-direction: row; }
-.citymcp-log { flex: 1 1 0; min-height: 0; --contentPadding: 12rem; --scrollbarPadding: 18rem; }
-.citymcp-plain { overflow-y: scroll; padding: 10rem 12rem; }
-.citymcp-old { opacity: 0.6; }
-.citymcp-msg { margin-bottom: 10rem; white-space: pre-wrap; word-wrap: break-word; line-height: 1.35; }
-.citymcp-user { color: #8fd0ff; }
-.citymcp-error { color: #ff9d8a; }
-.citymcp-office { color: #ff9d8a; }
-.citymcp-status { opacity: 0.6; padding: 0 12rem 6rem 12rem; }
-.citymcp-input { font-family: "CityMcp Mono", var(--fontFamily); line-height: 16rem; resize: none; overflow-y: auto; box-sizing: border-box; flex: 0 0 auto; width: 436rem; margin: 0 12rem 12rem 12rem; padding: 8rem; border-radius: 4rem; border: 1rem solid rgba(255, 255, 255, 0.2); background-color: rgba(0, 0, 0, 0.35); color: #fff; font-size: 12rem; }
-/* Too many buttons for one line: the rest go on the next, rather than off the window. */
-.citymcp-tools { padding: 1rem 6rem 4rem 6rem; flex-wrap: wrap; }
-.citymcp-tools .citymcp-act { margin-top: 3rem; }
-.citymcp-model { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 200rem; overflow: hidden; text-overflow: ellipsis; }
-.citymcp-models { flex-wrap: wrap; max-height: 80rem; overflow-y: auto; }
-.citymcp-on { opacity: 1; color: #59ccff; }
-.citymcp-sel { justify-content: space-between; align-items: center; padding: 0 12rem 6rem 12rem; color: #59ccff; }
-.citymcp-pair { display: flex; flex-direction: column; align-items: center; padding: 8rem 12rem; }
-.citymcp-code { font-size: 26rem; padding: 8rem; color: #59ccff; }
-.citymcp-fee { color: #ffd479; }
-.citymcp-tool { opacity: 0.55; margin-top: -6rem; }
-.citymcp-next { justify-content: space-between; align-items: center; padding: 0 12rem 4rem 12rem; opacity: 0.85; }
-.citymcp-cut { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.citymcp-cost { opacity: 0.55; }
+
+/* Every size below is in em, so all of it follows the text size that the player chose (set on the window, in rem).
+   Long-hand properties where a var() is used: the game's browser takes none in shorthands. Nothing wraps buttons: it drew wrapped ones twice as tall. */
+/* Over the map while Shift is down and the text box is in use. As the game's own pointer barrier: it needs no colour to count as "the mouse is over the UI". */
+.citymcp-sheet { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: auto; }
+/* The names of the points on the map. They never take a click. */
+.citymcp-marks { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; }
+.citymcp-mark { position: absolute; transform: translate(-50%, -170%); padding: 2rem 7rem; border-radius: 4rem; font-size: 14rem; font-weight: bold; white-space: nowrap; color: #8fdcff; background-color: rgba(20, 28, 43, 0.85); pointer-events: none; }
+.citymcp-mark-sent { color: #ffd04d; }
+.citymcp-window { font-family: var(--fontFamily); position: absolute; left: 10rem; top: calc(10rem + var(--floatingToggleSize) + 6rem); pointer-events: auto; display: flex; flex-direction: column; border-width: 1rem; border-style: solid; border-color: rgba(143, 208, 255, 0.16); border-radius: 10rem; background-color: rgb(20, 28, 43); color: #e9f1f8; line-height: 1.35; box-shadow: 0 8rem 28rem rgba(0, 0, 0, 0.45); }
+.citymcp-window, .citymcp-window div { box-sizing: border-box; }
+.citymcp-row { display: flex; flex-direction: row; align-items: center; }
 .citymcp-col { display: flex; flex-direction: column; flex: 0 0 auto; }
-.citymcp-key { width: 420rem; margin: 8rem 0; }
-.citymcp-text { flex: 1 1 0; min-width: 0; white-space: normal; word-wrap: break-word; }
-.citymcp-line { width: 100%; min-width: 0; text-align: center; white-space: normal; word-wrap: break-word; margin-bottom: 4rem; }
-/* The rows of the window are exactly as wide as the window. Without this the game's browser makes a row as wide as its longest line, and the buttons at its end fall off the window. */
-.citymcp-head, .citymcp-sel, .citymcp-next, .citymcp-pair, .citymcp-tools, .citymcp-status { box-sizing: border-box; width: 100%; min-width: 0; flex-shrink: 0; }
 .citymcp-row .citymcp-row { flex: 0 0 auto; }
-.citymcp-usage { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; min-width: 0; flex-shrink: 0; padding: 0 12rem 6rem 12rem; opacity: 0.7; }
-.citymcp-limit, .citymcp-tokens { align-items: center; margin-top: 3rem; }
-.citymcp-limit-name { flex: 0 0 auto; width: 22rem; }
-.citymcp-bar { flex: 0 0 auto; width: 160rem; height: 5rem; margin-right: 8rem; border-radius: 3rem; background-color: rgba(255, 255, 255, 0.15); }
-.citymcp-fill { height: 100%; border-radius: 3rem; background-color: #59ccff; }
+/* Text gives way, buttons do not: without this the game's browser makes a row as wide as its longest line, and the buttons fall off the window. */
+.citymcp-text { flex: 1 1 0; min-width: 0; white-space: normal; word-wrap: break-word; }
+.citymcp-cut { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.citymcp-dim { color: #8ea3b8; }
+.citymcp-b { font-weight: bold; }
+.citymcp-i { font-style: italic; }
+
+.citymcp-text > div, .citymcp-area-lines > div { width: 100%; min-width: 0; }
+
+/* Icons: one colour, that of their button. */
+.citymcp-ic { flex: 0 0 auto; width: 1.35em; height: 1.35em; background-color: #b9cadb; mask-size: contain; mask-position: center; mask-repeat: no-repeat; pointer-events: none; }
+.citymcp-ic-box { mask-image: url("sc-box.svg"); }
+.citymcp-ic-circle { mask-image: url("sc-circle.svg"); }
+.citymcp-ic-freeform { mask-image: url("sc-freeform.svg"); }
+.citymcp-ic-district { mask-image: url("sc-district.svg"); }
+.citymcp-ic-pick { mask-image: url("sc-pick.svg"); }
+.citymcp-ic-doc { mask-image: url("sc-doc.svg"); }
+.citymcp-ic-sliders { mask-image: url("sc-sliders.svg"); }
+.citymcp-ic-trash { mask-image: url("sc-trash.svg"); }
+.citymcp-ic-close { mask-image: url("sc-close.svg"); }
+.citymcp-ic-send { mask-image: url("sc-send.svg"); }
+.citymcp-ic-stop { mask-image: url("sc-stop.svg"); }
+.citymcp-ic-down { mask-image: url("sc-down.svg"); }
+.citymcp-ic-back { mask-image: url("sc-back.svg"); }
+.citymcp-ic-undo { mask-image: url("sc-undo.svg"); }
+.citymcp-ic-minus { mask-image: url("sc-minus.svg"); }
+.citymcp-ic-plus { mask-image: url("sc-plus.svg"); }
+.citymcp-ic-team { mask-image: url("sc-team.svg"); }
+
+/* Buttons. Plain, main (the one to press), and without a frame for icons. */
+.citymcp-act { flex: 0 0 auto; display: flex; flex-direction: row; align-items: center; justify-content: center; white-space: nowrap; height: 1.9em; padding: 0 0.8em; margin-left: 0.45em; border-radius: 0.5em; background-color: rgba(143, 190, 230, 0.13); color: #e9f1f8; cursor: pointer; transition-property: background-color; transition-duration: 120ms; }
+.citymcp-act:hover { background-color: rgba(89, 204, 255, 0.28); }
+.citymcp-act.citymcp-main { background-color: #59ccff; color: #0d1826; font-weight: bold; }
+.citymcp-act.citymcp-main:hover { background-color: #8adcff; }
+.citymcp-act.citymcp-main .citymcp-ic { background-color: #0d1826; }
+.citymcp-act.citymcp-bare { width: 2.1em; height: 2.1em; padding: 0; margin-left: 0.15em; background-color: rgba(0, 0, 0, 0); }
+.citymcp-act.citymcp-bare:hover, .citymcp-act.citymcp-bare.citymcp-on { background-color: rgba(143, 190, 230, 0.18); }
+.citymcp-act.citymcp-on { background-color: rgba(89, 204, 255, 0.22); color: #7fd8ff; }
+.citymcp-on .citymcp-ic { background-color: #7fd8ff; }
+
+/* The title: who answers is written under it. */
+.citymcp-head { flex: 0 0 auto; width: 100%; min-width: 0; cursor: move; display: flex; flex-direction: row; align-items: center; padding: 0.7em 0.7em 0.7em 1em; border-top-left-radius: 9rem; border-top-right-radius: 9rem; background-color: rgba(143, 190, 230, 0.07); }
+.citymcp-logo { flex: 0 0 auto; width: 2.3em; height: 2.3em; margin-right: 0.7em; }
+.citymcp-title { font-size: 1.2em; font-weight: bold; line-height: 1.2; color: #fff; }
+.citymcp-who { display: flex; flex-direction: row; align-items: center; width: 100%; min-width: 0; font-size: 0.92em; color: #8ea3b8; }
+.citymcp-who.citymcp-act { height: auto; padding: 0; margin: 0; background-color: rgba(0, 0, 0, 0); justify-content: flex-start; color: #8ea3b8; }
+.citymcp-who.citymcp-act:hover { color: #7fd8ff; }
+.citymcp-who .citymcp-cut { flex: 0 1 auto; }
+.citymcp-who .citymcp-ic { width: 1em; height: 1em; margin-left: 0.3em; background-color: #8ea3b8; }
+.citymcp-dot { flex: 0 0 auto; width: 0.6em; height: 0.6em; margin-right: 0.5em; border-radius: 50%; background-color: #6d7f92; }
+.citymcp-dot-good { background-color: #7fd68a; }
+.citymcp-dot-busy { background-color: #59ccff; animation: citymcp-pulse 0.9s ease-in-out infinite alternate; }
+@keyframes citymcp-pulse { from { opacity: 0.35; } to { opacity: 1; } }
+
+/* The compass: the letters go round, what the camera looks at is written in the middle. */
+.citymcp-compass { position: relative; flex: 0 0 auto; width: 3.7em; height: 3.7em; margin: -0.45em 0.5em -0.45em 0.5em; border-width: 1rem; border-style: solid; border-color: rgba(143, 190, 230, 0.3); border-radius: 50%; background-color: rgba(4, 9, 17, 0.45); }
+.citymcp-point { position: absolute; width: 1.2em; height: 1.2em; margin-left: -0.6em; margin-top: -0.6em; display: flex; align-items: center; justify-content: center; font-size: 0.72em; line-height: 1; color: #8ea3b8; }
+.citymcp-north { color: #ff9d8a; font-weight: bold; }
+.citymcp-facing { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-weight: bold; line-height: 1; color: #fff; }
+
+/* The corner to drag for another size. */
+.citymcp-grip { position: absolute; right: 3rem; bottom: 3rem; width: 11rem; height: 11rem; cursor: nwse-resize; border-right-width: 2rem; border-bottom-width: 2rem; border-right-style: solid; border-bottom-style: solid; border-right-color: rgba(185, 202, 219, 0.35); border-bottom-color: rgba(185, 202, 219, 0.35); border-bottom-right-radius: 7rem; z-index: 5; }
+.citymcp-grip:hover { border-right-color: #59ccff; border-bottom-color: #59ccff; }
+
+/* The chat: monospace, as the player asked. */
+.citymcp-log { flex: 1 1 0; min-height: 0; font-family: "CityMcp Mono", var(--fontFamily); }
+.citymcp-chat { flex: 1 1 0; min-height: 0; width: 100%; min-width: 0; display: flex; flex-direction: column; }
+.citymcp-plain { overflow-y: scroll; padding: 10rem 12rem; }
+.citymcp-msg { margin-bottom: 0.9em; white-space: pre-wrap; word-wrap: break-word; line-height: 1.45; }
+.citymcp-old { color: #8ea3b8; }
+.citymcp-user { padding: 0.55em 0.8em; border-radius: 0.6em; background-color: rgba(89, 204, 255, 0.13); color: #d3f0ff; }
+.citymcp-error { padding: 0.55em 0.8em; border-radius: 0.6em; background-color: rgba(255, 140, 118, 0.13); color: #ffb3a3; }
+.citymcp-fee { color: #ffd479; }
+.citymcp-tool { margin-top: -0.5em; margin-bottom: 0.6em; padding-left: 0.8em; border-left-width: 2rem; border-left-style: solid; border-left-color: rgba(143, 190, 230, 0.25); font-size: 0.92em; color: #8ea3b8; }
+.citymcp-cost { color: #8ea3b8; }
+.citymcp-gap { height: 0.6em; }
+.citymcp-line-md { white-space: pre-wrap; }
+.citymcp-code { background-color: rgba(143, 190, 230, 0.16); border-radius: 0.2em; padding: 0 0.2em; }
+.citymcp-empty { flex: 1 1 0; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; padding: 0 2em; }
+.citymcp-empty-title { font-size: 1.35em; font-weight: bold; color: #fff; }
+.citymcp-line { width: 100%; min-width: 0; text-align: center; white-space: normal; word-wrap: break-word; }
+
+/* Cards between the chat and the text box: something to know, with its buttons. */
+.citymcp-stack { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; }
+.citymcp-all { width: 100%; }
+.citymcp-cards { flex: 0 0 auto; }
+.citymcp-note { flex: 0 0 auto; width: auto; min-width: 0; margin: 0 1em 0.6em 1em; padding: 0.5em 0.5em 0.5em 0.8em; display: flex; flex-direction: row; align-items: center; border-radius: 0.6em; background-color: rgba(143, 190, 230, 0.08); }
+.citymcp-note-warn { background-color: rgba(255, 196, 92, 0.13); color: #ffdf9e; }
+.citymcp-note-bad { background-color: rgba(255, 140, 118, 0.13); color: #ffb3a3; }
+.citymcp-note-tall { flex-direction: column; align-items: stretch; padding: 0.9em; }
+.citymcp-note-tall .citymcp-text { flex: 0 0 auto; width: 100%; }
+.citymcp-status { flex: 0 0 auto; width: 100%; min-width: 0; padding: 0 1em 0.6em 1.2em; display: flex; flex-direction: row; align-items: center; color: #a9dff8; }
+
+/* Connecting. */
+.citymcp-note-title { font-size: 1.1em; font-weight: bold; color: #fff; margin-bottom: 0.25em; }
+.citymcp-buttons { display: flex; flex-direction: row; width: 100%; min-width: 0; margin-top: 0.6em; }
+.citymcp-buttons .citymcp-act { flex: 1 1 0; min-width: 0; margin-left: 0; margin-right: 0.45em; }
+.citymcp-buttons .citymcp-act:last-child { margin-right: 0; }
+.citymcp-buttons .citymcp-act.citymcp-small { flex: 0 0 auto; }
+.citymcp-digits { min-width: 0; width: 100%; text-align: center; font-family: "CityMcp Mono", var(--fontFamily); font-size: 2.4em; letter-spacing: 0.15em; color: #7fd8ff; }
+
+/* A split build: a number per area in the colour of its state. */
+.citymcp-plan { flex: 0 0 auto; min-width: 0; margin: 0 1em 0.6em 1em; border-radius: 0.6em; background-color: rgba(143, 190, 230, 0.08); display: flex; flex-direction: column; }
+.citymcp-plan-head { width: 100%; min-width: 0; padding: 0.45em 0.5em 0.45em 0.8em; }
+.citymcp-plan-foot { width: 100%; padding: 0.4em 0.5em 0.5em 0.5em; justify-content: flex-end; }
+.citymcp-areas { flex: 0 0 auto; margin-bottom: 0.3em; --contentPadding: 0rem; --scrollbarPadding: 0rem; }
+.citymcp-area { min-width: 0; padding: 0 0.5em 0 0.8em; }
+.citymcp-area:hover { background-color: rgba(143, 190, 230, 0.1); }
+.citymcp-area .citymcp-act { height: 1.65em; }
+.citymcp-area-lines { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.citymcp-area-lines .citymcp-cut { flex: 0 0 auto; width: 100%; }
+.citymcp-area-note { font-size: 0.9em; color: #8ea3b8; }
+.citymcp-n { flex: 0 0 auto; width: 1.6em; height: 1.6em; margin-right: 0.7em; border-radius: 50%; display: flex; align-items: center; justify-content: center; background-color: rgba(143, 190, 230, 0.2); color: #e9f1f8; font-size: 0.92em; }
+.citymcp-n-done { background-color: #7fd68a; color: #10251a; }
+.citymcp-n-busy { background-color: #59ccff; color: #0d1826; }
+.citymcp-n-bad { background-color: #ff9d8a; color: #33120b; }
+.citymcp-money { flex: 0 0 auto; margin-left: 0.6em; color: #8ea3b8; }
+
+/* Selecting on the map: five equal parts. */
+.citymcp-tools { flex: 0 0 auto; display: flex; flex-direction: row; min-width: 0; margin: 0 1em 0.6em 1em; border-radius: 0.6em; background-color: rgba(143, 190, 230, 0.08); }
+.citymcp-tools .citymcp-act { flex: 1 1 0; min-width: 0; height: 2.2em; margin: 0; padding: 0; border-radius: 0.6em; background-color: rgba(0, 0, 0, 0); }
+.citymcp-tools .citymcp-act:hover { background-color: rgba(89, 204, 255, 0.16); }
+.citymcp-tools .citymcp-act.citymcp-on { background-color: rgba(89, 204, 255, 0.25); }
+.citymcp-tools .citymcp-ic { width: 1.2em; height: 1.2em; margin-right: 0.35em; }
+.citymcp-chip { height: 2.3em; padding-top: 0; padding-bottom: 0; padding-right: 0.2em; background-color: rgba(89, 204, 255, 0.13); color: #a9e4ff; }
+.citymcp-chip > .citymcp-ic { width: 1.2em; height: 1.2em; margin-right: 0.5em; background-color: #7fd8ff; }
+.citymcp-chip .citymcp-act { background-color: rgba(0, 0, 0, 0); color: #a9e4ff; padding: 0 0.5em; }
+.citymcp-switch { flex: 0 0 auto; width: 2em; height: 1.1em; margin-left: 0.5em; padding: 0.15em; border-radius: 0.55em; display: flex; flex-direction: row; background-color: rgba(143, 190, 230, 0.3); }
+.citymcp-switch.citymcp-switch-on { justify-content: flex-end; background-color: #59ccff; }
+.citymcp-knob { width: 0.8em; height: 0.8em; border-radius: 50%; background-color: #fff; }
+
+/* The text box with its own bar: what answers, and Send. */
+.citymcp-composer { min-width: 0; position: relative; flex: 0 0 auto; margin: 0 1em 0.6em 1em; border-width: 1rem; border-style: solid; border-color: rgba(143, 190, 230, 0.28); border-radius: 0.8em; background-color: rgba(4, 9, 17, 0.5); display: flex; flex-direction: column; }
+.citymcp-composer.citymcp-focus { border-color: #59ccff; }
+.citymcp-input { font-family: "CityMcp Mono", var(--fontFamily); font-size: 1em; line-height: 1.4; resize: none; overflow-y: auto; box-sizing: border-box; flex: 0 0 auto; margin: 0; padding: 0.7em 0.9em; border-width: 1rem; border-style: solid; border-color: rgba(143, 190, 230, 0.28); border-radius: 0.6em; background-color: rgba(4, 9, 17, 0.5); color: #fff; }
+.citymcp-composer .citymcp-input { border-width: 0; background-color: rgba(0, 0, 0, 0); outline: none; }
+.citymcp-bar { width: 100%; min-width: 0; padding: 0 0.45em 0.45em 0.45em; }
+.citymcp-pill { flex: 0 1 auto; min-width: 0; margin: 0 0.4em 0 0; padding: 0 0.6em; border-radius: 0.95em; overflow: hidden; }
+.citymcp-pill .citymcp-cut { flex: 0 1 auto; }
+.citymcp-pill .citymcp-ic { width: 1.1em; height: 1.1em; }
+.citymcp-pill .citymcp-ic-down { width: 0.9em; height: 0.9em; margin-left: 0.4em; }
+.citymcp-pill .citymcp-ic-team { margin-right: 0.4em; }
+.citymcp-space { flex: 1 1 0; min-width: 0; }
+.citymcp-round { width: 2.1em; height: 2.1em; padding: 0; border-radius: 50%; }
+.citymcp-act.citymcp-round.citymcp-off { background-color: rgba(143, 190, 230, 0.13); }
+.citymcp-act.citymcp-round.citymcp-off .citymcp-ic { background-color: #6d7f92; }
+.citymcp-act.citymcp-stop { background-color: rgba(255, 140, 118, 0.22); }
+.citymcp-act.citymcp-stop .citymcp-ic { background-color: #ffb3a3; }
+
+/* Model, effort and helpers, over the chat. */
+.citymcp-panel { min-width: 0; position: absolute; left: -1rem; right: -1rem; bottom: 100%; margin-bottom: 0.5em; padding: 0.9em; z-index: 4; border-width: 1rem; border-style: solid; border-color: rgba(143, 208, 255, 0.25); border-radius: 0.8em; background-color: rgb(30, 41, 61); box-shadow: 0 6rem 22rem rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; }
+.citymcp-choice { width: 100%; min-width: 0; margin-bottom: 0.5em; }
+.citymcp-choice-name { flex: 0 0 auto; width: 5.4em; color: #8ea3b8; }
+.citymcp-seg { flex: 1 1 0; min-width: 0; display: flex; flex-direction: row; border-radius: 0.5em; background-color: rgba(4, 9, 17, 0.4); }
+.citymcp-seg .citymcp-act { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0 0.3em; background-color: rgba(0, 0, 0, 0); color: #b9cadb; }
+.citymcp-seg .citymcp-act:hover { background-color: rgba(89, 204, 255, 0.16); }
+.citymcp-seg .citymcp-act.citymcp-on { background-color: #59ccff; color: #0d1826; font-weight: bold; }
+.citymcp-list { flex: 1 1 0; min-width: 0; height: 8em; overflow-y: auto; border-radius: 0.5em; background-color: rgba(4, 9, 17, 0.4); }
+.citymcp-list .citymcp-act { width: 100%; margin: 0; justify-content: flex-start; background-color: rgba(0, 0, 0, 0); }
+.citymcp-list .citymcp-act.citymcp-on { background-color: rgba(89, 204, 255, 0.22); }
+.citymcp-hint { width: 100%; min-width: 0; font-size: 0.92em; color: #8ea3b8; margin-bottom: 0.7em; }
+.citymcp-hint-last { margin-bottom: 0; }
+
+/* Tokens, limits and the backup: small, at the bottom. */
+.citymcp-foot { flex: 0 0 auto; width: 100%; min-width: 0; padding: 0 1.3em 0.7em 1.3em; font-size: 0.88em; color: #8ea3b8; }
+.citymcp-foot .citymcp-act { height: 1.7em; padding: 0 0.6em; margin-right: 0.4em; background-color: rgba(0, 0, 0, 0); color: #8ea3b8; }
+.citymcp-foot .citymcp-act:hover { color: #e9f1f8; background-color: rgba(143, 190, 230, 0.16); }
+.citymcp-foot .citymcp-ic { width: 1.1em; height: 1.1em; margin-right: 0.4em; background-color: #8ea3b8; }
+.citymcp-usage { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.citymcp-usage .citymcp-row { width: 100%; min-width: 0; }
+.citymcp-limit-name { flex: 0 0 auto; width: 1.9em; }
+.citymcp-meter { flex: 0 0 auto; width: 9em; height: 0.4em; margin-right: 0.7em; border-radius: 0.2em; background-color: rgba(143, 190, 230, 0.2); }
+.citymcp-fill { height: 100%; border-radius: 0.2em; background-color: #59ccff; }
 .citymcp-mid { background-color: #ffd479; }
 .citymcp-high { background-color: #ff9d8a; }
-.citymcp-b { font-weight: bold; }
-.citymcp-gap { height: 6rem; }
-.citymcp-line-md { white-space: pre-wrap; }
-.citymcp-i { font-style: italic; }
-.citymcp-code { background-color: rgba(255, 255, 255, 0.1); border-radius: 2rem; padding: 0 2rem; }
 
-/* The standing instructions. */
-.citymcp-rules { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; box-sizing: border-box; width: 100%; min-width: 0; padding-top: 8rem; }
+/* The pages in place of the chat: settings, instructions, the choice of agent. */
+.citymcp-page { flex: 1 1 0; min-height: 0; width: 100%; min-width: 0; display: flex; flex-direction: column; padding-top: 0.6em; }
+.citymcp-page-head { flex: 0 0 auto; width: 100%; min-width: 0; padding: 0 1em 0.6em 0.6em; }
+.citymcp-page-head .citymcp-act { margin: 0 0.4em 0 0; }
+.citymcp-page-title { font-size: 1.15em; font-weight: bold; color: #fff; }
+.citymcp-says { flex: 0 0 auto; width: 100%; min-width: 0; padding: 0 1.2em 0.7em 1.2em; color: #b9cadb; }
 .citymcp-files { flex: 1 1 0; min-height: 0; }
-/* A fixed width: inside the scroll box the game's browser may make a row as wide as its longest line. */
-.citymcp-next.citymcp-file { width: 440rem; padding-top: 4rem; }
-.citymcp-rules .citymcp-office { color: #ff9d8a; }
-.citymcp-files .citymcp-old { padding: 4rem 12rem; }
-.citymcp-name { margin-bottom: 8rem; }
-.citymcp-page { flex: 1 1 0; min-height: 0; margin-bottom: 8rem; }
-
-/* The choice of agent. */
-.citymcp-group { padding-top: 10rem; width: 416rem; }
-.citymcp-step { padding-top: 2rem; }
+/* A width of its own: inside the scroll box the game's browser may make a row as wide as its longest line. */
+.citymcp-item { min-width: 0; padding: 0.55em 0.6em 0.55em 0.9em; margin: 0 0 0.4em 1em; border-radius: 0.6em; background-color: rgba(143, 190, 230, 0.08); }
+.citymcp-item.citymcp-on { background-color: rgba(89, 204, 255, 0.16); }
+.citymcp-group { min-width: 0; padding: 0.5em 0 0.5em 1.2em; color: #8ea3b8; }
+.citymcp-set { min-width: 0; margin: 0 0 0.3em 1em; padding: 0.5em 0.6em 0.2em 0.2em; font-weight: bold; color: #7fd8ff; }
+.citymcp-set .citymcp-act { font-weight: normal; }
+.citymcp-none { min-width: 0; padding: 0.2em 0 0.8em 1.2em; color: #8ea3b8; }
+.citymcp-field { margin: 0 1em 0.7em 1em; }
+.citymcp-write { flex: 1 1 0; min-height: 0; }
 .citymcp-quote { color: #fff; }
-.citymcp-files .citymcp-set { color: #59ccff; opacity: 1; margin-top: 4rem; }
+.citymcp-set-row { flex: 0 0 auto; width: auto; min-width: 0; margin: 0 1em 0.5em 1em; padding: 0.7em 0.7em 0.7em 0.9em; border-radius: 0.6em; background-color: rgba(143, 190, 230, 0.08); }
+.citymcp-size { flex: 0 0 auto; width: 3em; text-align: center; font-size: 1.2em; font-weight: bold; color: #fff; }
+.citymcp-set-row .citymcp-bare { background-color: rgba(143, 190, 230, 0.13); }

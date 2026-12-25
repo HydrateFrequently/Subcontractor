@@ -27,9 +27,9 @@ namespace CityMcp
         private static Geo.V V(float2 p) => new Geo.V(p.x, p.y);
         private static float2 F(Geo.V v) => new float2((float)v.x, (float)v.z);
 
-        /// <summary>even_slope (build_road's option and the tool): off for 0.4.0, not right in the game yet; the code stays for 0.4.1.</summary>
+        /// <summary>even_slope as an option of build_road: off, not right in the game. The tool even_slope is there with diagnostics on, to be tried.</summary>
         public const bool EvenSlope = false;
-        public const string ParallelSchema = "'parallel':{'type':'object','description':'copies beside the road, as the game\\u0027s parallel option makes them; a one-way road alternates its direction. Not around sharp corners','properties':{'left':{'type':'integer','description':'copies on the left, seen along the points'},'right':{'type':'integer'},'gap':{'type':'number','description':'metres between the roads, edge to edge'}},'required':['gap']},";
+        public const string ParallelSchema = "'parallel':{'type':'object','description':'evenly spaced copies beside the road, with the game\\u0027s parallel option: for parallel streets too, joined by cross streets afterwards; a one-way road alternates its direction. Not around sharp corners','properties':{'left':{'type':'integer','description':'copies on the left, seen along the points'},'right':{'type':'integer'},'gap':{'type':'number','description':'metres between the roads, edge to edge'}},'required':['gap']},";
 
         public const string RelSchema = "'rel':{'type':'object','description':'instead of x/z: a place measured from an existing road','properties':{'from':{'type':'string','description':'node or segment id'},'t':{'type':'number','description':'position 0..1 when from is a segment, default 0.5'},'along':{'type':'string','description':'the segment that gives the direction, from its start_node to its end_node; default from itself, or the only road at a node'},'forward':{'type':'number','description':'metres on in that direction'},'left':{'type':'number','description':'metres to its left; negative is right'}},'required':['from']}";
 
@@ -238,8 +238,10 @@ namespace CityMcp
                     }
                     else
                     {
-                        if (a["corner"] == null || a["along"] == null || a["opposite"] == null) throw new ToolError("Give corner, along and opposite as [x,z], or selection for the player's box.");
-                        corner = Fmt.Pos(a["corner"]); along = Fmt.Pos(a["along"]); opposite = Fmt.Pos(a["opposite"]);
+                        if (a["corner"] == null || a["opposite"] == null) throw new ToolError("Give corner, along and opposite as [x,z], or selection for the player's box.");
+                        corner = Fmt.Pos(a["corner"]); opposite = Fmt.Pos(a["opposite"]);
+                        // Two corners alone are a box along the map axes: five of twelve helpers left "along" out.
+                        along = a["along"] == null ? new float2(opposite.x, corner.y) : Fmt.Pos(a["along"]);
                     }
                     float2 side = along - corner;
                     float width = math.length(side);

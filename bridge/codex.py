@@ -150,7 +150,7 @@ class Codex:
             if type(m) is not dict:
                 continue
             if "method" not in m:
-                box = self.waiting.get(m.get("id"))
+                box = self.waiting.get(m["id"]) if type(m.get("id")) in (int, str) else None  # a list or an object as id would end this thread
                 if box:
                     box.put(m)
             elif "id" in m:

@@ -23,6 +23,8 @@ namespace CityMcp
         private static string s_Note = ""; // what the player should know about Codex, for example that it is not signed in
 
         /// <summary>Codex answers: the player chose it, or there is nothing else.</summary>
+        /// <summary>Who answers the chat: app, session (a joined Claude Code session), codex (a joined Codex session) or empty.</summary>
+        public static string Kind { get { lock (s_Lock) return s_Who; } }
         public static bool Codex { get { lock (s_Lock) return s_Codex && (Mod.config.codex || !s_Claude); } }
         /// <summary>The chosen conversation, or "" for a new agent.</summary>
         public static string Chosen => Codex != Mod.config.codex ? "" : Guid.TryParseExact(Mod.config.agent, "D", out _) ? Mod.config.agent : "";

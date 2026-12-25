@@ -104,7 +104,7 @@ namespace CityMcp
                     {
                         string fl = $"Protest at {what}: want {want}, fake protesters there {Signs.FakeCount(site)}{(Signs.FakesOn ? "" : " (fake protesters are off)")}";
                         lock (s_Now) s_Now[what] = (want, Signs.FakeCount(site));
-                        if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; Mod.log.Info(fl); }
+                        if (!s_LastAt.TryGetValue(site, out var fla) || fla != fl) { s_LastAt[site] = fl; if (Mod.Diagnostics) Mod.log.Info(fl); }
                     }
                     if (Mod.Diagnostics) View(em, sites, fps, now);
                     ChirpAbout(em, want, sites);
@@ -174,7 +174,7 @@ namespace CityMcp
             List<object> places;
             lock (s_Now) places = s_Now.Select(kv => (object)new { place = kv.Key, wanted = on ? size : 0, standing = kv.Value.standing }).ToList();
             string ends = busy ? "while the agent works, then a game hour after its last work (at least 5 real minutes)"
-                : after ? Ends(HourFrames - (frame - s_LastBusy), AfterSeconds - (now - s_LastBusyReal))
+                : after ? Ends((long)HourFrames - (long)(frame - s_LastBusy), AfterSeconds - (now - s_LastBusyReal))
                 : "not on";
             return new
             {

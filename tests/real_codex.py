@@ -2,7 +2,7 @@
 The server must speak OpenAI's Responses API, as llama-server does. Uses no login and does not touch your own Codex settings."""
 import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
 here = pathlib.Path(__file__).parent; exe, url = sys.argv[1:3]; model = sys.argv[3] if len(sys.argv) > 3 else "local"
-codex = os.environ.get("CODEX") or str(here.parent.parent / ".tools/codex/codex")
+codex = os.environ.get("CODEX") or str(next((p for p in [here.parent / "local/tools/codex/codex", here.parent.parent / ".tools/codex/codex"] if p.is_file()), here.parent / "local/tools/codex/codex"))
 d = pathlib.Path(tempfile.mkdtemp()); (d / "home").mkdir(); (d / "run").mkdir(); n = 0
 (d / "home/config.toml").write_text(f'model = "{model}"\nmodel_provider = "here"\n[model_providers.here]\nname = "here"\nbase_url = "{url}"\nwire_api = "responses"\n')
 s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close(); (d / "config.json").write_text(json.dumps({"port": port}))

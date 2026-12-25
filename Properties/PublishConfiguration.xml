@@ -10,23 +10,27 @@ Subcontractor adds an AI agent to Cities: Skylines II. It builds roads, street g
 
 It acts only when asked, can be kept inside a selected area, and follows the game's own costs, unlocks and placement checks. It can undo its own latest changes.
 
-## New in 0.4.0
-- Street grids, circles and spiral ramps in one step
-- Places the game's ready-made interchanges
-- **Pick** button: click roads and junctions, and the agent works on those
-- Zones in the city's own style, and asks before demolishing existing roads
-- Lower token use: an estimated 35 to 38% less for the same work
-- **Effort** button. The default is now Sonnet at Medium effort.
-- Resizable chat window with clearer buttons
+**Needs the mod Instachange**, which works out the interchanges. Without it the agent does not start, and the window says so.
+
+## New in 0.5.0
+- Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan, and helpers build the areas (each up to 1.2 km across), up to four at once
+- A whole highway network in one call: routes round water and hills, interchanges made to measure by Instachange, one preview with picture and price, one undo
+- Highways through a few points, a calculator for whether a road fits, ramps that leave or join partway, and traffic checks
+- Shift+click on the map writes Point A, B, C into the prompt, with markers on the map
+- Guides that come with the mod, among them the agent's building style, which you can change
+- A page in the game's Options, with a switch for the office requirement
+- New window look: a text size setting and a compass
 
 ## Early version
 - Played on Linux so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
 - Not tested in the game yet: waving protest signs, rows of single trees, the parallel road option, a save loaded without the mod, standing instructions, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and Windows.
+- On steep land a whole highway network can still fail. Single highways and interchanges fit there more often.
+- A second interchange within about 1.7 km on the same new highway is often refused.
 - Demolished roads do not come back with undo.
 - Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
 ## Subcontracting Office
-A prompt is a contract, and only a Subcontracting Office signs new ones. Build one before the first prompt: Police &amp; Administration menu, Administration tab, which unlocks at milestone 3. It needs power, has an upkeep, and there is one per city. Until then the agent can only look.
+A prompt is a contract, and only a Subcontracting Office signs new ones. Build one before the first prompt: Police &amp; Administration menu, Administration tab, which unlocks at milestone 3. It needs power, has an upkeep, and there is one per city. Until then the agent can only look. The game's Options have a switch, on the Subcontractor page, that turns this rule off.
 
 ## Protesters
 The mod's own protest against AI planning: protesters stand in front of the office and at the game's data centre while the agent works, and for a game hour after (at least 5 real minutes), each holding up a protest sign. They look like the city's own cims but are not citizens: no home, no trip, no statistics, never saved. The city's citizens chirp about it. 8 after the first prompt, 8 more for each prompt after it, at most 96 at each place, counted per city. The buildings themselves are not changed.
@@ -81,10 +85,11 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <!-- One line for each picture from the game: <Screenshot Value="Properties/Screenshots/name.png" /> -->
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="0.4.0" />
+  <ModVersion Value="0.5.0" />
+  <Dependency Id="174177" DisplayName="Instachange" />
   <GameVersion Value="1.7.*" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="0.4.0: Street grids, circles and spiral ramps in one step. The agent can find and place the game's ready-made interchanges. Pick button: click the roads and junctions the agent should work on. Roads, zoning and buildings can be built together in one step. The agent zones in the city's own style and asks before demolishing existing roads. Lower token use, an estimated 35 to 38% for the same work. Effort button; the default is now Sonnet at Medium effort. Resizable chat window, clearer buttons. Fixes: an open selection tool no longer holds up the agent's builds, water sources outside your own map tiles can no longer be changed or removed, protests are counted per city, and a typing mistake in the settings file no longer resets the other settings. Not yet tested in the game: these fixes, waving protest signs, rows of single trees, the parallel road option, a save without the mod, standing instructions, joining a session, OpenAI's real service (Codex sign-in or API key), local models, Windows." />
+  <ChangeLog Value="0.5.0: Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan with main roads and areas, and helpers build the areas (each up to 1.2 km across), up to four at once. A whole highway network in one call, with routes round water and hills, interchanges made to measure, one preview with picture and price, and one undo. Needs the mod Instachange, which makes the interchanges. Highways through a few points, a road calculator, ramps that leave or join a highway partway, and traffic checks. Interchanges can be saved as blueprints. Shift+click on the map writes lettered points into the prompt, with markers on the map. Guides that come with the mod, among them the building style, which you can change. A Subcontractor page in the game's Options with a switch for the office requirement. New window look with a text size setting and a compass." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>

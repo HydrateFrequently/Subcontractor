@@ -29,8 +29,31 @@ namespace CityMcp
 
         /// <summary>The token of the current tool call. It follows awaits, but not into queued main-thread work.</summary>
         public static CancellationToken Token { get => s_Token.Value; set => s_Token.Value = value; }
+
+        private static readonly AsyncLocal<object> s_Here = new AsyncLocal<object>();
+        [ThreadStatic] private static object t_Here;
+        /// <summary>
+        /// What the current call works for (a split build's job, Plans.Job), or null. It follows awaits and also into work queued here for the
+        /// main thread, so that limits read there are the caller's, even when calls of several helpers are queued between each other.
+        /// </summary>
+        public static object Here { get => s_Here.Value ?? t_Here; set => s_Here.Value = value; }
         /// <summary>What the player has to finish before waiting work can go on, or null.</summary>
         public static volatile string Waiting;
+
+        /// <summary>Where a long call is, in words, for the caller's progress and the chat window. heard is told of each change.</summary>
+        public sealed class Teller { public volatile string text; public Action<string> heard; }
+        private static readonly AsyncLocal<Teller> s_Tell = new AsyncLocal<Teller>();
+        [ThreadStatic] private static Teller t_Tell;
+        internal static Teller Tell { get => s_Tell.Value ?? t_Tell; set => s_Tell.Value = value; }
+        /// <summary>A tool says where it is ("Junction 3 of 7: X"). Works after awaits and in main-thread work. Costs nothing when nobody listens.</summary>
+        public static void Progress(string text)
+        {
+            var t = Tell;
+            if (t == null || t.text == text) return;
+            t.text = text;
+            t.heard?.Invoke(text);
+        }
+
         public static bool Any => Volatile.Read(ref s_Count) != 0;
         public static ToolError Stopped => new ToolError("Stopped by the player.", true);
         public static void Check() { if (Token.IsCancellationRequested) throw Stopped; }
@@ -39,11 +62,15 @@ namespace CityMcp
         public static Task<T> Run<T>(Func<T> f, bool always = false)
         {
             var token = always ? default : Token;
+            var here = Here; var tell = Tell;
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             s_Queue.Enqueue(() =>
             {
+                var was = t_Here; var told = t_Tell;
+                t_Here = here; t_Tell = tell;
                 try { if (token.IsCancellationRequested) throw Stopped; tcs.TrySetResult(f()); }
                 catch (Exception e) { tcs.TrySetException(e); }
+                finally { t_Here = was; t_Tell = told; }
             });
             Interlocked.Increment(ref s_Count);
             return tcs.Task;

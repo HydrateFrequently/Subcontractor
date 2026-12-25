@@ -28,6 +28,13 @@ namespace CityMcp
             return l > 1e-6;
         }
 
+        /// <summary>Whole degrees clockwise from north, 0 to 359: 90 is east (x), 0 is north (z). For the window's compass, in the agent's own directions.</summary>
+        public static int Heading(double x, double z) => ((int)Math.Round(Math.Atan2(x, z) * 180 / Math.PI) % 360 + 360) % 360;
+
+        private static readonly string[] s_Points = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+        /// <summary>The compass point of a direction, such as NE.</summary>
+        public static string Point(double x, double z) => s_Points[(Heading(x, z) + 22) / 45 % 8];
+
         /// <summary>The direction to the left of a direction: for north that is west.</summary>
         public static V Left(V dir) => new V(-dir.z, dir.x);
 

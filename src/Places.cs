@@ -77,10 +77,20 @@ namespace CityMcp
 
         public static bool Alive(Entity e) => EM.Exists(e) && !EM.HasComponent<Deleted>(e) && !EM.HasComponent<Temp>(e);
 
+        /// <summary>Stay inside: a name is a change too (R, 2026-12-24). Throws when the thing lies outside the area that changes are allowed in. What has no place, such as a transit line, passes.</summary>
+        internal static void Within(Entity e)
+        {
+            if (!EM.Exists(e)) return;
+            if (EM.HasComponent<Transform>(e)) Land.Inside(EM.GetComponentData<Transform>(e).m_Position.xz, 0.5f);
+            else if (EM.HasComponent<Curve>(e)) Land.Inside(MathUtils.Position(EM.GetComponentData<Curve>(e).m_Bezier, 0.5f).xz, 0.5f);
+            else if (EM.HasComponent<Game.Areas.Geometry>(e)) Land.Inside(EM.GetComponentData<Game.Areas.Geometry>(e).m_CenterPosition.xz, 0.5f);
+        }
+
         public static object Rename(JObject a, Undo.Entry undo)
         {
             var e = City.Live(Fmt.Req(a, "id"));
             string name = Clean(a) ?? throw new ToolError("missing \"name\"");
+            Within(e);
             if (EM.HasComponent<Edge>(e))
             {
                 var whole = EM.HasComponent<Aggregated>(e) ? EM.GetComponentData<Aggregated>(e).m_Aggregate : Entity.Null;
@@ -237,6 +247,8 @@ namespace CityMcp
             if (remove && id == null) throw new ToolError("Give the \"id\" of the district to remove.");
             if (!remove && id == null && plan.now == null) throw new ToolError("A new district needs \"points\" or \"selection\".");
             if (!remove && plan.now == null && name == null) throw new ToolError("Nothing to change: give \"points\", \"selection\", \"name\" or \"remove\".");
+            // Only a new name: no outline goes through the game's check, so the place is checked here.
+            if (!remove && plan.now == null && id != null) await MainThreadSystem.City<object>(() => { Labels.Within(plan.target); return null; });
             if (!dry) await Saves.BeforeWrite();
             var r = new BuildResult { ok = true, dry_run = dry ? true : (bool?)null };
             if (remove || plan.now != null)

@@ -23,7 +23,7 @@ namespace CityMcp
         /// <summary>Waits for a backup save before the first change of a building session.</summary>
         public static async Task BeforeWrite()
         {
-            if (!Mod.config.backupSave) return;
+            if (!Mod.config.backupSave || Bench.TestCity) return; // the test city is made anew for each run
             var city = await MainThreadSystem.City(() => Game.PSI.Telemetry.GetCurrentSession());
             Task t;
             lock (s_Lock)
@@ -80,6 +80,13 @@ namespace CityMcp
                 s_LastSave = s_Watch.Elapsed.TotalSeconds;
             }
             return Save(name);
+        }
+
+        /// <summary>A save of this name is on disk. Main thread.</summary>
+        public static bool ExistsNow(string name)
+        {
+            var db = AssetDatabase.user;
+            return db.Exists<PackageAsset>(SaveHelpers.GetAssetDataPath<SaveGameMetadata>(db, name), out _);
         }
 
         public static async Task<string> Save(string name)

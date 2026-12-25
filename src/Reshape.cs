@@ -69,61 +69,31 @@ namespace CityMcp
         });
 
         /// <summary>
-        /// even_slope: existing segments that form one stretch of road get one ramp from its first node to its last. Only heights
-        /// change: the nodes in between go up or down, the segments follow.
+        /// even_slope: existing segments that form one stretch of road get one ramp from its first node to its last. The game keeps an existing
+        /// road at its height whatever the preview says (seen twice in the game: no node moved, only the ground did), so the stretch is taken
+        /// away and built again at the right heights in one step, as place_interchange does. The ids are new afterwards.
         /// </summary>
         public static async Task<object> Slope(JObject a)
         {
-            List<Entity> nodes = null; double[] along = null, want = null; float[] before = null;
-            var r = await One(a, () => Ramp(a, out nodes, out along, out want, out before));
-            if (r is BuildResult b && b.ok && b.dry_run != true && nodes != null) await Reached(b, nodes, along, want, before);
-            return r;
+            bool dry = Fmt.B(a, "dry_run");
+            if (!dry) await Saves.BeforeWrite();
+            double slope = 0; string risk = null;
+            var op = await MainThreadSystem.City(() => { var o = Ramp(a, out slope); risk = AtRisk(o.entities); return o; });
+            op.dryRun = dry;
+            op.prepare = o => { if (o.entities.Any(e => !Courses.Alive(e))) throw new ToolError("The road changed meanwhile. Query the area again."); };
+            var r = await Tools.Build(op);
+            if (risk != null && (r.ok || dry)) (r.warnings ?? (r.warnings = new List<string>())).Add(risk);
+            r.slope_percent = System.Math.Round(slope * 100, 1);
+            if (!r.ok || dry) return r;
+            var got = await Courses.Reached(op.courses);
+            if (got.off <= 0.5f && got.lost == 0) return r;
+            // Not as asked: nothing stays behind.
+            var entry = Undo.Current;
+            var back = entry == null ? null : await Undo.Revert(entry);
+            throw new ToolError((got.lost > 0 ? $"{got.lost} ends of the new pieces are not where they should be" : $"The road came out up to {got.off:0.0} m off the ramp") + (back != null && back.failed.Count == 0 ? ", so the road was put back as it was." : ". Putting the road back did not work fully: undo_last tries it again."));
         }
 
-        /// <summary>
-        /// After an even_slope: the heights the nodes really have now. The first game test answered ok while nothing moved,
-        /// so the answer gives the slope reached, and an error when the nodes did not go where asked.
-        /// </summary>
-        private static async Task Reached(BuildResult b, List<Entity> nodes, double[] along, double[] want, float[] before)
-        {
-            int start = await MainThreadSystem.City(() => UnityEngine.Time.frameCount);
-            float[] now = null;
-            for (int i = 0; i < 40; i++)
-            {
-                await Task.Delay(50);
-                now = await MainThreadSystem.City(() => UnityEngine.Time.frameCount - start < 2 ? null : nodes.Select(n => EM.Exists(n) && !Has<Deleted>(n) ? Get<Node>(n).m_Position.y : float.NaN).ToArray());
-                if (now != null) break;
-            }
-            if (now == null) return;
-            if (Mod.Diagnostics)
-                await MainThreadSystem.City(() =>
-                {
-                    for (int i = 0; i < nodes.Count; i++)
-                        Mod.log.Info($"even_slope node {Fmt.Id(nodes[i])}: was {before[i]:0.00}, asked {want[i]:0.00}, now {now[i]:0.00}, elevation {(Has<Game.Net.Elevation>(nodes[i]) ? Get<Game.Net.Elevation>(nodes[i]).m_Elevation.ToString() : "none")}");
-                    return 0;
-                });
-            int off = 0, gone = 0; float worst = 0;
-            for (int i = 1; i < nodes.Count - 1; i++)
-            {
-                if (float.IsNaN(now[i])) { gone++; continue; }
-                float d = math.abs(now[i] - (float)want[i]);
-                if (d > 0.5f) { off++; worst = math.max(worst, d); }
-            }
-            double steepest = 0;
-            for (int i = 1; i < nodes.Count; i++)
-                if (!float.IsNaN(now[i]) && !float.IsNaN(now[i - 1]) && along[i] > along[i - 1])
-                    steepest = System.Math.Max(steepest, System.Math.Abs(now[i] - now[i - 1]) / (along[i] - along[i - 1]) * 100);
-            b.slope_percent = System.Math.Round(steepest, 1);
-            if (off > 0 || gone > 0)
-            {
-                b.ok = false;
-                (b.errors ?? (b.errors = new List<string>())).Add(gone > 0
-                    ? $"{gone} of the nodes were replaced by the game; query the area again."
-                    : $"{off} of {nodes.Count - 2} nodes did not reach the ramp (up to {worst:0.#} m off); the steepest piece is now {b.slope_percent}%. The change stays; undo_last takes it back.");
-            }
-        }
-
-        private static BuildOp Ramp(JObject a, out List<Entity> nodesOut, out double[] alongOut, out double[] wantOut, out float[] beforeOut)
+        private static BuildOp Ramp(JObject a, out double slope)
         {
             var ids = (a["ids"] as JArray)?.Select(x => (string)x).ToList();
             if (ids == null || ids.Count == 0 || ids.Count > 60) throw new ToolError("\"ids\" needs 1 to 60 segment ids.");
@@ -167,20 +137,30 @@ namespace CityMcp
             given[0] = Get<Node>(nodes[0]).m_Position.y;
             given[nodes.Count - 1] = Get<Node>(nodes[nodes.Count - 1]).m_Position.y;
             var y = Geo.EvenHeights(along.ToArray(), given);
-            var op = new BuildOp { kind = OpKind.Reshape, moves = new Dictionary<Entity, float3>(), bends = new Dictionary<Entity, Bezier4x3>() };
             for (int i = 1; i < nodes.Count - 1; i++)
+                if (Courses.Ends(nodes[i]).Count != 2) throw new ToolError($"Another road joins at {Fmt.Id(nodes[i])}. Give the stretches between junctions one by one.");
+            foreach (var e in order)
             {
-                var p = Get<Node>(nodes[i]).m_Position;
-                op.moves[nodes[i]] = new float3(p.x, (float)y[i], p.z);
+                if (Has<Owner>(e)) throw new ToolError($"{Fmt.Id(e)} belongs to a building; move the building instead.");
+                if (Has<Fixed>(e)) throw new ToolError($"{Fmt.Id(e)} is a fixed road piece, such as a bridge span, and cannot be reshaped.");
+                if (EM.HasBuffer<Game.Buildings.ConnectedBuilding>(e) && EM.GetBuffer<Game.Buildings.ConnectedBuilding>(e, true).Length > 0) throw new ToolError($"Buildings stand along {Fmt.Id(e)}. They would lose their road, so this stretch stays as it is.");
             }
+            slope = System.Math.Abs(y[y.Length - 1] - y[0]) / along[along.Count - 1];
+            var op = new BuildOp { kind = OpKind.Courses, free = true, entities = new List<Entity>(order), courses = new List<Course>() };
             for (int i = 0; i < order.Count; i++)
             {
-                var b = Get<Curve>(order[i]).m_Bezier;
+                var c = Courses.Of(order[i]);
+                var b = c.curve;
                 bool forward = Get<Edge>(order[i]).m_Start == nodes[i];
                 float from = (float)y[forward ? i : i + 1], to = (float)y[forward ? i + 1 : i];
-                op.bends[order[i]] = new Bezier4x3(new float3(b.a.x, from, b.a.z), new float3(b.b.x, math.lerp(from, to, 1f / 3f), b.b.z), new float3(b.c.x, math.lerp(from, to, 2f / 3f), b.c.z), new float3(b.d.x, to, b.d.z));
+                c.elevation = null;
+                c.nodeA = new float3(c.A.x, from, c.A.z); c.nodeB = new float3(c.B.x, to, c.B.z);
+                c.curve = new Bezier4x3(new float3(b.a.x, from, b.a.z), new float3(b.b.x, math.lerp(from, to, 1f / 3f), b.b.z), new float3(b.c.x, math.lerp(from, to, 2f / 3f), b.c.z), new float3(b.d.x, to, b.d.z));
+                // Only the two outer nodes stay.
+                Entity one = i == 0 ? nodes[0] : Entity.Null, two = i == order.Count - 1 ? nodes[nodes.Count - 1] : Entity.Null;
+                c.from = forward ? one : two; c.to = forward ? two : one;
+                op.courses.Add(c);
             }
-            nodesOut = nodes; alongOut = along.ToArray(); wantOut = y; beforeOut = nodes.Select(n => Get<Node>(n).m_Position.y).ToArray();
             return op;
         }
 
@@ -191,7 +171,7 @@ namespace CityMcp
             var op = await MainThreadSystem.City(make);
             op.prepare = Check;
             op.dryRun = dry;
-            var risk = await MainThreadSystem.City(() => AtRisk(op));
+            var risk = await MainThreadSystem.City(() => AtRisk(Segments(op)));
             var r = await Tools.Build(op);
             if (risk != null && r != null && (r.ok || dry)) (r.warnings ?? (r.warnings = new List<string>())).Add(risk);
             return r;
@@ -201,10 +181,10 @@ namespace CityMcp
         /// As in the game itself: zoning lies in cells along a road, and when the road moves, its cells are laid out again, so zoning
         /// and the zoned buildings on it can go. The owner chose to allow that, and to have it said before and after.
         /// </summary>
-        internal static string AtRisk(BuildOp op)
+        internal static string AtRisk(IEnumerable<Entity> roads)
         {
             int houses = 0, cells = 0;
-            foreach (var e in Segments(op))
+            foreach (var e in roads)
             {
                 if (!EM.Exists(e)) continue;
                 if (EM.HasBuffer<Game.Buildings.ConnectedBuilding>(e))

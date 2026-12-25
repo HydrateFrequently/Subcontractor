@@ -33,6 +33,8 @@ namespace CityMcp
                 Work.Check();
                 try { done.Add(JToken.FromObject(await run(c) ?? "done")); }
                 catch (ToolError e) { return new JObject { ["done"] = done, ["failed"] = done.Count, ["error"] = e.Message, ["not_tried"] = calls.Count - done.Count - 1 }; }
+                // A refused build is an answer with ok false and no error: the list stops there too, as it says.
+                if (Refused(done[done.Count - 1])) return new JObject { ["done"] = done, ["failed"] = done.Count - 1, ["error"] = "the last item in done was refused, see there", ["not_tried"] = calls.Count - done.Count };
             }
             return new JObject { ["done"] = done };
         };
@@ -67,9 +69,12 @@ namespace CityMcp
                 Work.Check();
                 try { done.Add(new JObject { ["tool"] = c.tool.name, ["result"] = JToken.FromObject(await c.tool.step(c.args) ?? "done") }); }
                 catch (ToolError e) { return new JObject { ["done"] = done, ["failed"] = done.Count, ["error"] = e.Message, ["not_tried"] = calls.Count - done.Count - 1 }; }
+                if (Refused(done[done.Count - 1]["result"])) return new JObject { ["done"] = done, ["failed"] = done.Count - 1, ["error"] = "the last step in done was refused, see there", ["not_tried"] = calls.Count - done.Count };
             }
             return new JObject { ["done"] = done };
         }
+
+        private static bool Refused(JToken result) => result is JObject o && o["ok"] != null && o["ok"].Type == JTokenType.Boolean && !(bool)o["ok"];
 
         public static JArray Several(JArray ids, Func<JObject, object> detail)
         {

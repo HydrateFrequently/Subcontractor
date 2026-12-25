@@ -34,25 +34,28 @@ namespace CityMcp
 {
     public static class Tools
     {
-        private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "get_entity", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line" };
+        private static readonly HashSet<string> s_NeedsIndex = new HashSet<string> { "search_prefabs", "get_entity", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "set_zoning", "set_line", "place_interchange", "build_highway", "build_network", "solve_interchange", "road_calculator", "save_blueprint", "survey_site" };
 
-        /// <summary>Tools that most prompts do not need. Claude Code names them at the start and loads one only when the agent needs it.</summary>
+        /// <summary>Tools that most prompts do not need. Claude Code names them at the start and loads one only when the agent needs it. All others are always loaded, also those for highways.</summary>
         public static readonly HashSet<string> Rare = new HashSet<string> { "set_lane_connections", "set_lane_priority", "set_lane_rules", "set_light_phases", "set_bus_boarding",
             "terraform", "get_water_sources", "set_water_source", "set_line", "get_lines", "set_district", "get_districts", "set_work_area", "set_policy", "get_policies",
-            "rename", "save_game", "protect_object", "get_mod_stats" };
+            "rename", "save_game", "save_blueprint", "protect_object", "get_mod_stats", "check_traffic" };
 
         /// <summary>Tools that take "more": further calls in the same one.</summary>
         public static readonly HashSet<string> Batched = new HashSet<string> { "build_road", "place_building" };
 
         /// <summary>These wait for the player's tool, so they can take long.</summary>
-        private static readonly HashSet<string> s_Queued = new HashSet<string> { "do_steps", "build_grid", "build_shape", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_object", "move_node", "even_slope", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+        private static readonly HashSet<string> s_Queued = new HashSet<string> { "do_steps", "build_grid", "build_shape", "place_interchange", "build_highway", "build_network", "solve_interchange", "road_calculator", "build_road", "replace_road", "set_road_service", "place_building", "add_upgrade", "move_building", "move_object", "move_node", "even_slope", "move_segment", "set_zoning", "bulldoze", "undo_last", "set_district", "set_work_area", "set_line", "terraform" };
+
+        /// <summary>These work for up to a minute by themselves: the call stays open and says how far it is. See Tool.blocking.</summary>
+        private static readonly HashSet<string> s_Blocking = new HashSet<string> { "build_network", "solve_interchange", "place_interchange" };
 
         private static Tool T(string name, bool writes, string description, string props, string required, Func<JObject, Task<object>> run)
         {
             var step = Batches.Wrap(name, s_NeedsIndex.Contains(name) ? async a => { await City.WarmIndex(); return await run(a); } : run);
             return new Tool
         {
-            name = name, writes = writes, description = description, queued = s_Queued.Contains(name),
+            name = name, writes = writes, description = description, queued = s_Queued.Contains(name), blocking = s_Blocking.Contains(name),
             run = Wrap(name, step), // a batch is one undo step
             step = Batches.Steppable.Contains(name) ? step : null,
             schema = JObject.Parse("{\"type\":\"object\",\"properties\":{" + props.Replace('\'', '"') + "},\"required\":[" + string.Join(",", required.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(r => "\"" + r + "\"")) + "]}")
@@ -68,66 +71,87 @@ namespace CityMcp
 
         private const string Area = "'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres, max 4000'}";
         private const string Dry = "'dry_run':{'type':'boolean','description':'check and price only, without building; not needed before normal building'}";
-        private const string Point = "{'type':'object','properties':{'x':{'type':'number'},'z':{'type':'number'},'elevation':{'type':'number','description':'metres above ground, negative for tunnels'},'entity':{'type':'string','description':'exact node or segment id to connect to, instead of x/z'},'t':{'type':'number','description':'position 0..1 on the segment'},'cx':{'type':'number'},'cz':{'type':'number'},'smooth':{'type':'boolean','description':'the segment that arrives here is an arc that flows on from the one before, or from the open road end it starts at; no cx/cz needed'}," + GeoBuild.RelSchema + "}}";
+        private const string Point = "{'type':'object','properties':{'x':{'type':'number'},'z':{'type':'number'},'elevation':{'type':'number','description':'metres above ground or water, negative for tunnels'},'entity':{'type':'string','description':'exact node or segment id to connect to, instead of x/z'},'t':{'type':'number','description':'position 0..1 along it'},'cx':{'type':'number'},'cz':{'type':'number'},'smooth':{'type':'boolean','description':'the segment that arrives here is an arc that flows on from the one before, or from the open road end it starts at; no cx/cz needed'}," + GeoBuild.RelSchema + "}}";
 
         public static IEnumerable<Tool> All() => new[]
         {
-            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, and this mod's protest: whether it is on, how many prompts this city has had, how many fake protesters each place wants and how many stand there, and when it ends.", "", "", a => Read(Overview)),
+            T("get_city", false, "City overview: money, budget, population, demand, jobs, time, speed, theme, wind direction, and this mod's protest: on or not, prompts sent in this city, protesters wanted and present at each place, when it ends.", "", "", a => Read(Overview)),
             T("get_budget", false, "Monthly income and expense by source, tax rates and service budgets.", "", "", a => Read(Budget)),
             T("get_statistic", false, "History of one city statistic, newest last.", "'type':{'type':'string','description':'such as Population, Money, Income, Expense, CrimeRate, Unemployed'},'parameter':{'type':'integer'},'samples':{'type':'integer'}", "type", a => Read(() => Statistic(a))),
-            T("search_prefabs", false, "Find names of things to build, with cost and lot size: roads, buildings, zones, utilities, paths, trees, props, stops, lines, and stamps (ready-made road layouts such as interchanges; lot size in 8 m cells). Empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line','stamp']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
-            T("query_area", false, "What exists around a point, or inside the player's selection: road segments, buildings, zoning totals, transit stops. Roads and buildings are grouped by prefab; nodes_x_z_height has the position and height of each road node; slope_pct is shown from 1%.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
+            T("search_prefabs", false, "Names of unlocked things to build, with cost and lot size: roads, buildings, zones, utilities, paths, trees, props, stops, lines, and stamps (ready-made road layouts such as interchanges, smallest first, with size in metres). Search by category, by words, or both; an empty query lists a category.", "'query':{'type':'string'},'category':{'type':'string','enum':['road','road_service','track','utility','path','building','upgrade','zone','tree','prop','stop','line','stamp']},'include_locked':{'type':'boolean'},'limit':{'type':'integer'}", "", a => Read(() => Search(a))),
+            T("query_area", false, "What is around a point or in the player's selection: road segments, buildings, zoning totals, transit stops. Roads and buildings are grouped by prefab; nodes_x_z_height has each road node's position and height; slope_pct is shown from 1%.", Area + ",'selection':{'type':'boolean','description':'use the area the player selected instead of x, z and radius'},'include':{'type':'array','items':{'type':'string','enum':['roads','buildings','zones','stops']},'description':'default is all but stops'},'limit':{'type':'integer','description':'rows per table, default 60'}", "", a => Read(() => QueryArea(a))),
+            T("get_plan", false, "The plan you proposed, while it is open: main roads (and which are not built), areas with outlines and state, and what the player must decide. For when your memory of it is gone.", "", "", a => Task.FromResult(Plans.Describe())),
             T("get_selection", false, "The area the player selected on the map: box, circle, freeform outline or district.", "", "", a => Read(() => Selection.Need().Json())),
             T("get_entity", false, "Details of an entity: prefab, position, connections, upgrades it has and can get, problems. Give ids to look at several in one call.", "'id':{'type':'string'},'ids':{'type':'array','items':{'type':'string'},'maxItems':20,'description':'several entities at once, instead of id'}", "", a => Read(() => a["ids"] is JArray ids ? (object)Batches.Several(ids, Detail) : Detail(a))),
-            T("get_lanes", false, "Lanes of a junction or segment, left to right for the driver: what each is for, speed limit, and at a junction where each one leads, who gives way and in which light phase it has green. Marks what the Traffic and Traffic Manager mods have set, and says whether those mods are on. Use it before and after changing a junction.", "'id':{'type':'string','description':'node or segment id'}", "id", a => Read(() => Lanes.Get(a))),
+            T("get_lanes", false, "Lanes of a junction or segment, left to right for the driver: use and speed limit; at a junction also where each leads, who gives way and its green light phases. Marks what the Traffic and Traffic Manager mods have set, and says whether they are on. Use it before and after changing a junction.", "'id':{'type':'string','description':'node or segment id'}", "id", a => Read(() => Lanes.Get(a))),
             T("find_problems", false, "Active problem icons in the city, grouped, with sample locations.", "'type':{'type':'string','description':'filter by icon name'},'samples':{'type':'integer'}", "", a => Read(() => Problems(a))),
             T("get_traffic", false, "Roads with the slowest traffic flow (100 is free flow).", "'limit':{'type':'integer'},'min_length':{'type':'number'}", "", a => Read(() => Traffic(a))),
-            T("get_terrain", false, "Grid of ground heights and water depths.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
-            T("get_policies", false, "Policies and their state, of the city or of one district.", "'district_id':{'type':'string'}", "", a => Read(() => Policies(a))),
-            T("get_districts", false, "All districts with their position, size and active policies.", "", "", a => Read(Areas.List)),
-            T("get_lines", false, "All transit lines, or with id the stops, settings and vehicles of one line.", "'id':{'type':'string'}", "", a => Read(() => Lines.List(a))),
+            T("check_traffic", false, "Whether cars can get through a highway network: which of its ends cannot reach each other, by the game's own path finder (works while paused), where an exit comes too soon after an entry, and after the game has run, where traffic is slow or stuck. Give the ids of its roads, or a place and radius for the highways there. Ends are named by their x,z.", "'ids':{'type':'array','items':{'type':'string'},'maxItems':400,'description':'road segments, such as created from a build'}," + Area.Replace("4000", "6000"), "", CityMcp.Traffic.Tool),
+            T("get_terrain", false, "Grid of ground heights and water depths, and where the wind blows to at x, z.", Area + ",'steps':{'type':'integer','description':'grid size, 2 to 33'}", "x z radius", a => Read(() => Terrain(a))),
+            T("get_policies", false, "Policies and their state, of the city or one district.", "'district_id':{'type':'string'}", "", a => Read(() => Policies(a))),
+            T("get_districts", false, "All districts with position, size and active policies.", "", "", a => Read(Areas.List)),
+            T("get_lines", false, "All transit lines, or with id the stops, settings and vehicles of one.", "'id':{'type':'string'}", "", a => Read(() => Lines.List(a))),
             T("get_water_sources", false, "Water sources on the map, also those that feed its rivers and sea.", "", "", a => Read(Land.Sources)),
-            T("get_camera", false, "Where the player is looking now. The camera belongs to the player and cannot be moved.", "", "", a => Read(Camera)),
-            T("map_image", false, "Map picture of any area: terrain, water, roads, buildings, zoning and the player's selection. Use query_area first: it is exact and cheaper. Use this when layout or shape matters, such as planning a street grid.", Area.Replace("4000", "2500") + ",'selection':{'type':'boolean','description':'show the player\\u0027s selected area instead of x, z and radius'},'size':{'type':'integer','description':'pixels, 256 to 768, default 512; larger costs more tokens at every later step, so only for fine detail'}", "", MapImage.Draw),
-            T("screenshot", false, "What the player sees on screen at this moment. It cannot be aimed; use map_image for other places.", "'width':{'type':'integer','description':'320 to 1600, default 960'}", "", Screenshot),
-            T("set_speed", true, "Simulation speed: 0 pauses, 1 to 3 as in the game. Only when the player asks for it.", "'speed':{'type':'number'}", "speed", a => Read(() => SetSpeed(a))),
-            T("run_simulation", true, "Run the simulation for some in-game minutes, then restore the old speed. Only when the player asks for it or agrees.", "'minutes':{'type':'integer','description':'1 to 1440 in-game minutes'},'speed':{'type':'number'}", "minutes", RunSimulation),
-            T("build_road", true, "Build roads, tracks, paths, pipes or power lines through a list of points. Ends snap to existing networks. cx/cz on a point curves the segment that arrives there; smooth makes the curve for you. Several roads: one call with more.", "'prefab':{'type':'string'}," + GeoBuild.ParallelSchema + "" + (GeoBuild.EvenSlope ? "'even_slope':{'type':'boolean','description':'one even ramp from the first point to the last; the mod sets the heights in between, and the game makes cuttings, embankments, bridges or tunnels where the ground is far off. Points that join a road or have an elevation keep their height'}," : "") + "'points':{'type':'array','minItems':2,'items':" + Point + "},'snap':{'type':'number','description':'snap distance, default 10, 0 disables'}," + Batches.More("roads") + Dry, "prefab points", BuildRoad),
-            T("build_grid", true, "A rectangle of streets in one call, laid out by the game's grid tool: it chooses the block size that fits zoning. Give three corners, or selection for the player's box. One undo_last takes it all back.", "'prefab':{'type':'string'},'corner':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'along':{'type':'array','items':{'type':'number'},'description':'[x,z] the next corner: the first side'},'opposite':{'type':'array','items':{'type':'number'},'description':'[x,z] the corner across from corner'},'selection':{'type':'boolean','description':'use the box the player selected'},'snap':{'type':'number'}," + Dry, "prefab", GeoBuild.Grid),
-            T("build_shape", true, "A circle (a roundabout ring, a loop), a polygon or a spiral ramp of roads in one call, with exact heights. Placed like a ready-made interchange: its roads join the roads they meet, and the answer lists open ends. One undo_last takes it back.", "'prefab':{'type':'string'},'shape':{'type':'string','enum':['circle','polygon','spiral']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres to the middle of the road'},'sides':{'type':'integer','description':'polygon, default 6'},'turns':{'type':'number','description':'spiral, default 1'},'rise':{'type':'number','description':'spiral: metres it climbs, negative goes down'},'elevation':{'type':'number','description':'metres above the ground at x,z, default 0'},'clockwise':{'type':'boolean','description':'direction of one-way roads'},'rotation':{'type':'number','description':'degrees'}," + Dry, "prefab x z radius", Shapes.Build),
-            T("replace_road", true, "Change existing segments to another road type.", "'prefab':{'type':'string'},'ids':{'type':'array','items':{'type':'string'}}," + Dry, "prefab ids", ReplaceRoad),
-            T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Find names with search_prefabs category road_service. get_entity shows what a segment or junction has now.",
+            T("get_camera", false, "Where the player is looking. You cannot move the camera.", "", "", a => Read(Camera)),
+            T("survey_site", false, "Everything a highway plan needs to know of a place, in one short answer: for each point its ground height, land or water and the nearest highway; open highway ends with heading and traffic; existing highways as lines; pieces of land with outline, flatness and heights; where the water between them is narrowest; placed buildings and high-voltage lines in the way. Give nothing for the player's selection and marked points, or points, or x, z and radius. Use it instead of several look-ups when places for highways are unclear.",
+                "'points':{'type':'array','maxItems':20,'items':{'type':['string','array'],'items':{'type':'number'}},'description':'[x,z] or the name of a point the player marked, such as Point A'}," + Area, "", Survey.Run),
+            T("map_image", false, "Map picture of any area: terrain, water, roads, buildings, zoning and the player's selection. query_area is exact and cheaper: use it first, and this only when layout or shape matters, such as for a street grid.", Area.Replace("4000", "2500") + ",'selection':{'type':'boolean','description':'show the player\\u0027s selected area instead of x, z and radius'},'size':{'type':'integer','description':'pixels, 256 to 768, default 512; larger costs more tokens at every later step, so only for fine detail'}", "", MapImage.Draw),
+            T("screenshot", false, "The player's screen now. It cannot be aimed; use map_image for other places.", "'width':{'type':'integer','description':'320 to 1600, default 960'}", "", Screenshot),
+            T("set_speed", true, "Simulation speed: 0 pauses, 1 to 3 as in the game. Only when the player asks.", "'speed':{'type':'number'}", "speed", a => Read(() => SetSpeed(a))),
+            T("run_simulation", true, "Run some in-game minutes, then restore the old speed. Only when the player asks or agrees.", "'minutes':{'type':'integer','description':'1 to 1440 in-game minutes'},'speed':{'type':'number'}", "minutes", RunSimulation),
+            T("build_road", true, "Build roads, tracks, paths, pipes or power lines through points. Ends snap to existing networks. cx/cz on a point curves the segment that arrives there; smooth makes the curve.", "'prefab':{'type':'string'}," + GeoBuild.ParallelSchema + "" + (GeoBuild.EvenSlope ? "'even_slope':{'type':'boolean','description':'one even ramp from the first point to the last; the mod sets the heights in between, and the game makes cuttings, embankments, bridges or tunnels where the ground is far off. Points that join a road or have an elevation keep their height'}," : "") + "'points':{'type':'array','minItems':2,'items':" + Point + "},'snap':{'type':'number','description':'snap metres, default 10, 0 off'},'player_agreed':{'type':'boolean'}," + Batches.More("roads") + Dry, "prefab points", BuildRoad),
+            T("build_grid", true, "A rectangle of streets by the game's grid tool, which chooses the block size that fits zoning. Give three corners, or selection for the player's box.", "'prefab':{'type':'string'},'corner':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'along':{'type':'array','items':{'type':'number'},'description':'[x,z] the next corner: the first side. Without it the grid lies along the map axes'},'opposite':{'type':'array','items':{'type':'number'},'description':'[x,z] the corner across from corner'},'selection':{'type':'boolean','description':'use the box the player selected'},'snap':{'type':'number'}," + Dry, "prefab", GeoBuild.Grid),
+            T("build_shape", true, "A circle (a roundabout ring, a loop), polygon or spiral ramp of roads, with exact heights. Its roads join the roads they meet, and the answer lists open ends.", "'prefab':{'type':'string'},'shape':{'type':'string','enum':['circle','polygon','spiral']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'metres to the middle of the road'},'sides':{'type':'integer','description':'polygon, default 6'},'turns':{'type':'number','description':'spiral, default 1'},'rise':{'type':'number','description':'spiral: metres it climbs, negative goes down'},'elevation':{'type':'number','description':'metres above the ground at x,z, default 0'},'clockwise':{'type':'boolean','description':'direction of one-way roads'},'rotation':{'type':'number','description':'degrees'}," + Dry, "prefab x z radius", Shapes.Build),
+            T("place_interchange", true, "The usual way to put an interchange on an existing highway, joining a road or another highway. Say where and what for; the mod works out one made to measure for the highway's lanes and the land (Instachange), replaces that stretch and joins both sides. Only where none fits does it take a ready-made one. The answer lists the open ends for the other road and other types that fit. Not sure about the pick? Use dry_run first, then build the one you choose with its type or prefab: undoing a built one costs its full price.",
+                "'highway':{'type':'string','description':'id of a highway segment where the middle should be; either carriageway'},'t':{'type':'number','description':'position 0..1 on it, default 0.5'},'joins':{'type':'string','enum':['road_crosses','road_ends','highway_crosses','highway_ends'],'description':'what meets the highway: a smaller road or another highway, that goes on at both sides or ends here'},'toward':{'type':'array','items':{'type':'number'},'description':'[x,z] on the side where the other road comes from; needed for road_ends and highway_ends'},'type':{'type':'string','description':'only when the player asks for a type: a word in its name, such as trumpet or cloverleaf'},'prefab':{'type':'string','description':'one exact stamp or saved blueprint instead of one made to measure'},'crossing_road':{'type':'string','description':'road type of the smaller road, for one made to measure; default a medium two-way road'},'exact_place':{'type':'boolean','description':'only at this very place, such as where a road crosses already; otherwise the mod may move it up to 600 m along the highway'},'max_size':{'type':'number','description':'metres'}," + Dry, "highway joins", Interchange.Place),
+            T("solve_interchange", true, "The same made to measure (Instachange) with every size and angle open to you, also where there is no highway yet, built whole: cloverstack, stack, turbine, cloverleaf, Pinavia, trumpet, T, Y, diamonds, roundabouts; also slanted and on curves, with bends, heights and pillars worked out. Use it for two new highways that cross, or when the player wants a certain size, angle or look. Existing highway: give highway; new ones: at and heading_deg. Leave out what the player did not ask for. When nothing fits, the reason says what to change. The player sees the tries as a preview.",
+                "'junction':{'type':'string','enum':['highway_crosses','highway_ends','road_crosses']},'highway':{'type':'string','description':'segment id, where the middle should be'},'t':{'type':'number','description':'position 0..1 on it'},'second_highway':{'type':'string','description':'id of an existing highway that crosses it'},'at':{'type':'array','items':{'type':'number'},'description':'[x,z] of the crossing, for new highways'},'heading_deg':{'type':'number','description':'compass direction of the first new highway, 0 north'},'second_heading_deg':{'type':'number','description':'compass direction of the second road seen from the crossing; for highway_ends the side it comes from'},'bend_radius':{'type':'number','description':'metres, for a curved new highway: above 0 bends left, below 0 right'},'second_bend_radius':{'type':'number'},'type':{'type':'string','description':'a word in the type name, such as turbine; default: the best of all'},'settings':{'type':'object','description':'any size, angle or limit by name, one number or [from,to]; see list_settings','additionalProperties':{'type':['number','array'],'items':{'type':'number'}}},'list_settings':{'type':'string','description':'only lists types and settings, with those of this type'},'prefab':{'type':'string','description':'one-way highway type for new highways, default Highway Oneway - 3 lanes'},'second_prefab':{'type':'string'},'crossing_road':{'type':'string'},'ring_road':{'type':'string','description':'one-way road type of roundabouts; default a street, between two highways a highway'},'carriageway_gap':{'type':'number','description':'between the middles of the two directions, default 24'},'legs':{'type':'array','description':'what new legs end at: highway, the id of an existing highway with an open end within 1300 m, which the leg bends into and joins (heading_deg and prefab may then be left out); or heading_deg and gap','items':{'type':'object','properties':{'highway':{'type':'string'},'heading_deg':{'type':'number'},'gap':{'type':'number'}}}},'inside_selection':{'type':'boolean','description':'all ramps stay inside the selected area'},'keep_roads':{'type':'boolean','description':'default true: pass over existing roads and railways'},'look_around':{'type':'number','description':'metres in which they count, default 600'},'replace_highway':{'type':'boolean'}," + Dry, "junction", SolveInterchange.Run),
+            T("build_network", true, "Build a highway network, or any highway with junctions, in one call. Name the places and say which joins which; the mod lays the lines round water and hills, makes every interchange to measure (Instachange), works out bends, heights and bridges, and builds all of it as one undo step. Preview with dry_run: you get a picture, a number and the price. Then build it with only that number. Without dry_run a network with parts missing is only shown. What does not fit is left out with a problem and mostly an offer, which accept takes. Example: nodes {W:{at:'Point A',meets:'existing'}, X:{at:[120,380],junction:'highway_crosses'}, E:{at:[900,400]}, N:{at:[640,900]}, S:{at:[-380,-700]}, exit1:{on:['X','S'],junction:'road_crosses'}}, links [['W','X','E'],['N','X','S']].",
+                "'prefab':{'type':'string','description':'highway type with one-way carriageways, such as Highway Oneway - 2 lanes; both directions are built'},'nodes':{'type':'object','description':'places by name. at: [x,z] or a point the player marked. meets: existing, for a highway or open highway end that is there and gets joined. junction: what meets there. on: [node, node], for a junction partway between two. A node with none of these is an open end or a place to pass. Only when the player asks: type (a word in the interchange name), prefab, max_size (metres), toward ([x,z], side of a road_ends), crossing_road (road type)','additionalProperties':{'type':'object','properties':{'at':{'type':['array','string'],'items':{'type':'number'}},'meets':{'type':'string','enum':['existing']},'junction':{'type':'string','enum':['highway_crosses','highway_ends','road_crosses','road_ends']},'end':{'type':'string','enum':['open']},'on':{'type':'array','items':{'type':'string'}},'type':{'type':'string'},'prefab':{'type':'string'},'max_size':{'type':'number'},'toward':{'type':['array','string'],'items':{'type':'number'}},'crossing_road':{'type':'string'}}}},'links':{'type':'array','maxItems':30,'items':{'type':'array','items':{'type':['string','array'],'items':{'type':'number'}}},'description':'each highway from end to end: node names, and [x,z] only for a place that it has to pass'},'number':{'type':'integer','description':'build this preview; then give nothing else but accept or replace_highway'},'replace_highway':{'type':'boolean','description':'needed when the preview rebuilds segments of a highway that is there now'},'accept':{'type':'array','items':{'type':'string'},'description':'node or link names whose offers you take'},'max_slope_percent':{'type':'number','description':'default 4; past it only when nothing fits, to 8 at most'},'max_height_m':{'type':'number','description':'highest bridge, default 40'},'max_depth_m':{'type':'number'},'gap':{'type':'number','description':'between the two carriageways, metres'}," + Dry, "", Network.Build),
+            T("build_highway", true, "Build one highway, both carriageways, or one ramp, through a few places as in a rough sketch: the mod draws straight lines with wide bends, stays as level as the land allows, and bridges water and roads. Never work out bends or heights yourself. For a network, or a highway with junctions, use build_network instead. Piece by piece: the through highway first, with interchanges_at for every junction on it, then its interchanges, then the next highway outward from their open ends to a free place. If your line does not fit, it builds the nearest that does and says in changed what is different. The answer lists the open ends with heading, traffic and pairs.",
+                "'max_height_m':{'type':'number','description':'highest bridge, default 40; more if the player asks'},'max_depth_m':{'type':'number'},'leave_highway':{'type':'string','description':'instead of from_ends, for an off-ramp: id of a segment of the carriageway that it leaves partway. The mod gives the highway one lane more there, and that lane becomes the ramp'},'leave_t':{'type':'number','description':'position 0..1 on it, default 0.5'},'join_highway':{'type':'string','description':'instead of to_ends, for an on-ramp: id of a segment of the carriageway that it joins partway'},'join_t':{'type':'number'},'replace_highway':{'type':'boolean','description':'needed for leave_highway and join_highway: the player agreed that these segments of the highway are replaced, or they are your own new work'},'number':{'type':'integer','description':'build this calculation of road_calculator; then give nothing else but replace_highway'},'if_it_does_not_fit':{'type':'string','enum':['build_nearest','ask'],'description':'default build_nearest: when your line does not fit, the nearest one that does is built, and changed says what is different. ask: nothing is built and you get that line as an offer'},'one_carriageway':{'type':'boolean','description':'a single one-way road, such as a ramp between two open ends'},'points':{'type':'array','maxItems':30,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] along the middle, few and far apart; not needed between two pairs of open ends'},'from_ends':{'type':'array','maxItems':2,'items':{'type':['string','number','array'],'items':{'type':'number'}},'description':'the open ends where it starts: a place as [x,z] (also [[x,z]]), and the mod finds both carriageways within 150 m; or the node ids of both carriageways'},'to_ends':{'type':'array','maxItems':2,'items':{'type':['string','number','array'],'items':{'type':'number'}},'description':'the same where it ends'},'prefab':{'type':'string','description':'highway type; default that of the open ends'},'interchanges_at':{'type':'array','items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] every place on it where an interchange comes: the mod keeps it straight and nearly level there. Not needed for pieces of a plan'},'gap':{'type':'number','description':'metres between the centre lines of the carriageways'},'max_slope_percent':{'type':'number','description':'default 4; past it only when nothing fits, to 8 at most'},'min_radius':{'type':'number','description':'default 350, and 250 within 300 m of an interchange, 150 when nothing else fits; give it only when the player asks for other bends'}," + Dry, "", Highway.Build),
+            T("road_calculator", false, "Whether a highway or ramp fits between two places, or from partway on a highway (leave_highway, join_highway), and what it costs. Builds nothing, and is not needed before build_highway, which finds the nearest road that fits by itself. If it fits, you get a number, price, bends, slope and every road it crosses: build it with build_highway and that number. If not, you get what is wrong and one solution: another way round with its own number, or how far and which way an interchange has to move. Placed buildings stay; zoned ones in the way are demolished, and it says how many.",
+                "'max_height_m':{'type':'number','description':'highest bridge, default 40; more if the player asks'},'max_depth_m':{'type':'number'},'leave_highway':{'type':'string','description':'instead of from_ends, for an off-ramp: id of a segment of the carriageway that it leaves partway. The mod gives the highway one lane more there, and that lane becomes the ramp'},'leave_t':{'type':'number','description':'position 0..1 on it, default 0.5'},'join_highway':{'type':'string','description':'instead of to_ends, for an on-ramp: id of a segment of the carriageway that it joins partway'},'join_t':{'type':'number'},'from_ends':{'type':'array','maxItems':2,'items':{'type':['string','number','array'],'items':{'type':'number'}},'description':'the open ends where it starts: a place as [x,z] (also [[x,z]]), and the mod finds them within 150 m; or their node ids, both carriageways, or one for a ramp'},'to_ends':{'type':'array','maxItems':2,'items':{'type':['string','number','array'],'items':{'type':'number'}},'description':'the same where it ends'},'points':{'type':'array','maxItems':30,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] only for a place without an open end, or one it has to pass'},'one_carriageway':{'type':'boolean','description':'a single one-way road, such as a ramp, with the traffic from from_ends to to_ends'},'prefab':{'type':'string','description':'highway or ramp type; default that of the open ends'},'may_move':{'type':'string','enum':['both','from','to','none'],'description':'which end may move when nothing else fits, default both'},'interchanges_at':{'type':'array','items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] where interchanges come on it later'},'gap':{'type':'number'},'max_slope_percent':{'type':'number','description':'default 4, ramps 6; past it only when nothing fits, to 8, ramps 10'},'min_radius':{'type':'number','description':'default 350, 250 near an interchange, ramps 135; tighter only when nothing fits, to 150, ramps 50'}", "", Highway.Calculate),
+            T("replace_road", true, "Change existing segments to another road type. Roads that were there before your work need player_agreed.", "'prefab':{'type':'string'},'ids':{'type':'array','items':{'type':'string'}},'player_agreed':{'type':'boolean','description':'true only when the player asked for exactly this or agreed to it'}," + Dry, "prefab ids", ReplaceRoad),
+            T("set_road_service", true, "Add or remove road services on existing roads: crosswalks, traffic lights, stop signs, turn bans, wide sidewalks, grass, trees, sound barriers, lighting, quays. Names: search_prefabs category road_service. get_entity shows what is there now.",
                 "'service':{'type':'string','description':'prefab name'},'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, or node ids for traffic lights and stop signs. A node id with a crosswalk or turn ban means every road at that junction'},'remove':{'type':'boolean','description':'take it away, also crosswalks and traffic lights that the game placed by itself'},'at_node':{'type':'string','description':'crosswalks and turn bans: only at this end of the segments. Default both ends'},'side':{'type':'string','enum':['left','right','both','middle'],'description':'side of the road, seen from start_node to end_node'}," + Dry, "service ids", a => RoadServices.Run(a, Ids(a), Build)),
-            T("do_steps", true, "Several building steps in one call, as one change that one undo_last takes back: roads, zoning, buildings, road services, upgrades. Each step is {tool, args} with the args of that tool. Done in order; stops at the first that fails.", "'steps':{'type':'array','minItems':1,'maxItems':40,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['" + string.Join("','", Batches.Steppable) + "']},'args':{'type':'object'}}}}," + Dry, "steps", a => Batches.Steps(a, Mcp.Find, Mcp.Known)),
-            T("place_building", true, "Place a service building, transit stop, prop or tree. Give road_id to put a building beside a road, facing it, or a stop on its sidewalk, or x/z/rotation for a free position. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas. Several: one call with more.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'},'row_to':{'type':'array','items':{'type':'number'},'description':'trees and props: [x,z] where a row from x/z ends'},'spacing':{'type':'number','description':'metres between them in the row'}," + Batches.More("buildings") + Dry, "prefab", PlaceBuilding),
+            T("do_steps", true, "Several building steps in one call: roads, zoning, buildings, road services, upgrades. Each step is {tool, args} with that tool's args. Done in order; stops at the first that fails.", "'steps':{'type':'array','minItems':1,'maxItems':40,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['" + string.Join("','", Batches.Steppable) + "']},'args':{'type':'object'}}}}," + Dry, "steps", a => Batches.Steps(a, Mcp.Find, Mcp.Known)),
+            T("propose_plan", false, "Store a plan for a big build instead of building; give the main roads and up to 12 areas. The player sees numbered outlines and builds it with one click: the mod builds the main roads and gives each area to a helper agent that sees only that area, its brief and a 50 m margin. When the selection has numbered parts, areas name parts by number: join neighbours if one purpose needs more room, leave out parts with nothing to do, and run main roads along the borders between parts where the land allows. Run each main road through to a planned junction or the outer edge of the last area it serves, never to an end in the middle of an area. Highway-only work needs no plan: build_network does it in one call. When areas need new highways too, give those in highways as a rough sketch in building order: the through stretch first, then the interchanges on it, then the next stretch outward from them. Each piece gets a helper with a fresh memory, one after the other.",
+                "'summary':{'type':'string','description':'the whole plan in one or two sentences, given to every helper'},'main_roads':{'type':'array','maxItems':30,'items':{'type':'object'},'description':'roads that tie the areas together, each with the args of build_road (prefab, points); built first, in order, with their pipes and cables. Each ends at a junction or at the outer edge of the plan'},'main_roads_cost':{'type':'integer','description':'rough city cost of the main roads'},"
+                + "'highways':{'type':'array','maxItems':12,'items':{'type':'object','properties':{'kind':{'type':'string','enum':['interchange','stretch']},'points':{'type':'array','items':{'type':'array','items':{'type':'number'}},'description':'interchange: [[x,z]] on the highway; stretch: [[x,z],...] a few places it runs through, from end to end'},'purpose':{'type':'string','description':'a few words'},'brief':{'type':'string','description':'what meets what, which side a road comes from, which directions are busy, highway type; no coordinates of ramps'},'cost':{'type':'integer','description':'rough city cost'}}},'description':'in building order, before main_roads: a stretch comes before the interchanges on it; each piece joins what is there or what an earlier piece left'},"
+                + "'areas':{'type':'array','maxItems':12,'items':{'type':'object','properties':{'parts':{'type':'array','items':{'type':'integer'},'description':'when the selection has numbered parts: the part, or neighbouring parts to join into one area; leave out parts with nothing to build'},'outline':{'type':'array','items':{'type':'array','items':{'type':'number'}},'description':'without numbered parts only: [[x,z],...], about 300 to 800 m across, at most 1200; compact blocks, not long strips; areas may share borders but not overlap; keep main roads on the borders'},'purpose':{'type':'string','description':'one purpose, a few words'},'brief':{'type':'string','description':'what to build, concrete enough for a light model: street pattern, zoning, services, which main road ends to join'},'zone':{'type':'string','description':'zone prefab to use, if the area is zoned'},'prefabs':{'type':'array','items':{'type':'string'},'description':'exact names of roads, buildings and zones to use'},'cost':{'type':'integer','description':'rough city cost'}}}},"
+                + "'demolish':{'type':'array','items':{'type':'string'},'description':'ids of existing roads or buildings that the plan removes; the player approves them with the plan'}", "summary", async a => Plans.Propose(a, await Read(PlanGame.Lacks) as string)),
+            T("place_building", true, "Place a service building, transit stop, prop or tree: beside road_id (a building faces the road, a stop stands on its sidewalk) or free at x/z/rotation. Farms, mines and similar get a small work area at first: draw the real one with set_work_area and the id in work_areas.", "'prefab':{'type':'string'},'node_id':{'type':'string','description':'junction for a roundabout'},'road_id':{'type':'string'},'t':{'type':'number','description':'position 0..1 along the road, default 0.5'},'side':{'type':'string','enum':['left','right']},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number','description':'degrees; the front faces this way, 0 is north'},'row_to':{'type':'array','items':{'type':'number'},'description':'trees and props: [x,z] where a row from x/z ends'},'spacing':{'type':'number','description':'metres between them in the row'}," + Batches.More("buildings") + Dry, "prefab", PlaceBuilding),
             T("add_upgrade", true, "Add an extension or upgrade to a service building. get_entity lists the ones it can get.", "'building_id':{'type':'string'},'prefab':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "building_id prefab", AddUpgrade),
             T("move_building", true, "Move a service building.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveBuilding),
-            T("move_object", true, "Move a tree or prop (not a building) to x,z, optionally with a new rotation. Works like the game's own move: a tree keeps its age, and the cost is the game's moving fee, at most the price of a new one.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveObject),
-            T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Keeps its height above the ground. Ids stay the same. Free, like the Move It mod. As in the game, zoning along a moved road is laid out again, so zoned buildings next to it can go; the result warns of them, and undo does not bring them back. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
-            T("move_segment", true, "Reshape one road segment without rebuilding. through: bend it so that it passes [x,z] half way, ends stay. straight: make it straight. shift: move the whole segment by [dx,dz], its nodes and the other segments at them follow. Give exactly one. Free, like the Move It mod.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
-            GeoBuild.EvenSlope ? T("even_slope", true, "Give existing road segments one even slope: they must form one stretch, and its nodes in between go up or down onto the ramp from its first node to its last. Only heights change, ids stay. Free.", "'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, each joined to the next'}," + Dry, "ids", Reshape.Slope) : null,
-            T("set_zoning", true, "Zone cells beside roads. Use selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
-            T("bulldoze", true, "Demolish roads, buildings or objects by id.", "'ids':{'type':'array','items':{'type':'string'}}," + Dry, "ids", Bulldoze),
-            T("set_district", true, "Make a district, change its outline or name, or remove it. Without id it makes a new one.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
-            T("set_work_area", true, "Draw the work area of a farm, forestry, mine, oil field, landfill or similar building. get_entity shows its present outline and how far it may reach.", "'id':{'type':'string','description':'building or area id'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'}," + Dry, "id", Areas.SetWorkArea),
-            T("set_line", true, "Make a transit line through existing stops, change its stops or settings, or remove it. Without id it makes a new one. The line runs as a loop through the list and back to the first stop, so for a two-way line list the stops of the way back too. It needs a depot of the same kind to get vehicles.", "'id':{'type':'string'},'prefab':{'type':'string','description':'from search_prefabs category line; only for a new line'},'stops':{'type':'array','items':{'type':'string'},'description':'stop or platform ids in order; query_area with include stops finds them'},'name':{'type':'string'},'color':{'type':'string','description':'#RRGGBB'},'vehicles':{'type':'integer'},'ticket_price':{'type':'number'},'schedule':{'type':'string','enum':['day','night','both']},'active':{'type':'boolean'},'remove':{'type':'boolean'}," + Dry, "", Lines.Set),
-            T("rename", true, "Name a road, building, district, transit stop or transit line. An empty name brings the game's own name back.", "'id':{'type':'string'},'name':{'type':'string','description':'at most 80 characters'}", "id name", a => Write(u => Labels.Rename(a, u))),
-            T("set_lane_connections", true, "Choose where the lanes of a junction lead, with the player's Traffic mod: lane merges, banned turns and U-turns. Each lane in the list gets exactly the targets given; other lanes stay as they are. Read get_lanes first and after, use dry_run first, and look again after you change a road there, because that can lose the settings. Free.",
+            T("move_object", true, "Move a tree or prop (not a building) to x,z, optionally with a new rotation. A tree keeps its age. Costs the game's moving fee, at most the price of a new one.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'rotation':{'type':'number'}," + Dry, "id x z", MoveObject),
+            T("move_node", true, "Move a road node (junction or road end) to x,z without rebuilding: its segments bend to follow, straight ones stay straight. Height above the ground and ids stay. Free. Zoning along a moved road is laid out again, so zoned buildings next to it can go; the result warns of them, and undo does not bring them back. Use dry_run first.", "'id':{'type':'string','description':'node id, from query_area nodes or get_entity of a segment'},'x':{'type':'number'},'z':{'type':'number'}," + Dry, "id x z", Reshape.MoveNode),
+            T("move_segment", true, "Reshape a road segment without rebuilding. Give one of: through, bend it to pass [x,z] half way, ends stay; straight; shift, move it all by [dx,dz], its nodes and the other segments at them follow. Free.", "'id':{'type':'string'},'through':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'straight':{'type':'boolean'},'shift':{'type':'array','items':{'type':'number'},'description':'[dx,dz] in metres'}," + Dry, "id", Reshape.MoveSegment),
+            T("even_slope", true, "Give road segments that form one stretch one even slope from its first node to its last. It is built again, so the segments get new ids; if it does not come out right it is put back. Not for a highway from build_highway or place_interchange, which have their heights, nor where buildings stand along it. Free.", "'ids':{'type':'array','items':{'type':'string'},'description':'segment ids, each joined to the next'}," + Dry, "ids", Reshape.Slope),
+            T("set_zoning", true, "Zone cells beside roads: selection for the player's selected area, corners for an area (4 points), or fill for a flood fill from one point. prefab \"none\" clears zoning.", "'prefab':{'type':'string'},'corners':{'type':'array','minItems':4,'maxItems':4,'items':{'type':'array','items':{'type':'number'}},'description':'[[x,z],...] in order around the area'},'fill':{'type':'array','items':{'type':'number'},'description':'[x,z]'},'overwrite':{'type':'boolean'},'selection':{'type':'boolean','description':'use the area the player selected'}," + Dry, "prefab", SetZoning),
+            T("bulldoze", true, "Demolish roads, buildings or objects by id. Roads and placed buildings that were there before your work need player_agreed. trees_on removes only the trees and bushes on those road segments.", "'ids':{'type':'array','items':{'type':'string'}},'player_agreed':{'type':'boolean','description':'true only when the player asked for exactly this or agreed to it'},'trees_on':{'type':'array','items':{'type':'string'},'description':'road segment ids'}," + Dry, "", Bulldoze),
+            T("set_district", true, "Make a district (without id), change its outline or name, or remove it.", "'id':{'type':'string'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'},'name':{'type':'string'},'remove':{'type':'boolean'}," + Dry, "", Areas.SetDistrict),
+            T("set_work_area", true, "Draw the work area of a farm, forestry, mine, oil field, landfill or similar building. get_entity shows the present outline and how far it may reach.", "'id':{'type':'string','description':'building or area id'},'points':{'type':'array','minItems':3,'maxItems':128,'items':{'type':'array','items':{'type':'number'}},'description':'outline [[x,z],...] in order, at least 9 m apart'},'selection':{'type':'boolean','description':'use the area the player selected as the outline'}," + Dry, "id", Areas.SetWorkArea),
+            T("set_line", true, "Make a transit line through existing stops (without id), change its stops or settings, or remove it. It loops through the list back to the first stop, so for a two-way line list the stops of the way back too. It needs a depot of the same kind to get vehicles.", "'id':{'type':'string'},'prefab':{'type':'string','description':'from search_prefabs category line; only for a new line'},'stops':{'type':'array','items':{'type':'string'},'description':'stop or platform ids in order; query_area with include stops finds them'},'name':{'type':'string'},'color':{'type':'string','description':'#RRGGBB'},'vehicles':{'type':'integer'},'ticket_price':{'type':'number'},'schedule':{'type':'string','enum':['day','night','both']},'active':{'type':'boolean'},'remove':{'type':'boolean'}," + Dry, "", Lines.Set),
+            T("rename", true, "Name a road, building, district, transit stop or transit line. An empty name brings the game's own back.", "'id':{'type':'string'},'name':{'type':'string','description':'at most 80 characters'}", "id name", a => Write(u => Labels.Rename(a, u))),
+            T("set_lane_connections", true, "Choose where the lanes of a junction lead, with the player's Traffic mod: lane merges, banned turns and U-turns. Each lane in the list gets exactly the targets given; other lanes stay. Read get_lanes before and after, use dry_run first, and look again after you change a road there, because that can lose the settings. Free.",
                 "'node_id':{'type':'string'},'lanes':{'type':'array','items':{'type':'object','properties':{'segment':{'type':'string'},'lane':{'type':'integer','description':'an arriving lane, from get_lanes'},'to':{'type':'array','description':'empty closes the lane','items':{'type':'object','properties':{'segment':{'type':'string'},'lane':{'type':'integer'},'unsafe':{'type':'boolean','description':'the mod\\u0027s mark for a risky connection. Only when the player asks for it'}},'required':['segment','lane']}},'reset':{'type':'boolean','description':'back to the game\\u0027s own connections'}},'required':['segment','lane']}},'reset_all':{'type':'boolean'}," + Dry, "node_id", Junctions.Connect),
-            T("set_lane_priority", true, "Choose who gives way at a junction without traffic lights, with the player's Traffic mod: for all lanes of a segment that arrive there, or only some. Free.",
+            T("set_lane_priority", true, "Choose who gives way at a junction without traffic lights, with the player's Traffic mod: all lanes of a segment that arrive there, or only some. Free.",
                 "'node_id':{'type':'string'},'segments':{'type':'array','items':{'type':'string'}},'lanes':{'type':'array','items':{'type':'integer'},'description':'only these lanes, with one segment'},'priority':{'type':'string','enum':['right_of_way','yield','stop','default']}", "node_id segments priority", a => Write(u => Junctions.Priority(a, u))),
-            T("set_light_phases", true, "Set the traffic light phases of a junction with the player's Traffic Manager mod. Replaces all its phases. Several node_ids share one program and change together. What no phase lists stays red: check never_green in the result, use dry_run first. Pedestrians need crossings or all_crossings in some phase. The junction must have traffic lights (set_road_service). Free.",
+            T("set_light_phases", true, "Replace all traffic light phases of a junction, with the player's Traffic Manager mod. Several node_ids share one program and change together. What no phase lists stays red: use dry_run first and check never_green in the result. Pedestrians need crossings or all_crossings in some phase. The junction must have traffic lights (set_road_service). Free.",
                 "'node_ids':{'type':'array','items':{'type':'string'}},'phases':{'type':'array','maxItems':16,'items':{'type':'object','properties':{'name':{'type':'string'},'min':{'type':'integer','description':'shortest duration in the mod\\u0027s steps, default 3'},'max':{'type':'integer','description':'longest, up to 255'},'linked_with_next':{'type':'boolean'},'green':{'type':'array','items':{'type':'object','properties':{'segment':{'type':'string','description':'the road the traffic comes from'},'node_id':{'type':'string','description':'only when the segment lies between two of the junctions'},'turns':{'type':'array','items':{'type':'string','enum':['straight','left','right','u-turn']},'description':'default all. Slight turns count as straight'},'lane':{'type':'integer','description':'only this lane'}},'required':['segment']}},'crossings':{'type':'array','items':{'type':'string'},'description':'segments whose crosswalk is green'},'all_crossings':{'type':'boolean'}}}},'reset':{'type':'boolean','description':'back to the game\\u0027s own lights'}," + Dry, "node_ids", Signals.Set),
-            T("set_lane_rules", true, "Speed limit and vehicle rules of road segments, with the player's Traffic Manager mod. Without lanes, vehicle rules decide which roads vehicles take; with lanes, which of the lanes they use. Free.",
+            T("set_lane_rules", true, "Speed limit and vehicle rules of road segments, with the player's Traffic Manager mod. Vehicle rules decide which roads vehicles take, or with lanes, which of the lanes. Free.",
                 "'ids':{'type':'array','items':{'type':'string'},'description':'segment ids'},'lanes':{'type':'array','items':{'type':'integer'},'description':'only these lanes, from get_lanes'},'speed_limit':{'type':'number','description':'as on road signs, 5 to 240'},'vehicles':{'type':'object','description':'rule per kind: prefer, disallow, forbidden or none. Kinds: PersonalCar, Taxi, PublicTransport, DeliveryTruck, Maintenance, Ambulance, Hearse, GarbageTruck, FireTruck, Police, PostVan, Bicycle'},'keep_in_lane':{'type':'boolean','description':'no lane changes'},'reset':{'type':'boolean','description':'back to the road\\u0027s own rules'}", "ids", a => Write(u => LaneRules.Set(a, u))),
-            T("set_bus_boarding", true, "Let several buses board at one stop at the same time, or not: a setting of the player's Traffic Manager mod for all cities. Only when the player asks for it.", "'several_buses_at_once':{'type':'boolean'}", "several_buses_at_once", a => Write(u => LaneRules.Boarding(a, u))),
+            T("set_bus_boarding", true, "Whether several buses can board at one stop at the same time: a setting of the player's Traffic Manager mod for all cities. Only when the player asks.", "'several_buses_at_once':{'type':'boolean'}", "several_buses_at_once", a => Write(u => LaneRules.Boarding(a, u))),
             T("protect_object", true, "With the player's Anarchy mod: protect keeps the game from hiding a tree, prop or building that overlaps something, lock keeps it where it is.", "'ids':{'type':'array','items':{'type':'string'}},'protect':{'type':'boolean'},'lock':{'type':'boolean'}", "ids", a => Write(u => AnarchySystem.Protect(a, u))),
-            T("terraform", true, "Shape the ground in a circle: raise or lower its middle by an amount, level it to a height, smooth it, or make an even slope from x,z to x2,z2. At most 100 m up or down. Cannot be undone, so use dry_run first. Refused near roads and buildings unless near_buildings is set.", "'mode':{'type':'string','enum':['raise','lower','level','smooth','slope']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'8 to 250 m; for a slope half of its width'},'amount':{'type':'number','description':'raise and lower: metres, up to 100'},'height':{'type':'number','description':'level and slope: ground height at x,z as get_terrain gives it; default the present height'},'x2':{'type':'number'},'z2':{'type':'number'},'height2':{'type':'number','description':'slope: height at its end'},'rounds':{'type':'integer','description':'smooth: 1 to 30, default 5'},'near_buildings':{'type':'boolean'}," + Dry, "mode x z radius", Land.Terraform),
-            T("set_water_source", true, "Make, change or remove a water source. It fills the low ground around it up to its height, when game time runs. Refused when the water would reach roads or buildings or would run away, unless allow_flooding is set.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'height':{'type':'number','description':'water level above the ground at the source, 0.5 to 30 m'},'radius':{'type':'number','description':'5 to 100 m, default 20 or as it is'},'remove':{'type':'boolean'},'allow_flooding':{'type':'boolean'}," + Dry, "", Land.SetSource),
+            T("terraform", true, "Shape the ground in a circle: raise or lower its middle, level it to a height, smooth it, or make an even slope from x,z to x2,z2. At most 100 m up or down. Cannot be undone: use dry_run first. Refused near roads and buildings unless near_buildings is set.", "'mode':{'type':'string','enum':['raise','lower','level','smooth','slope']},'x':{'type':'number'},'z':{'type':'number'},'radius':{'type':'number','description':'8 to 250 m; for a slope half of its width'},'amount':{'type':'number','description':'raise and lower: metres, up to 100'},'height':{'type':'number','description':'level and slope: ground height at x,z as get_terrain gives it; default the present height'},'x2':{'type':'number'},'z2':{'type':'number'},'height2':{'type':'number','description':'slope: height at its end'},'rounds':{'type':'integer','description':'smooth: 1 to 30, default 5'},'near_buildings':{'type':'boolean'}," + Dry, "mode x z radius", Land.Terraform),
+            T("set_water_source", true, "Make, change or remove a water source, which fills the low ground around it up to its height as game time runs. Refused when the water would reach roads or buildings or run away, unless allow_flooding is set.", "'id':{'type':'string'},'x':{'type':'number'},'z':{'type':'number'},'height':{'type':'number','description':'water level above the ground at the source, 0.5 to 30 m'},'radius':{'type':'number','description':'5 to 100 m, default 20 or as it is'},'remove':{'type':'boolean'},'allow_flooding':{'type':'boolean'}," + Dry, "", Land.SetSource),
             T("set_tax", true, "Set the tax rate of an area type in percent.", "'area':{'type':'string','enum':['Residential','Commercial','Industrial','Office']},'rate':{'type':'integer'}", "area rate", a => Write(u => SetTax(a, u))),
             T("set_service_budget", true, "Set a city service budget in percent (50 to 150).", "'service':{'type':'string'},'percent':{'type':'integer'}", "service percent", a => Write(u => SetBudget(a, u))),
-            T("set_policy", true, "Turn a policy of the city or of one district on or off, or set its slider value.", "'district_id':{'type':'string'},'policy':{'type':'string'},'active':{'type':'boolean'},'value':{'type':'number'}", "policy active", a => Write(u => SetPolicy(a, u))),
-            T("undo_last", true, "Take back your own latest changes, newest first: removes what was built and restores road types, road services, positions, zoning, districts, work areas, transit lines, water sources, lane and light settings, names, taxes, budgets and policies. Demolished things, terrain and money spent cannot come back; refunds follow the game's rules.", "'count':{'type':'integer','description':'how many tool calls to take back, default 1, max 20'},'list':{'type':'boolean','description':'only show what can be undone'},'forget':{'type':'boolean','description':'drop the latest change from the list without undoing it, when it cannot be undone'}", "", a => Fmt.B(a, "list") ? Task.FromResult(Undo.Show()) : Undo.Last(Fmt.I(a, "count", 1, 1, 20), Fmt.B(a, "forget"))),
+            T("set_policy", true, "Turn a policy of the city or one district on or off, or set its slider value.", "'district_id':{'type':'string'},'policy':{'type':'string'},'active':{'type':'boolean'},'value':{'type':'number'}", "policy active", a => Write(u => SetPolicy(a, u))),
+            T("undo_last", true, "Take back your own latest changes, newest first: what was built, road types, road services, positions, zoning, districts, work areas, transit lines, water sources, lane and light settings, names, taxes, budgets and policies. Demolished things, terrain and money spent cannot come back; refunds follow the game's rules.", "'count':{'type':'integer','description':'how many tool calls to take back, default 1, max 20'},'list':{'type':'boolean','description':'only show what can be undone'},'forget':{'type':'boolean','description':'drop the latest change from the list without undoing it, when it cannot be undone'}", "", a => Fmt.B(a, "list") ? Task.FromResult(Undo.Show()) : Undo.Last(Fmt.I(a, "count", 1, 1, 20), Fmt.B(a, "forget"))),
+            T("save_blueprint", true, "Keep an interchange of this city as a blueprint, so that place_interchange can build it again, in other cities too. Give its road segments or the player's selection: all of the interchange, with a bit of the highway at both ends and of the other road. Without a name it lists the saved ones. Changes nothing in the city.",
+                "'name':{'type':'string','description':'letters, digits, spaces, - _ ( and )'},'ids':{'type':'array','items':{'type':'string'},'description':'ids of its road segments'},'selection':{'type':'boolean','description':'instead of ids: all roads in the selected area'},'replace':{'type':'boolean','description':'overwrite the one with this name; only when the player wants it'},'remove':{'type':'boolean','description':'delete the one with this name; only when the player asks'}", "", BlueprintRoads.Run),
             T("save_game", true, "Save the city under a new name.", "'name':{'type':'string'}", "name", async a => new { saved = await Saves.SaveForAgent(Fmt.Req(a, "name")) }),
             T("get_mod_stats", false, "Main-thread time this mod has used.", "", "", a => Task.FromResult(MainThreadSystem.Stats)),
         };
@@ -151,6 +175,7 @@ namespace CityMcp
                 theme = City.CityTheme,
                 time = City.Sys<TimeSystem>().GetCurrentDateTime().ToString("yyyy-MM-dd HH:mm"),
                 speed = sim.selectedSpeed,
+                wind_blows_to = WindTo(City.Sys<WindSimulationSystem>().constantWind),
                 money = City.Sys<CitySystem>().moneyAmount,
                 monthly = new { income = budget.GetTotalIncome(), expenses = budget.GetTotalExpenses(), balance = budget.GetBalance() },
                 population = pop.m_Population, happiness = pop.m_AverageHappiness, health = pop.m_AverageHealth,
@@ -160,8 +185,18 @@ namespace CityMcp
                     residential = new { low = res.buildingDemand.x, medium = res.buildingDemand.y, high = res.buildingDemand.z },
                     commercial = com.buildingDemand, industrial = ind.industrialBuildingDemand, storage = ind.storageBuildingDemand, office = ind.officeBuildingDemand
                 },
-                protest = Crowd.Snapshot()
+                protest = Crowd.Snapshot(),
+                anarchy = AnarchySystem.On
             };
+        }
+
+        /// <summary>Where the wind blows to, as air pollution follows it (AirPollutionSystem takes each place's pollution from upwind).</summary>
+        private static string WindTo(float2 wind) => math.length(wind) < 0.01f ? "nowhere, it is calm" : Geo.Point(wind.x, wind.y);
+        private static string WindAt(float2 c)
+        {
+            var map = City.Sys<WindSystem>().GetMap(true, out var deps);
+            deps.Complete();
+            return WindTo(WindSystem.GetWind(new float3(c.x, 0, c.y), map).m_Wind);
         }
 
         private static EntityQuery Q(params ComponentType[] c) => City.EM.CreateEntityQuery(c);
@@ -222,13 +257,16 @@ namespace CityMcp
             var cols = new List<string> { "prefab", "untrusted_title", "cost" };
             if (cat == null || cat == "road_service") cols.Add("category");
             if (cat == null || cat == "building") cols.Add("lot");
+            bool stamps = cat == "stamp";
+            if (stamps) cols.Add("size_m"); // ready-made layouts: their real size, so a compact one can be chosen
             if (locked) cols.Add("locked");
             // Zones come once per theme. The city's own theme first, and each zone row says its theme, so that a European town gets European zones.
             bool themes = cat == null || cat == "zone";
             string home = themes ? City.CityTheme : null;
             if (themes) cols.Add("theme");
             var t = new Table(cols.ToArray());
-            var all = themes ? City.Prefabs().OrderBy(p => { var th = p.category == "zone" ? City.ThemeOf(p.entity) : null; return th != null && th != home ? 1 : 0; }) : City.Prefabs().AsEnumerable();
+            var all = themes ? City.Prefabs().OrderBy(p => { var th = p.category == "zone" ? City.ThemeOf(p.entity) : null; return th != null && th != home ? 1 : 0; })
+                : stamps ? City.Prefabs().OrderBy(p => p.lot.x > 0 ? p.lot.x * p.lot.y : int.MaxValue) : City.Prefabs().AsEnumerable(); // the smallest first
             foreach (var p in all)
             {
                 if (cat != null && p.category != cat && !(cat == "road_service" && p.service)) continue;
@@ -238,11 +276,15 @@ namespace CityMcp
                 var row = new List<object> { p.name, Fmt.Untrusted(City.NewTitle(p)), p.cost };
                 if (cols.Contains("category")) row.Add(p.category);
                 if (cols.Contains("lot")) row.Add(p.lot.x > 0 ? p.lot.x + "x" + p.lot.y : null);
+                if (stamps) row.Add(p.lot.x > 0 ? p.lot.x * 8 + "x" + p.lot.y * 8 : null);
                 if (themes) row.Add(p.category == "zone" ? City.ThemeOf(p.entity) : null);
                 if (locked) row.Add(l);
                 t.Add(limit, row.ToArray());
             }
-            return t;
+            if (!stamps) return t;
+            var o = JObject.FromObject(t);
+            o["note"] = "Smallest first. Prefer the smallest layout that fits the roads and the space, such as a single-point interchange (SPUI) or a diamond, unless the player asks for a big one.";
+            return o;
         }
 
         private static Bounds2 Box(JObject a, out float2 c, out float r)
@@ -258,13 +300,14 @@ namespace CityMcp
             var sel = Fmt.B(a, "selection") ? Selection.Need().points : null;
             float2 c = default; float r = 0;
             Bounds2 box;
-            if (sel != null) { Shape.Bounds(sel, out var lo, out var hi); box = new Bounds2(lo, hi); }
+            float margin = a["margin"]?.Type == JTokenType.Float || a["margin"]?.Type == JTokenType.Integer ? (float)a["margin"] : 0f; // only from the mod: a split build's look-only margin
+            if (sel != null) { Shape.Bounds(sel, out var lo, out var hi); box = new Bounds2(lo - margin, hi + margin); }
             else box = Box(a, out c, out r);
-            bool Inside(float2 p) => sel != null ? Shape.Contains(sel, p) : math.distance(p, c) <= r;
+            bool Inside(float2 p) => sel != null ? margin > 0f ? Shape.Within(sel, p, margin) : Shape.Contains(sel, p) : math.distance(p, c) <= r;
             bool Touches(Bezier4x2 b)
             {
                 if (sel == null) return MathUtils.Distance(b, c, out _) <= r;
-                for (int i = 0; i <= 8; i++) if (Shape.Contains(sel, MathUtils.Position(b, i / 8f))) return true;
+                for (int i = 0; i <= 8; i++) if (Inside(MathUtils.Position(b, i / 8f))) return true;
                 return false;
             }
             int limit = Fmt.I(a, "limit", 60, 1, 500);
@@ -352,12 +395,58 @@ namespace CityMcp
 
         /// <summary>What is in the player's selection, sent with a prompt when the selection is new: the agent need not look first.
         /// A large area gets fewer rows (the counts of the rest stay).</summary>
+        /// <summary>A split build's area and its look-only margin, for its helper (while the area is the limit).</summary>
+        internal static object AreaContents(float margin, int rows) => QueryArea(new JObject { ["selection"] = true, ["limit"] = rows, ["margin"] = margin });
+
         public static object SelectionContents()
         {
             var sel = Selection.Current;
             if (sel == null) return null;
             bool big = math.abs(Shape.Area(sel.points)) > 1000000f; // over 1 km2
-            return QueryArea(new JObject { ["selection"] = true, ["limit"] = big ? 8 : 30 });
+            var all = QueryArea(new JObject { ["selection"] = true, ["limit"] = big ? 8 : 30 });
+            if (sel.parts == null) return all;
+            return new { whole_selection = all, per_part = PartCounts(sel.parts) };
+        }
+
+        /// <summary>What is in each part of a split selection, counted: for the planner, who gives each part a purpose.</summary>
+        private static object PartCounts(List<List<float2>> parts)
+        {
+            var em = City.EM;
+            var o = new JObject();
+            for (int k = 0; k < parts.Count; k++)
+            {
+                var p = parts[k];
+                Shape.Bounds(p, out var lo, out var hi);
+                var box = new Bounds2(lo, hi);
+                int roads = 0, buildings = 0, zoned = 0, built = 0;
+                var nets = City.Nets(box);
+                foreach (var e in nets)
+                    if (em.HasComponent<Edge>(e) && !em.HasComponent<Owner>(e) && !em.HasComponent<Temp>(e) && !em.HasComponent<Deleted>(e)
+                        && Shape.Contains(p, MathUtils.Position(em.GetComponentData<Curve>(e).m_Bezier, 0.5f).xz)) roads++;
+                nets.Dispose();
+                var objs = City.Objects(box);
+                foreach (var e in objs)
+                    if (em.HasComponent<Building>(e) && !em.HasComponent<Temp>(e) && !em.HasComponent<Deleted>(e) && Shape.Contains(p, em.GetComponentData<Transform>(e).m_Position.xz)) buildings++;
+                objs.Dispose();
+                var blocks = City.Blocks(box);
+                foreach (var e in blocks)
+                {
+                    if (em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e)) continue;
+                    var b = em.GetComponentData<Block>(e);
+                    var cells = em.GetBuffer<Cell>(e, true);
+                    for (int i = 0; i < cells.Length; i++)
+                    {
+                        var cell = cells[i];
+                        if ((cell.m_State & CellFlags.Visible) == 0 || cell.m_Zone.m_Index == 0) continue;
+                        if (!Shape.Contains(p, ZoneUtils.GetCellPosition(b, new int2(i % b.m_Size.x, i / b.m_Size.x)).xz)) continue;
+                        zoned++;
+                        if ((cell.m_State & CellFlags.Occupied) != 0) built++;
+                    }
+                }
+                blocks.Dispose();
+                o[(k + 1).ToString()] = new JArray(roads, buildings, zoned, built);
+            }
+            return new { part_roads_buildings_zonedcells_occupiedcells = o };
         }
 
         private static double Yaw(quaternion q)
@@ -493,7 +582,7 @@ namespace CityMcp
                 wet |= any;
                 water[j] = any ? depth : (object)0;
             }
-            return new { note = "rows go south to north, columns west to east; 0 for a whole water row means dry", spacing = Fmt.R(2 * r / (n - 1)), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
+            return new { note = "rows go south to north, columns west to east; 0 for a whole water row means dry", spacing = Fmt.R(2 * r / (n - 1)), wind_blows_to = WindAt(c), from = new[] { c.x - r, c.y - r }, heights, water_depth = wet ? water : null };
         }
 
         private static List<(Entity e, string name)> PolicyPrefabs(bool district = false)
@@ -621,6 +710,7 @@ namespace CityMcp
             {
                 op.cancel = cancel.Token;
                 op.undo = Undo.Current;
+                op.job = Work.Here;
                 await MainThreadSystem.City<object>(() =>
                 {
                     (AgentToolSystem.Instance ?? throw new ToolError("The build tool is not ready.")).Submit(op);
@@ -666,14 +756,37 @@ namespace CityMcp
             return r.ToArray();
         }
 
+        /// <summary>
+        /// A one-way highway that joins a highway at a node with roads on both sides, or partway along a segment, is a ramp: build_road
+        /// plans no bends, grades or pillars for it (R's island run on 2026-12-24 ended in ramps by hand that nobody would accept).
+        /// Going on from an open end stays possible. Main thread.
+        /// </summary>
+        private static string HandRamp(Entity prefab, JObject[] pts)
+        {
+            var k = RoadKind.Of(prefab);
+            if (!k.highway || !k.oneway) return null;
+            foreach (var p in pts)
+            {
+                string id = Fmt.S(p, "entity"); if (id == null) continue;
+                var e = City.Live(id); var em = City.EM;
+                bool highway = false;
+                if (em.HasComponent<Edge>(e)) highway = RoadKind.Of(em.GetComponentData<PrefabRef>(e).m_Prefab).highway;
+                else if (em.HasComponent<Node>(e)) { var on = Courses.Ends(e); highway = on.Count >= 2 && on.Any(x => RoadKind.Of(em.GetComponentData<PrefabRef>(x).m_Prefab).highway); }
+                if (highway) return $"Nothing was built. {id} is on a highway: a ramp built with build_road gets no planned bends, grades or pillars. Use build_highway with leave_highway or join_highway, or place_interchange. If no interchange fits, tell the player why and ask; build ramps by hand only when the player asks for it (player_agreed).";
+            }
+            return null;
+        }
+
         private static async Task<object> BuildRoad(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
+            int mark = Undo.Mark(Undo.Current); // in a list, the items before this one share its undo entry
             var pts = (a["points"] as JArray)?.OfType<JObject>().ToArray();
             if (pts == null || pts.Length < 2 || pts.Length > 50) throw new ToolError("\"points\" needs 2 to 50 points.");
             float snap = math.clamp(Fmt.F(a, "snap", 10f), 0f, 50f);
             var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
             var parallel = GeoBuild.Parallel(a);
+            if (!Fmt.B(a, "player_agreed")) { string ramp = await MainThreadSystem.City(() => HandRamp(prefab, pts)); if (ramp != null) throw new ToolError(ramp); }
             // Places measured from existing roads become x/z once, before anything is built: the first segments can split the road they are measured from.
             if (pts.Any(p => p["rel"] != null))
                 await MainThreadSystem.City<object>(() =>
@@ -787,7 +900,7 @@ namespace CityMcp
             bool back = built && !ok && done > 0 && !Work.Token.IsCancellationRequested;
             if (back)
             {
-                var r = await Undo.Revert(Undo.Current);
+                var r = await Undo.Revert(Undo.Current, mark); // this road only, not what the same call built before it
                 cost += r.cost;
                 if (r.failed.Count > 0) stuck = r.failed; else { done = 0; created = null; }
             }
@@ -829,6 +942,13 @@ namespace CityMcp
             bool dry = Fmt.B(a, "dry_run");
             var ids = Ids(a);
             var prefab = await MainThreadSystem.City(() => City.Find(Fmt.Req(a, "prefab"), "road", "track", "utility", "path").entity);
+            // Roads older than the agent's work: only when the player agreed. Jobs of a plan have their own rule (Plans.Removes).
+            if (!dry && !(Work.Here is Plans.Job))
+            {
+                bool agreed = Fmt.B(a, "player_agreed");
+                string older = await MainThreadSystem.City(() => Older.Refuse(City.EM, ids.Select(x => Fmt.Entity(x)), agreed, "changed"));
+                if (older != null) throw new ToolError(older);
+            }
             if (!dry) await Saves.BeforeWrite();
             var results = new List<(string id, BuildResult r)>();
             foreach (var id in ids)
@@ -866,7 +986,31 @@ namespace CityMcp
             return new ControlPoint { m_Position = p, m_HitPosition = p, m_Rotation = quaternion.RotateY(math.radians(yaw)), m_ElementIndex = new int2(-1, -1) };
         }
 
-        private static Task<object> PlaceBuilding(JObject a) => One(a, () =>
+        private static async Task<object> PlaceBuilding(JObject a)
+        {
+            var o = await PlaceOne(a);
+            // A ready-made interchange follows the ground, so on a hillside its ramps can come out far too steep.
+            if (o is BuildResult r && r.ok && r.dry_run != true && r.created != null)
+                await MainThreadSystem.City<object>(() =>
+                {
+                    if (City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop", "stamp").category != "stamp") return null;
+                    float most = 0f; float3 at = default;
+                    foreach (var id in r.created)
+                    {
+                        Entity e; try { e = City.Live(id); } catch (ToolError) { continue; }
+                        if (!City.EM.HasComponent<Edge>(e) || !City.EM.HasComponent<Curve>(e)) continue;
+                        var c = City.EM.GetComponentData<Curve>(e).m_Bezier;
+                        float s = math.abs(c.d.y - c.a.y) / math.max(8f, MathUtils.Length(c.xz));
+                        if (s > most) { most = s; at = MathUtils.Position(c, 0.5f); }
+                    }
+                    r.slope_percent = Math.Round(most * 100, 1);
+                    if (most > 0.08f) (r.warnings ?? (r.warnings = new List<string>())).Add($"Its steepest road is {most * 100:0}% near {at.x:0},{at.z:0}; ramps should stay under about 6 to 8%. If the ground slopes there, undo it and try a flatter spot or another type.");
+                    return null;
+                });
+            return o;
+        }
+
+        private static Task<object> PlaceOne(JObject a) => One(a, () =>
         {
             var em = City.EM;
             var p = City.Find(Fmt.Req(a, "prefab"), "building", "prop", "tree", "stop", "stamp");
@@ -994,8 +1138,27 @@ namespace CityMcp
 
         private static async Task<object> Bulldoze(JObject a)
         {
+            if (a["trees_on"] is JArray on && on.Count > 0)
+            {
+                if (a["ids"] is JArray both && both.Count > 0) throw new ToolError("Give ids or trees_on, not both.");
+                var named = LaneTools.List(a, "trees_on", 500).Select(i => (string)i).ToList();
+                bool dry = Fmt.B(a, "dry_run");
+                var job = Work.Here as Plans.Job;
+                var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
+                return await Write(u =>
+                {
+                    var l = named.Select(City.Live).ToList();
+                    foreach (var e in l) if (!City.EM.HasComponent<Edge>(e)) throw new ToolError(Fmt.Id(e) + " is not a road segment.");
+                    if (dry) return (object)new { ok = true, dry_run = true, roads = l.Count };
+                    var n = Trees.OnRoads(City.EM, l, limit);
+                    Undo.Lost(u, "trees removed", n.removed);
+                    return new { ok = true, trees_removed = n.removed, trees_left_protected = n.kept > 0 ? n.kept : (int?)null, undo = n.removed > 0 ? "undo_last cannot plant them again" : null };
+                });
+            }
+            if (!(a["ids"] is JArray given) || given.Count == 0) throw new ToolError("Give ids, or trees_on.");
             var ids = Ids(a);
             int roads = 0;
+            bool ask = !Fmt.B(a, "dry_run") && !(Work.Here is Plans.Job), agreed = Fmt.B(a, "player_agreed");
             var r = await One(a, () =>
             {
                 var em = City.EM;
@@ -1011,6 +1174,8 @@ namespace CityMcp
                     if (em.HasBuffer<ConnectedEdge>(n))
                         foreach (var c in em.GetBuffer<ConnectedEdge>(n, true)) { var d = em.GetComponentData<Edge>(c.m_Edge); if (d.m_Start == n || d.m_End == n) gone.Add(c.m_Edge); }
                 roads = gone.Count;
+                // Roads and placed buildings older than the agent's work: only when the player agreed. Jobs of a plan have their own rule (Plans.Removes).
+                if (ask) { string older = Older.Refuse(em, l, agreed, "demolished"); if (older != null) throw new ToolError(older); }
                 return new BuildOp { kind = OpKind.Bulldoze, entities = l };
             });
             if (roads > 0 && r is BuildResult b && (b.ok || b.dry_run == true))

@@ -69,6 +69,18 @@ The game keeps only SHA-256 hashes of session tokens, compares them in constant 
 - When you open the choice of agent, the app reads the start and the end of Claude Code's own transcripts in `~/.claude/projects` and sends the game a title, folder name and time of your last 40 conversations, nothing else. For Codex it asks Codex itself for the list, and reads a conversation only when you choose it. The game keeps the list in memory, and writes the id and title of the one you choose to `config.json`. A copy of a conversation gets the city tools only, but it knows what was said in the original, and its answers are saved with the in-game chats. A copy of a Codex conversation is a new one that gets the old messages, because Codex's own copy would keep the shell. They go to the service that your Codex uses now, also when the original was made with another one.
 - `--join` (Linux) is run by a Claude Code or Codex session that is already open. The pairing is the same, and the token stays in the memory of that one command. The session's other commands reach it through a socket in your private runtime folder, which only your user can open, and which answers only programs started by the same session. Codex's sandbox blocks such sockets, so Codex has to run these commands outside it, and asks you first unless you turned that off. Codex is told about a new prompt with its own `codex queue` command; that message holds no text from the game. City pictures and the list of what can be built are written to a private temporary folder and deleted at the end.
 
+## Helpers of a big build
+- Only with Claude Code through the app. Each helper is a Claude Code of its own, started by the app with the city tools only, as the chat's agent.
+- The app adds the helper's job id to each of its tool calls. The game refuses calls with a job id that is not running (ended, stopped or made up), tools that are not for helpers, changes outside the helper's area (a road may only cross its edge to end on a road or junction up to 50 m past it), and demolitions that the plan does not list. All helpers share the plan's approved cost.
+- While a big build runs, other connected programs can only look until it ends or you press **Stop**.
+- 1 to 4 helpers at once; each one uses your Claude plan's limits.
+
+## Older roads and buildings
+`bulldoze` and `replace_road` refuse road segments and placed or signature buildings that the agent did not build since the city was loaded, unless the call says `player_agreed`. That flag is the agent's word that you agreed, not a lock: it lowers the risk of a mistake, it cannot stop an agent that is told by text in a save to set it. Plan helpers cannot set it at all.
+
+## Blueprints
+`save_blueprint` writes one small JSON file per interchange to `ModsData/CityMcp/blueprints`, with the road types and shapes only, nothing about the city or its place. The name may hold only letters, digits, spaces and `- _ ( )`, so it cannot lead to another folder. A replaced or removed blueprint is moved to `blueprints/removed`, never deleted. Files there are read as untrusted: size, number of roads and every value are checked. Plan helpers cannot use it.
+
 ## Standing instructions
 The `.md` files in `ModsData/CityMcp/instructions` go to the agent, and so to Anthropic, as your own instructions. The window can only write plain `.md` files directly in that folder or in the loaded city's folder below it: a name with a path is refused.
 Programs and mods of your own user can change these files too. The window lists all of them, so look there when the agent does something odd. They give the agent no more tools: it can still only change the city. Read a file from someone else before you put it there.

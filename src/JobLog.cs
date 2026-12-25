@@ -12,6 +12,7 @@ namespace CityMcp
 {
     /// <summary>
     /// Off unless the player turns it on in config.json. Writes one folder per prompt: pictures before and after, and what was asked, done and answered.
+    /// The helpers of a split build each get a folder of their own.
     /// Stays on this computer. Pairing codes and session tokens never pass through here.
     /// </summary>
     public static class JobLog
@@ -20,14 +21,15 @@ namespace CityMcp
         private const int kMaxText = 8000, kMaxArgs = 4000, kMaxLines = 20 * 1024 * 1024;
         private sealed class Job { public string dir; public JObject area; public Task before; public long size; public bool full; }
         private static readonly object s_Lock = new object();
-        private static volatile Job s_Job;
+        private static readonly System.Collections.Generic.Dictionary<string, Job> s_Open = new System.Collections.Generic.Dictionary<string, Job>(); // by job id; "" is the chat's own prompt
 
         private static string Root => Path.Combine(Config.Dir, "jobs");
 
         public static void Start()
         {
             Chat.Started = Begin;
-            Chat.Ended = End;
+            Chat.Ended = (how, reply) => End("", how, reply);
+            Chat.JobDone = (id, how) => End(id, how, null);
             Mcp.Called = Call;
         }
 
@@ -39,7 +41,7 @@ namespace CityMcp
                 for (int i = 2; Directory.Exists(dir); i++) dir = Path.Combine(Root, at + "-" + i);
                 Directory.CreateDirectory(dir);
                 var job = new Job { dir = dir };
-                s_Job = job;
+                lock (s_Lock) s_Open[Json.Str(prompt["job"]) ?? ""] = job;
                 Line(job, new JObject { ["event"] = "prompt", ["text"] = prompt["text"], ["selection"] = prompt["selection"] });
                 job.before = Away(async () =>
                 {
@@ -52,19 +54,18 @@ namespace CityMcp
             catch (Exception e) { Mod.log.Warn("job log: " + e.Message); }
         }
 
-        private static void Call(string tool, JObject args, JObject result, long ms)
+        private static void Call(string tool, JObject args, JObject result, long ms, string id)
         {
-            var job = s_Job;
-            if (job == null) return;
+            Job job;
+            lock (s_Lock) if (!s_Open.TryGetValue(id ?? "", out job)) return;
             string text = string.Join("\n", ((JArray)result["content"]).Select(c => Json.Str(c["text"]) ?? "[picture]"));
             Line(job, new JObject { ["event"] = "tool", ["tool"] = tool, ["args"] = Short(args), ["ms"] = ms, ["error"] = result["isError"] != null, ["result"] = Fmt.Cut(text, kMaxText) });
         }
 
-        private static void End(string how, string reply)
+        private static void End(string id, string how, string reply)
         {
-            var job = s_Job;
-            if (job == null) return;
-            s_Job = null;
+            Job job;
+            lock (s_Lock) { if (id == null || !s_Open.TryGetValue(id, out job)) return; s_Open.Remove(id); }
             job.full = false; // the end is always written
             Line(job, new JObject { ["event"] = "end", ["how"] = how, ["reply"] = reply });
             Away(async () =>

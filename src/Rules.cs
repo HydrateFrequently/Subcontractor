@@ -30,7 +30,7 @@ namespace CityMcp
 
         private static string s_City = "", s_CityName = ""; // the loaded city; no id: only the set for all cities
 
-        private static string Root => Path.Combine(Config.Dir, "instructions");
+        internal static string Root => Path.Combine(Config.Dir, "instructions");
 
         /// <summary>The set's folder. A city's has its name for the player, but only the id at the end counts: the player can rename the city. Null when it is not there; make gives the name for a new one.</summary>
         private static string Dir(string city, bool make = false)
@@ -104,14 +104,23 @@ namespace CityMcp
         {
             try
             {
-                var used = Read().Where(d => d.why == null).ToList();
+                var docs = Read();
+                var used = docs.Where(d => d.why == null && !Guides.Later(d.name, d.city)).ToList();
                 Func<bool, string> Set = own => string.Join("\n\n", used.Where(d => d.city != "" == own).Select(d => "## " + d.name + "\n" + d.text.Trim()));
-                string all = Set(false), city = Set(true);
+                string all = Set(false), city = Set(true), guide = Guides.Text(Names(docs));
+                if (guide != "") all = guide + (all == "" ? "" : "\n\n# For all cities\n\n" + all);
+                else if (all != "" && city != "") all = "# For all cities\n\n" + all;
                 // Without the city's name: that can come from a downloaded save.
-                return city == "" ? all : (all == "" ? "" : "# For all cities\n\n" + all + "\n\n") + "# Only for the city that is loaded now" + (all == "" ? "" : " (these count more than the ones for all cities)") + "\n\n" + city;
+                return city == "" ? all : (all == "" ? "" : all + "\n\n") + "# Only for the city that is loaded now" + (all == "" ? "" : " (these count more than the ones for all cities)") + "\n\n" + city;
             }
             catch (Exception e) { Mod.log.Warn("instructions: " + e.GetType().Name); return ""; }
         }
+
+        /// <summary>The player's files for all cities that count. One that is empty or too long does not take a guide's place.</summary>
+        private static List<string> Names(List<Doc> docs) => docs.Where(d => d.city == "" && d.why == null).Select(d => d.name).ToList();
+
+        /// <summary>The text of the player's own file for all cities, or null.</summary>
+        internal static string Own(string name) => Read().Find(d => d.city == "" && d.why == null && d.name.Equals(name, StringComparison.OrdinalIgnoreCase))?.text.Trim();
 
         /// <summary>
         /// For the start of a message: the instructions when this conversation does not have them yet, or what became of them, or "".
@@ -122,12 +131,16 @@ namespace CityMcp
             known = known ?? ""; now = now ?? "";
             if (now == known) return "";
             if (now == "") return "[The player removed the standing instructions. The earlier ones no longer count.]\n";
-            return (known == "" ? "[The player's standing instructions, from files that they wrote for you:]\n" : "[The player changed the standing instructions. These replace the earlier ones:]\n") + now + "\n";
+            return (known == "" ? "[The player's standing instructions, from files that they wrote for you or that came with the mod:]\n" : "[The player changed the standing instructions. These replace the earlier ones:]\n") + now + "\n";
         }
 
         // ---- the window ----
 
         public static void Refresh() => Do(() => { });
+
+        /// <summary>The player opened the page. Only from then on the snapshot has the fixed texts: they are long, and before that the tools may not be there yet.</summary>
+        public static void Open() { s_Opened = true; Refresh(); }
+        private static volatile bool s_Opened;
 
         /// <summary>The set that the window means. The player may have loaded another city since then.</summary>
         private static string Asked(JObject q)
@@ -147,6 +160,8 @@ namespace CityMcp
             if (text.Trim() == "") throw new ToolError("There is no text to save.");
             if (text.Length > MaxFile) throw new ToolError($"A file can have at most {MaxFile} characters.");
             if (Direct.HasKey(text)) throw new ToolError("The text holds an API key, so it was not saved.");
+            bool guide = city == "" && Guides.Has(name);
+            if (guide && was == null && text.Trim() == Guides.Shipped[name]) { s_Saved++; return; } // nothing changed: the mod's own text stays in use, and updates
             var docs = Read().FindAll(d => d.city == city);
             var old = docs.Find(d => d.name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (was == null && (old != null || File.Exists(Path.Combine(dir, name)))) throw new ToolError("There is a file with this name already.");
@@ -158,6 +173,7 @@ namespace CityMcp
             if (File.Exists(file)) File.Delete(file);
             File.Move(part, file);
             s_Saved++;
+            if (guide) Guides.Copied(name);
         });
 
         /// <summary>From the window: {name, city}. Puts the file aside as name.md.old, which the agent does not read.</summary>
@@ -173,6 +189,9 @@ namespace CityMcp
             s_Saved++;
         });
 
+        /// <summary>From the window: {name, on}. A guide of the mod.</summary>
+        public static void Switch(string json) => Do(() => { var q = Json.Parse(json); Guides.Switch(Json.Str(q["name"]), q["on"]?.Type == JTokenType.Boolean && (bool)q["on"]); });
+
         private static void Do(Action change)
         {
             lock (s_Lock)
@@ -186,6 +205,6 @@ namespace CityMcp
             }
         }
 
-        public static string Snapshot() { lock (s_Lock) return JsonConvert.SerializeObject(new { files = s_Docs, city = s_City, cityName = s_CityName, error = s_Error, saved = s_Saved, max = MaxFile }); }
+        public static string Snapshot() { lock (s_Lock) return JsonConvert.SerializeObject(new { files = s_Docs, guides = Guides.Snapshot(Names(s_Docs)), @fixed = s_Opened ? Guides.Fixed() : new JArray(), city = s_City, cityName = s_CityName, error = s_Error, saved = s_Saved, max = MaxFile }); }
     }
 }

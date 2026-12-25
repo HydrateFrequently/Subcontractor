@@ -63,6 +63,12 @@ public static class GeoTest
         // A quarter circle of radius 100: the well-known 55.23.
         Near("arc handle", Math.Round(Geo.ArcHandle(100, Math.PI / 2), 2), 55.23);
 
+        // The compass: degrees clockwise from north, with x east and z north, as the agent's coordinates and map images have it.
+        Near("compass north", Geo.Heading(0, 1), 0); Near("compass east", Geo.Heading(1, 0), 90); Near("compass south", Geo.Heading(0, -1), 180);
+        foreach (var w in new[] { (0.0, 1.0, "N"), (0.275, 0.275, "NE"), (1, 0.1, "E"), (1, -1, "SE"), (0, -1, "S"), (-1, -1, "SW"), (-1, 0, "W"), (-1, 1, "NW"), (-0.1, 1, "N") })
+            if (Geo.Point(w.Item1, w.Item2) != w.Item3) { s_Bad++; Console.WriteLine($"FAIL compass point {w}: {Geo.Point(w.Item1, w.Item2)}"); }
+        Near("compass west", Geo.Heading(-1, 0), 270); Near("compass north-west", Geo.Heading(-5, 5), 315); Near("compass just before north", Geo.Heading(-0.001, 1), 0);
+
         Console.WriteLine(s_Bad == 0 ? "geo ok" : $"geo: {s_Bad} failed");
         return s_Bad == 0 ? 0 : 1;
     }

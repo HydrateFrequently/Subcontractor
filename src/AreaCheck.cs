@@ -23,29 +23,31 @@ namespace CityMcp
         private readonly EntityManager m_EM;
         private readonly List<float2> m_Area;
         private readonly BuildOp m_Op;
+        /// <summary>A split build's area: a road may run this far past the edge when it ends on an existing junction, road or road end. 0 elsewhere.</summary>
+        private readonly float m_Edge;
 
-        public AreaCheck(EntityManager em, List<float2> area, BuildOp op) { m_EM = em; m_Area = area; m_Op = op; }
+        public AreaCheck(EntityManager em, List<float2> area, BuildOp op, float edge = 0f) { m_EM = em; m_Area = area; m_Op = op; m_Edge = edge; }
 
         private bool Has<T>(Entity e) where T : unmanaged, IComponentData => m_EM.HasComponent<T>(e);
         private T Get<T>(Entity e) where T : unmanaged, IComponentData => m_EM.GetComponentData<T>(e);
 
         /// <summary>Error text, or null when everything is inside.</summary>
-        public string Run(EntityQuery definitions, EntityQuery temps)
+        public string Run(EntityQuery definitions, EntityQuery temps, EntityQuery? warned = null)
         {
             float2? at = null;
-            bool seen = false;
+            bool seen = false, gone = false;
             bool stamp = m_Op.kind == OpKind.Object && m_EM.HasComponent<AssetStampData>(m_Op.prefab); // its roads must be inside too
-            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || stamp)
+            if (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Replace || m_Op.kind == OpKind.Bulldoze || m_Op.kind == OpKind.Service || m_Op.kind == OpKind.Reshape || m_Op.kind == OpKind.Courses || stamp)
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
                     foreach (var e in all)
                     {
                         if (!Has<NetCourse>(e) || Has<OwnerDefinition>(e) && !stamp) continue; // parts of a building are covered by its lot
                         var d = Get<CreationDefinition>(e);
                         bool removed = (d.m_Flags & CreationFlags.Delete) != 0;
-                        if (m_Op.kind == OpKind.Bulldoze ? !removed : m_Op.kind == OpKind.Net && d.m_Original != Entity.Null && !removed) continue;
+                        if (m_Op.kind == OpKind.Bulldoze ? !removed : (m_Op.kind == OpKind.Net || m_Op.kind == OpKind.Courses) && d.m_Original != Entity.Null && !removed) continue;
                         seen = true;
                         if (m_Op.spot != null) at = Shape.Within(m_Area, m_Op.spot.Value, kSlack) ? null : m_Op.spot; // one end of a segment: only that junction changes
-                        else at = at ?? Curve(Get<NetCourse>(e).m_Curve.xz);
+                        else { var c = Get<NetCourse>(e); var p = Curve(c.m_Curve.xz); if (p != null && m_Edge > 0f && Joins(c)) p = null; at = at ?? p; }
                     }
             if (m_Op.kind == OpKind.Move) at = at ?? Footprint(m_Op.target, kSlack);
             using (var all = temps.ToEntityArray(Allocator.Temp))
@@ -83,15 +85,51 @@ namespace CityMcp
                         if (!building && Has<Owner>(e) && !(m_Op.kind == OpKind.Bulldoze && m_Op.entities.Contains(t.m_Original))) continue; // parts of something else; extensions that were asked for count
                         seen = true;
                         at = Footprint(e, building || m_Op.kind == OpKind.Bulldoze ? kSlack : kCleared);
+                        gone = at != null && building && m_Op.kind != OpKind.Bulldoze;
                         continue;
                     }
                     bool mine = m_Op.kind == OpKind.Move ? t.m_Original == m_Op.target
                         : (m_Op.kind == OpKind.Object || m_Op.kind == OpKind.Upgrade) && (t.m_Flags & TempFlags.Create) != 0 && (Get<PrefabRef>(e).m_Prefab == m_Op.prefab || m_Op.kind == OpKind.Object && !Has<Owner>(e)); // the game may choose a variant
                     if (mine) { seen = true; at = Footprint(e, kSlack); }
                 }
-            if (at != null) return $"OutsideSelectedArea at {at.Value.x:0},{at.Value.y:0}: the player wants changes only inside the selected area";
+            // Buildings that the new road touches are not in the preview: the game marks them with Warning and deletes them when it applies the change.
+            if (at == null && warned != null && m_Op.kind != OpKind.Bulldoze)
+                using (var all = warned.Value.ToEntityArray(Allocator.Temp))
+                    foreach (var e in all)
+                    {
+                        if (!Has<Transform>(e) || !Has<PrefabRef>(e)) continue;
+                        at = Footprint(e, kSlack);
+                        if (at != null) { gone = true; break; }
+                    }
+            if (at != null && gone && m_Edge > 0f) return Outside(at.Value);
+            if (at != null) return m_Edge > 0f
+                ? $"OutsideYourArea at {at.Value.x:0},{at.Value.y:0}: only your area of the plan is yours. A road may cross its edge only to end on an existing junction, road or road end up to {m_Edge:0} m past it."
+                : $"OutsideSelectedArea at {at.Value.x:0},{at.Value.y:0}: the player wants changes only inside the selected area";
             // Nothing recognised: refuse, because the place of the change is not known.
-            return seen ? null : "OutsideSelectedArea: the place of this change could not be checked against the selected area";
+            return seen ? null : m_Edge > 0f ? "OutsideYourArea: the place of this change could not be checked against your area of the plan" : "OutsideSelectedArea: the place of this change could not be checked against the selected area";
+        }
+
+        /// <summary>A helper's road would demolish a building outside its area, such as in the strip where it may join a road. Nothing was built.</summary>
+        internal static string Outside(float2 at) => Plans.ZonedOutside(at.x, at.y);
+
+        /// <summary>Every part of the road outside the area is within m_Edge of it and of an end that joins a road that exists already.</summary>
+        private bool Joins(NetCourse c)
+        {
+            var b = c.m_Curve.xz;
+            var em = m_EM;
+            bool Real(Entity x) => x != Entity.Null && em.Exists(x) && !em.HasComponent<Temp>(x);
+            bool aJoin = Real(c.m_StartPosition.m_Entity), dJoin = Real(c.m_EndPosition.m_Entity);
+            if (!aJoin && !dJoin) return false;
+            float length = math.distance(b.a, b.b) + math.distance(b.b, b.c) + math.distance(b.c, b.d);
+            int n = math.clamp((int)math.ceil(length / 2f), 1, 2000);
+            for (int i = 0; i <= n; i++)
+            {
+                var q = MathUtils.Position(b, i / (float)n);
+                if (Shape.Within(m_Area, q, kSlack)) continue;
+                if (!Shape.Within(m_Area, q, m_Edge)) return false;
+                if (!(aJoin && math.distance(q, b.a) <= m_Edge + 1f) && !(dJoin && math.distance(q, b.d) <= m_Edge + 1f)) return false;
+            }
+            return true;
         }
 
         private float2? Curve(Bezier4x2 b)

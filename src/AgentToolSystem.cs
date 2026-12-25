@@ -24,7 +24,7 @@ using Transform = Game.Objects.Transform;
 
 namespace CityMcp
 {
-    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line, Reshape }
+    public enum OpKind { Net, Replace, Object, Upgrade, Move, Zone, Bulldoze, Service, Area, Line, Reshape, Courses }
 
     public sealed class BuildOp
     {
@@ -47,12 +47,20 @@ namespace CityMcp
         public Dictionary<Entity, float3> moves;
         /// <summary>Reshape: segments with a given new curve. Other segments at a moved node follow it.</summary>
         public Dictionary<Entity, Bezier4x3> bends;
+        /// <summary>Courses: no price, for a road that is only built again.</summary>
+        public bool free;
+        /// <summary>Courses: roads with exact curves and heights, built in one step. entities are the roads that go away in the same step.</summary>
+        public List<Course> courses;
         /// <summary>Reshape: the Elevation that roads had before the mod changed it for this op, to put back when the op is not applied. null: none.</summary>
         public Dictionary<Entity, float2?> elevBefore;
         public bool applied;
+        /// <summary>The split build's job that asked for it (Plans.Job), or null: its area is the limit, and its cost counts for the plan.</summary>
+        public object job;
         /// <summary>Optional. A last check of the finished preview: an error text, or null.</summary>
         public Func<string> verify;
         public bool dryRun;
+        /// <summary>Above 0: when it is not built, the player goes on seeing the game's preview of it with its errors, for at most so many seconds. For what they should look at, not for tries.</summary>
+        public float show;
         /// <summary>Road services: take the service away instead of adding it.</summary>
         public bool remove;
         /// <summary>Road services: the flags to change, worked out by the game's own code.</summary>
@@ -93,8 +101,14 @@ namespace CityMcp
         public int? steps_done;
         /// <summary>The player has Anarchy on, so overlaps were not checked.</summary>
         public bool? overlap_allowed;
+        /// <summary>The player's Anarchy switch was on for this build.</summary>
+        public bool? anarchy;
+        public int? trees_removed;
+        public int? trees_left_protected;
         public int cost;
         public List<string> created;
+        /// <summary>Zoned buildings that the game takes away for it, also those that only a pillar of a bridge hits.</summary>
+        [Newtonsoft.Json.JsonIgnore] public int zoned;
         /// <summary>In place of created, for a grid or a row.</summary>
         public int? created_count;
         /// <summary>The open ends of new roads: where the agent connects the next piece, without looking again.</summary>
@@ -103,7 +117,7 @@ namespace CityMcp
         public List<string> work_areas;
         public List<string> errors;
         public List<string> warnings;
-        /// <summary>even_slope: the steepest piece after the change, from the heights the nodes really have.</summary>
+        /// <summary>even_slope and ready-made interchanges: the steepest piece after the change, from the heights the nodes really have.</summary>
         public double? slope_percent;
     }
 
@@ -115,7 +129,8 @@ namespace CityMcp
     /// </summary>
     public partial class AgentToolSystem : ObjectToolBaseSystem
     {
-        private enum Phase { Idle, Settle, Check, Applied }
+        /// <summary>Shown: an answered preview that stays up to be looked at. Nothing leads from there to Apply.</summary>
+        private enum Phase { Idle, Settle, Check, Applied, Shown }
 
         private const double kReadySeconds = 20;
         private readonly System.Diagnostics.Stopwatch m_Wait = new System.Diagnostics.Stopwatch();
@@ -124,7 +139,14 @@ namespace CityMcp
         private BuildOp m_Op;
         private BuildResult m_Result;
         private Restore m_Restore;
+        /// <summary>Zoned buildings that the change being applied removes, for the plan's count.</summary>
+        private int m_Zoned;
+        /// <summary>Buildings that the game marked with a warning for this preview: when it is applied, the game deletes them (ToolApplySystem).</summary>
+        private EntityQuery m_WarnedQuery;
         private Phase m_Phase;
+        private float m_ShowFor;
+        private bool m_ShowBench;
+        private int m_ShowStops;
         private readonly Turns m_Turns = new Turns();
         private ToolBaseSystem m_Player;
         private bool m_Held;
@@ -132,6 +154,8 @@ namespace CityMcp
         public bool Holding => m_Held;
         private Exception m_Failed;
         private readonly List<Entity> m_Created = new List<Entity>();
+        /// <summary>Of m_Created, what counts as the agent's own (Older): a new road only where it lies on a course of this change.</summary>
+        private readonly HashSet<Entity> m_Own = new HashSet<Entity>();
         private NativeList<ControlPoint> m_Points;
         private NativeList<NetToolSystem.UpgradeState> m_Upgrades;
         private EntityQuery m_DefinitionQuery, m_TempQuery, m_IconQuery;
@@ -152,6 +176,7 @@ namespace CityMcp
             m_Upgrades = new NativeList<NetToolSystem.UpgradeState>(1, Allocator.Persistent);
             m_DefinitionQuery = GetDefinitionQuery();
             m_TempQuery = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Icon>());
+            m_WarnedQuery = GetEntityQuery(ComponentType.ReadOnly<Warning>(), ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>());
             m_IconQuery = GetEntityQuery(ComponentType.ReadOnly<Icon>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Deleted>());
             m_CityConfig = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
             m_Joiner = World.GetOrCreateSystemManaged<NodeReductionSystem>();
@@ -226,15 +251,22 @@ namespace CityMcp
             // This system joins a new road with the straight one it continues, or moves the node between them. Then nobody can say which part
             // is the agent's, and undo would take the player's part too. It only works on previews, and these frames have only the agent's.
             // Also off for removing roads: it would join what is left at the junction, and earlier undo steps would not find their road any more.
-            bool join = !m_Held || m_Op == null;
+            bool join = !m_Held || m_Op == null && m_Phase != Phase.Shown;
             if (m_Joiner.Enabled != join) m_Joiner.Enabled = join;
         }
 
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            Bench.Preload();
             Undo.Clear();
+            Highway.Forget();
+            Network.Forget();
+            Older.Forget();
+            Plans.CityChanged();
+            PlanGame.Loaded();
             Reborn.Clear();
+            Heirs.Clear();
             Saves.Forget();
             Crowd.Forget();
             m_Joiner.Enabled = true;
@@ -276,7 +308,7 @@ namespace CityMcp
                 }
                 else { m_Queue.AddFirst(m_Op); m_Op = null; }               // only a preview so far; do it again later
             }
-            m_Phase = Phase.Idle;
+            m_Phase = Phase.Idle; // a preview that was up is taken away by the next tool; no command buffer may be made here
         }
 
         protected override JobHandle OnUpdate(JobHandle deps)
@@ -300,6 +332,16 @@ namespace CityMcp
                     // Last moment before the change becomes real: a stopped or broken request is thrown away here.
                     if (m_Failed == null && m_Op.cancel.IsCancellationRequested) m_Failed = Work.Stopped;
                     if (m_Failed == null) try { Inspect(); } catch (Exception e) { m_Failed = e; m_Restore = null; Mod.log.Error(e, "preview check"); }
+                    if (m_Failed == null && m_Op.show > 0f && !(m_Result.ok && !m_Op.dryRun) && m_Player == m_DefaultToolSystem && !Turns.LeftDown)
+                    {
+                        // Answered now, and only looked at from here on.
+                        m_ShowFor = m_Op.show; m_ShowBench = Bench.Running; m_ShowStops = Pairing.Stops; m_Restore = null;
+                        applyMode = ApplyMode.None;
+                        Finish();
+                        m_Phase = Phase.Shown;
+                        m_Wait.Restart();
+                        return deps;
+                    }
                     deps = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, default);
                     if (m_Failed == null && m_Result.ok && !m_Op.dryRun)
                     {
@@ -313,6 +355,14 @@ namespace CityMcp
                         Finish();
                     }
                     return deps;
+                case Phase.Shown:
+                    applyMode = ApplyMode.None;
+                    if (!ShownLongEnough()) return deps;
+                    // Taken away in a frame of its own, so that the next work never meets it.
+                    deps = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, deps);
+                    applyMode = ApplyMode.Clear;
+                    m_Phase = Phase.Idle;
+                    return deps;
                 case Phase.Applied:
                     Collect();
                     if (NextStep()) { applyMode = ApplyMode.Clear; return Preview(deps); }
@@ -321,6 +371,9 @@ namespace CityMcp
             }
             return StartNext(deps);
         }
+
+        /// <summary>Other work, a click, a tool that the player opens, Stop, the end of a test, or its time: whatever comes first.</summary>
+        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowStops != Pairing.Stops || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor;
 
         private JobHandle StepAside(JobHandle deps)
         {
@@ -419,10 +472,34 @@ namespace CityMcp
             m_Phase = Phase.Idle;
         }
 
+        /// <summary>
+        /// Fills m_Own. A new road counts as the agent's only where it lies along a course of this change: one that is new, or that changes a road the
+        /// agent made before. The pieces of an older road that a new road crosses and splits are made new by the game too, but they stay older.
+        /// </summary>
+        private void Own()
+        {
+            var own = new List<Bezier4x2>();
+            using (var defs = m_DefinitionQuery.ToEntityArray(Allocator.Temp))
+                foreach (var d in defs)
+                {
+                    if (!EntityManager.HasComponent<NetCourse>(d) || !EntityManager.HasComponent<CreationDefinition>(d)) continue;
+                    var c = EntityManager.GetComponentData<CreationDefinition>(d);
+                    if ((c.m_Flags & CreationFlags.Delete) != 0) continue;
+                    if (c.m_Original == Entity.Null || Older.IsMade(c.m_Original)) own.Add(EntityManager.GetComponentData<NetCourse>(d).m_Curve.xz);
+                }
+            foreach (var e in m_Created)
+            {
+                if (!EntityManager.HasComponent<Edge>(e) || !EntityManager.HasComponent<Curve>(e)) { m_Own.Add(e); continue; }
+                var mid = MathUtils.Position(EntityManager.GetComponentData<Curve>(e).m_Bezier.xz, 0.5f);
+                foreach (var b in own) if (MathUtils.Distance(b, mid, out float _) < 2f) { m_Own.Add(e); break; }
+            }
+        }
+
         private void Inspect()
         {
-            var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null };
-            m_Created.Clear();
+            var r = m_Result = new BuildResult { dry_run = m_Op.dryRun ? true : (bool?)null, overlap_allowed = AnarchySystem.Overlap ? true : (bool?)null, anarchy = AnarchySystem.On == true ? true : (bool?)null };
+            if (r.anarchy == true && !m_Op.dryRun && Mod.Diagnostics) Mod.log.Info($"Build {m_Op.kind} with Anarchy on");
+            m_Created.Clear(); m_Own.Clear();
             int made = 0;
             using (var entities = m_TempQuery.ToEntityArray(Allocator.Temp))
             using (var temps = m_TempQuery.ToComponentDataArray<Temp>(Allocator.Temp))
@@ -437,11 +514,12 @@ namespace CityMcp
                             || m_Op.kind == OpKind.Area && EntityManager.HasComponent<Game.Areas.Area>(entities[i]) || EntityManager.HasComponent<Game.Routes.Route>(entities[i])))
                     {
                         made++;
-                        if (m_Created.Count < 100) m_Created.Add(entities[i]);
+                        if (m_Created.Count < 5000) m_Created.Add(entities[i]); // all of them: the plan and the trees on new roads go by this list, and the answer has its own limit
                     }
                 }
             }
             if (m_Op.brief) r.created_count = made;
+            Own();
             var errors = new SortedSet<string>();
             var warnings = new SortedSet<string>();
             using (var prefabs = m_IconQuery.ToComponentDataArray<PrefabRef>(Allocator.Temp))
@@ -451,23 +529,39 @@ namespace CityMcp
                     if (EntityManager.HasComponent<ToolErrorData>(prefabs[i].m_Prefab))
                     {
                         var l = icons[i].m_Location;
-                        string s = $"{EntityManager.GetComponentData<ToolErrorData>(prefabs[i].m_Prefab).m_Error} at {l.x:0},{l.z:0}";
+                        var kind = EntityManager.GetComponentData<ToolErrorData>(prefabs[i].m_Prefab).m_Error;
+                        string s = $"{kind} at {l.x:0},{l.z:0}";
                         // The game names what is in the way (its ValidationSystem sets the icon's Target): say it, so the agent need not look.
                         if (EntityManager.HasComponent<Target>(iconEntities[i]))
                         {
                             var hit = EntityManager.GetComponentData<Target>(iconEntities[i]).m_Target;
                             if (hit != Entity.Null && EntityManager.Exists(hit) && !EntityManager.HasComponent<Temp>(hit)) s += $" (in the way: {City.PrefabOf(hit)} {Fmt.Id(hit)})";
+                            if (kind == ErrorType.NotEnoughClearance && hit != Entity.Null && EntityManager.Exists(hit)) { string lift = Clear.Missing(m_TempQuery, l, hit); if (lift != null) s += ": " + lift; }
                         }
                         (icons[i].m_Priority >= IconPriority.Error ? errors : warnings).Add(s);
                     }
             r.ok = GetAllowApply();
             string wrong = m_Op.verify?.Invoke();
             if (wrong != null) { r.ok = false; errors.Add(wrong); }
-            var limit = Selection.Limit;
+            // The limit of the call that asked for this change: a split build's job brings its own area, also when changes of several helpers alternate here.
+            var job = m_Op.job as Plans.Job;
+            var limit = job != null ? PlanGame.LimitOf(job) : Selection.Limit;
             if (limit != null && !m_TempQuery.IsEmptyIgnoreFilter)
             {
-                var outside = new AreaCheck(EntityManager, limit, m_Op).Run(m_DefinitionQuery, m_TempQuery);
+                var outside = new AreaCheck(EntityManager, limit, m_Op, job?.area != null ? PlanGame.Join : 0f).Run(m_DefinitionQuery, m_TempQuery, m_WarnedQuery);
                 if (outside != null) { r.ok = false; errors.Add(outside); }
+                // A helper's road may run past its area to join a road, but never out of the player's own selection while Stay inside is on.
+                var player = Plans.KeptInSelection(job, Selection.Stay, Selection.Current?.points != null) ? Selection.Current.points : null;
+                if (outside == null && player != null)
+                {
+                    var past = new AreaCheck(EntityManager, player, m_Op).Run(m_DefinitionQuery, m_TempQuery, m_WarnedQuery);
+                    if (past != null) { r.ok = false; errors.Add(past); }
+                }
+            }
+            if (job != null && r.ok && !m_Op.dryRun)
+            {
+                string over = Plans.Reserve(job, r.cost); // one change at a time here, so helpers cannot spend past the approved cost together
+                if (over != null) { r.ok = false; errors.Add(over); }
             }
             string office = Office.Touched(EntityManager, m_TempQuery, m_Op.kind == OpKind.Move); // also when a road would go through it
             if (office != null) { r.ok = false; errors.Add(office); }
@@ -476,6 +570,29 @@ namespace CityMcp
             if (errors.Count > 0) r.errors = new List<string>(errors);
             if (warnings.Count > 0) r.warnings = new List<string>(warnings);
             m_Restore = r.ok && !m_Op.dryRun && m_Op.undo != null ? new Restore(m_Op, m_TempQuery) : null;
+            r.zoned = m_Zoned = m_Op.kind == OpKind.Bulldoze ? 0 : ZonedGone();
+        }
+
+        /// <summary>
+        /// Zoned buildings in the preview that go away: a road over them replaces them (allowed, but the plan tells the player how many).
+        /// The game removes them in two ways: as part of the preview (Temp with Delete), and, for a zoned building that the new road
+        /// touches (OverlapExisting of severity Warning, ValidationHelpers), by marking the building itself with Warning, which
+        /// ToolApplySystem deletes when the change is applied. A building under a raised road that the road does not touch gets neither.
+        /// </summary>
+        private int ZonedGone()
+        {
+            int n = 0;
+            using (var warned = m_WarnedQuery.ToEntityArray(Allocator.Temp))
+                foreach (var e in warned)
+                    if (EntityManager.HasComponent<SpawnableBuildingData>(EntityManager.GetComponentData<PrefabRef>(e).m_Prefab)) n++;
+            using (var all = m_TempQuery.ToEntityArray(Allocator.Temp))
+                foreach (var e in all)
+                {
+                    if (!EntityManager.HasComponent<Building>(e) || !EntityManager.HasComponent<Temp>(e) || !EntityManager.HasComponent<PrefabRef>(e)) continue;
+                    if ((EntityManager.GetComponentData<Temp>(e).m_Flags & TempFlags.Delete) == 0) continue;
+                    if (EntityManager.HasComponent<SpawnableBuildingData>(EntityManager.GetComponentData<PrefabRef>(e).m_Prefab)) n++;
+                }
+            return n;
         }
 
         private void Collect()
@@ -489,7 +606,7 @@ namespace CityMcp
             foreach (var e in m_Created)
                 if (EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e))
                 {
-                    if (!m_Op.brief) (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
+                    if (!m_Op.brief && (m_Result.created?.Count ?? 0) < 100) (m_Result.created ??= new List<string>()).Add(Fmt.Id(e));
                     if (!m_Op.brief && EntityManager.HasComponent<Edge>(e))
                     {
                         var ed = EntityManager.GetComponentData<Edge>(e);
@@ -499,13 +616,21 @@ namespace CityMcp
                     foreach (var w in Areas.WorkAreas(e)) if (m_Result.work_areas?.Contains(Fmt.Id(w)) != true) (m_Result.work_areas ??= new List<string>()).Add(Fmt.Id(w));
                 }
             // A node at one new road only is an end of the new piece; roads counts all roads there, so 1 is open and more is joined to the network.
-            foreach (var kv in ends)
-            {
-                if (kv.Value != 1 || !EntityManager.Exists(kv.Key) || !EntityManager.HasComponent<Node>(kv.Key) || (m_Result.ends?.Count ?? 0) >= 20) continue;
-                var p = EntityManager.GetComponentData<Node>(kv.Key).m_Position;
-                int roads = EntityManager.HasBuffer<ConnectedEdge>(kv.Key) ? EntityManager.GetBuffer<ConnectedEdge>(kv.Key).Length : 1;
-                (m_Result.ends ??= new List<object>()).Add(new { id = Fmt.Id(kv.Key), pos = Fmt.XZ(p), y = Fmt.R(p.y), roads });
-            }
+            var loose = ends.Where(kv => kv.Value == 1 && EntityManager.Exists(kv.Key) && EntityManager.HasComponent<Node>(kv.Key)).Select(kv => kv.Key).Take(20).ToList();
+            if (loose.Count > 0) m_Result.ends = OpenEnds.Tell(loose);
+            if (!m_Op.dryRun && m_Op.kind != OpKind.Bulldoze)
+                try
+                {
+                    var trees = Trees.OnRoads(EntityManager, m_Created);
+                    if (trees.removed > 0) { m_Result.trees_removed = trees.removed; Undo.Lost(m_Op.undo, "trees removed from the new roads", trees.removed); }
+                    if (trees.kept > 0) m_Result.trees_left_protected = trees.kept;
+                }
+                catch (Exception e) { Mod.log.Error(e, "trees on new roads"); }
+            // The agent's own work only: not what undo builds again (no undo entry), and not the pieces of an older road that a new one split.
+            if (!m_Op.dryRun && m_Op.undo != null) Older.Made(m_Created.Where(e => m_Own.Contains(e) && EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)));
+            if (!m_Op.dryRun && m_Op.undo == null && m_Op.kind == OpKind.Courses) Restore.Rebuilt(m_Op.courses, m_Created);
+            if (!m_Op.dryRun) Plans.Applied(m_Op.job, m_Result.cost, m_Created.Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Temp>(e) && !EntityManager.HasComponent<Deleted>(e)).Select(e => Fmt.Id(e)).ToList(), m_Zoned);
+            m_Zoned = 0;
         }
 
         private JobHandle Emit(BuildOp op)
@@ -534,6 +659,7 @@ namespace CityMcp
                 case OpKind.Area: EmitArea(op); return default;
                 case OpKind.Line: EmitLine(op); return default;
                 case OpKind.Reshape: Reshape.Emit(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer(), op); return default;
+                case OpKind.Courses: Courses.Emit(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer(), op); return default;
                 default:
                     new Bulldozer(EntityManager, m_ToolOutputBarrier.CreateCommandBuffer()).Run(op.entities);
                     return default;

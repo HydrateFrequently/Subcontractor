@@ -38,6 +38,8 @@ namespace CityMcp
         private readonly Dictionary<string, int> m_Lost = new Dictionary<string, int>();
         private readonly BuildOp m_Op;
         private Transform m_From;
+        /// <summary>Courses: the roads that the new ones replace, as they were.</summary>
+        private List<Course> m_Replaced;
         /// <summary>Reshape: where the nodes were, which segments ended at them, and the curves before.</summary>
         private Dictionary<Entity, (float3 at, Entity[] ends)> m_NodesBefore;
         private Dictionary<Entity, Bezier4x3> m_CurvesBefore;
@@ -54,6 +56,7 @@ namespace CityMcp
         {
             m_Op = op;
             if (op.kind == OpKind.Move) m_From = EM.GetComponentData<Transform>(op.target);
+            if (op.kind == OpKind.Courses && op.entities != null && op.entities.Count > 0) m_Replaced = op.entities.Where(EM.HasComponent<Edge>).Select(Courses.Of).ToList(); // the others are zoned buildings, which stay gone
             if (op.kind == OpKind.Reshape)
             {
                 m_NodesBefore = op.moves.Keys.ToDictionary(n => n, n => (EM.GetComponentData<Node>(n).m_Position, Ends(n)));
@@ -195,6 +198,10 @@ namespace CityMcp
                     return theirs ? UndoResult.Theirs : r;
                 });
             }
+            // Taken back after the new roads are gone, because the last step added is the first one undone.
+            // Only on a place that is free again: over new roads that could not be removed it would lie on top of them.
+            bool cleared = true;
+            if (m_Replaced != null) Undo.Add(entry, "the road that was there built again", () => cleared ? Run(Courses.Again(m_Replaced)) : Task.FromResult(new UndoResult { left = true, why = "not built again, because some of the new roads are still there" }));
             var made = new List<Made>();
             foreach (var e in m_Made)
                 if (Alive(e))
@@ -208,15 +215,19 @@ namespace CityMcp
                 {
                     string wrong = null;
                     bool theirs = false;
+                    int kept = 0;
+                    cleared = false;
                     var r = await Run(new BuildOp
                     {
                         kind = OpKind.Bulldoze,
                         prepare = op =>
                         {
-                            op.entities = new List<Entity>();
+                            op.entities = new List<Entity>(); kept = 0;
+                            var ours = new HashSet<Entity>(made.Where(x => x.road).Select(x => x.entity));
                             foreach (var x in made)
                             {
-                                if (x.road) { var l = Parts(x, x.prefab, out wrong); if (wrong != null) throw new ToolError(wrong); op.entities.AddRange(l); }
+                                // A piece that was changed since stays, and the answer says so; the rest of a network is still taken back.
+                                if (x.road) { string w; var l = Parts(x, x.prefab, out w, ours: ours); if (w != null) { wrong = w; kept++; if (kept == made.Count) throw new ToolError(wrong); continue; } op.entities.AddRange(l); }
                                 else if (!Alive(x.entity)) continue;
                                 else if (math.distance(EM.GetComponentData<Transform>(x.entity).m_Position, x.at) > 1f) theirs = true; // the player moved it
                                 else op.entities.Add(x.entity);
@@ -225,6 +236,8 @@ namespace CityMcp
                             op.skip = op.entities.Count == 0;
                         }
                     });
+                    if (r.done && kept == 0 && !theirs) cleared = true;
+                    if (kept > 0 && r.done) return new UndoResult { cost = r.cost, why = $"{kept} of its {made.Count} pieces were changed since and are still there ({wrong}): look at the place with map_image and tell the player" };
                     if (theirs && r.done) return new UndoResult { cost = r.cost, why = "what was moved since is left" };
                     return r;
                 });
@@ -237,6 +250,26 @@ namespace CityMcp
             if (!EM.HasComponent<BuildOrder>(e)) return null;
             var o = EM.GetComponentData<BuildOrder>(e);
             return new uint2(math.min(o.m_Start, o.m_End), math.max(o.m_Start, o.m_End));
+        }
+
+        private static Heirs.Id Id(Entity e, uint2? order) => new Heirs.Id { id = (long)e.Index << 32 | (uint)e.Version, first = order?.x ?? 1u, last = order?.y ?? 0u };
+        internal static Heirs.Id Who(Entity e) => Id(e, Order(e));
+
+        /// <summary>After undo has built replaced roads again: older undo steps find them as the ones that were there, and what was the agent's still is.</summary>
+        public static void Rebuilt(List<Course> courses, IEnumerable<Entity> created)
+        {
+            foreach (var e in created)
+            {
+                if (!Alive(e) || !EM.HasComponent<Edge>(e) || EM.HasComponent<Owner>(e)) continue;
+                var curve = EM.GetComponentData<Curve>(e).m_Bezier;
+                foreach (var c in courses)
+                {
+                    if (c.was == null || c.prefab != Prefab(e) || !On(c.curve, curve)) continue;
+                    Heirs.Add(c.was.Value, Who(e));
+                    if (c.made) Older.Made(new[] { e });
+                    break;
+                }
+            }
         }
 
         private static void Remember(Track x, Entity e) { x.entity = e; x.prefab = Prefab(e); x.curve = EM.GetComponentData<Curve>(e).m_Bezier; x.order = Order(e); }
@@ -265,8 +298,9 @@ namespace CityMcp
         /// <summary>
         /// What is left of a segment: itself, or the pieces it was split into. An empty list: it is gone.
         /// wrong: it is there, but no longer only the agent's work, so it must not be touched.
+        /// ours: what the same step built, which does not count as built over it: two ramps of one interchange may run into each other for a while.
         /// </summary>
-        private static List<Entity> Parts(Track x, Entity prefab, out string wrong, Entity other = default)
+        private static List<Entity> Parts(Track x, Entity prefab, out string wrong, Entity other = default, HashSet<Entity> ours = null)
         {
             const string kForget = " Nothing was undone here. Take it back by hand, or drop it from the list with forget.";
             wrong = null;
@@ -279,10 +313,10 @@ namespace CityMcp
                     var c = EM.GetComponentData<Curve>(e).m_Bezier;
                     var o = Order(e);
                     // The place decides first. Numbers alone prove nothing: a joined road has all numbers between those of its two parts.
-                    bool on = On(x.curve, c), same = e == x.entity || o != null && x.order != null && o.Value.x <= x.order.Value.y && o.Value.y >= x.order.Value.x;
+                    bool on = On(x.curve, c), same = e == x.entity || o != null && x.order != null && o.Value.x <= x.order.Value.y && o.Value.y >= x.order.Value.x || on && Heirs.Of(Id(x.entity, x.order), Id(e, o));
                     if (on && same) { if (Prefab(e) == prefab || Prefab(e) == other) r.Add(e); else wrong = "The type of this road was changed since." + kForget; }
                     else if (e == x.entity) wrong = "This road was joined with another one or reshaped since, so it is not only the agent's road any more." + kForget;
-                    else covered |= EM.HasComponent<RoadData>(Prefab(e)) == road && Over(x.curve, c);
+                    else covered |= ours?.Contains(e) != true && EM.HasComponent<RoadData>(Prefab(e)) == road && Over(x.curve, c);
                 }
             if (wrong == null && covered) wrong = "This road was joined with another one or built again since, so it is not only the agent's road any more." + kForget;
             if (wrong != null) r.Clear();

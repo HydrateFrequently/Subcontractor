@@ -266,7 +266,7 @@ namespace CityMcp
         {
             string s = Fmt.S(a, "color");
             if (s == null) return null;
-            if (!System.Text.RegularExpressions.Regex.IsMatch(s, "^#?[0-9a-fA-F]{6}$")) throw new ToolError("Give \"color\" as #RRGGBB.");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(s, @"^#?[0-9a-fA-F]{6}\z")) throw new ToolError("Give \"color\" as #RRGGBB.");
             int v = Convert.ToInt32(s.TrimStart('#'), 16);
             return new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255);
         }
