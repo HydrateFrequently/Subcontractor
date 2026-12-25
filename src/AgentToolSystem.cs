@@ -307,12 +307,7 @@ namespace CityMcp
                 }
                 else { m_Queue.AddFirst(m_Op); m_Op = null; }               // only a preview so far; do it again later
             }
-            if (m_Phase == Phase.Shown && MainThreadSystem.InCity) // without a city there is nothing left to take away
-            {
-                Dependency = DestroyDefinitions(m_DefinitionQuery, m_ToolOutputBarrier, Dependency);
-                applyMode = ApplyMode.Clear;
-            }
-            m_Phase = Phase.Idle;
+            m_Phase = Phase.Idle; // a preview that was up is taken away by the next tool; no command buffer may be made here
         }
 
         protected override JobHandle OnUpdate(JobHandle deps)
