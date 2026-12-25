@@ -81,6 +81,7 @@ namespace CityMcp
                     catch (Exception e) when (!(e is ToolError t && t.halt)) { if (!(e is ToolError)) Mod.log.Warn("solver preview: " + e); } // only a picture
                 }
                 found = await solving;
+                foreach (var f in found) if (f.Value.fault != null) Mod.log.Warn($"solver, {f.Key.name}, left out: {f.Value.fault}");
                 Work.Check();
             }
             catch (Exception e) when (!(e is ToolError))

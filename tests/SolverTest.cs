@@ -137,6 +137,7 @@ internal static class SolverTest
     private static int Main(string[] args)
     {
         var watch = Stopwatch.StartNew();
+        Solver.broke = (name, e) => Check(false, $"{name}: {e}");
         if (args.Length > 0 && System.IO.File.Exists(args[0]))
         {
             var site = Case.Read(System.IO.File.ReadAllText(args[0]), out string type);
@@ -177,6 +178,15 @@ internal static class SolverTest
                     Sound(what, q.Best); Cut(what, x, q.Best);
                 });
             }
+        }
+        // On highways that end soon a type may not fit, but it says so.
+        foreach (var r in kinds.Where(k => !k.drawn)) foreach (double reach in new[] { 200.0, 350, 500, 700 })
+        {
+            var x = r; double far = reach; work.Add(() =>
+            {
+                var s = Place(x, 90, 0, 24); s.a.middle = s.a.middle.Part(-far, far); if (s.b != null) s.b.middle = s.b.middle.Part(-far, far); if (s.road != null) s.road = s.road.Part(-far, far);
+                var q = Solver.Run(s, x); Check(q.Best != null || !string.IsNullOrEmpty(q.Why), $"{x.name}, highways of {far:0} m: no reason");
+            });
         }
         // What the batch asks in the game has an answer here, on level land.
         foreach (var one in CityMcp.BenchCase.All())

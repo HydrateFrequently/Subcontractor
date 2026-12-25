@@ -12,6 +12,8 @@ namespace RampSolver
         public int tried;
         /// <summary>Only found with steeper slopes than usual.</summary>
         public bool steeper;
+        /// <summary>The first fault of the solver itself on one of the tries, or null. Such a try is left out, and the others go on.</summary>
+        public Exception fault;
         public Plan Best => plans.FirstOrDefault();
         public string Why => refused.Count == 0 ? null : refused.OrderByDescending(r => r.Value).First().Key;
     }
@@ -19,6 +21,8 @@ namespace RampSolver
     public static class Solver
     {
         private static List<Recipe> s_All;
+        /// <summary>Told of the first fault of each answer: the tests fail on it.</summary>
+        public static Action<string, Exception> broke;
         public static IReadOnlyList<Recipe> Recipes => s_All ?? (s_All = Crossings.All().Concat(Ends.All()).Concat(Roads.All()).Concat(Rings.All()).ToList());
 
         /// <summary>
@@ -76,7 +80,18 @@ namespace RampSolver
                 }
                 Func<string, double> Get = name => at[Array.FindIndex(knobs, k => k.name == name)];
                 r.tried++;
-                var b = recipe.build(site, Get); if (b.plan != null) foreach (var h in new[] { site.a, site.b }) if (h != null) b.plan.legs.Add(h); string why = b.why ?? Judge(site, recipe, b.plan, good.Count == 0 && (n % 4 == 0 || n <= starts.Count) ? 1 : 0);
+                Built b = default; string why;
+                try
+                {
+                    b = recipe.build(site, Get); if (b.plan != null) foreach (var h in new[] { site.a, site.b }) if (h != null) b.plan.legs.Add(h);
+                    why = b.why ?? Judge(site, recipe, b.plan, good.Count == 0 && (n % 4 == 0 || n <= starts.Count) ? 1 : 0);
+                }
+                catch (Exception e)
+                {
+                    // One type with a fault must not take the others down with it.
+                    if (r.fault == null) { r.fault = e; broke?.Invoke(recipe.name, e); }
+                    why = recipe.name + ": a fault of the mod on this place";
+                }
                 if (why != null) { string kind = Plain(why); if (!first.TryGetValue(kind, out string f)) first[kind] = f = why; r.refused.TryGetValue(f, out int c); r.refused[f] = c + 1; continue; }
                 // A post on a road is refused by the game: any plan without one is better, and the search goes on for it.
                 if (!recipe.drawn && b.plan.score < least) { int bad = b.plan.onRoads = OnRoads(b.plan); if (bad > 0) b.plan.score += kBad + bad; }
