@@ -29,7 +29,14 @@ namespace RampSolver
             yield return New("Partial cloverleaf A, two ramps a side", "as A, without the outer ramps onto the highway", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AA", false));
             yield return New("Folded diamond", "all ramps on one side of the road, for a river or a railway on the other", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "BA", false));
             yield return New("Folded diamond, other side", "all ramps on the other side of the road", 60, 120, new[] { s_Reach, s_Loop, s_Out, s_Room }, (s, k) => Leaf(s, k, "AB", false));
-            var point = New("Single point", "all ramps meet the road in one large junction on the bridge", 70, 110, new[] { s_Reach, new Knob("beside", 30, 34, 44, "from the middle of the highway to the ramps beside it"), new Knob("turn_radius", 40, 48, 65, "bend of the left turns in the middle") }, Single); point.drawn = true; yield return point;
+            yield return New("Single point (SPUI)", "all left turns meet the road in one junction with traffic lights, right turns have ramps of their own; the most compact for a busy road", 70, 110, new[]
+            {
+                new Knob("reach", 160, 290, 420, "from the crossing to where the outer ramps leave and join the highway"),
+                new Knob("turn_radius", 28, 36, 50, "bend of the left turns into and out of the middle") { street = true, least = 25 },
+                new Knob("slip_radius", 25, 60, 70, "bend of the right turns") { street = true },
+                new Knob("road_distance", 50, 64, 100, "from the crossing to where the right turns meet the road"),
+                new Knob("road_over", 0, 1, 1, "1: the road passes over the highway, 0: under it, with the junction on the ground") { whole = true }
+            }, Single);
             var swap = New("Diverging diamond", "the road swaps sides on the bridge, so left turns meet no traffic", 65, 115, new[] { s_Reach, new Knob("road_distance", 105, 115, 160, "from the crossing to where the road swaps sides"), new Knob("cross_angle", 40, 45, 60, "degrees between the two directions where they swap") }, Diverging); swap.drawn = true; yield return swap;
         }
 
@@ -128,25 +135,60 @@ namespace RampSolver
             return plan;
         }
 
+        /// <summary>How far beside the middle of the road the left turns end their bend, and the angle at which the right turns meet the road.</summary>
+        private const double kAside = 10, kMeet = 40 * kPi / 180;
+
+        /// <summary>
+        /// Each exit ramp climbs beside the highway to a fork at its corner. The left turn ends alongside the road in the one node in the middle, the right
+        /// turn goes on to the road further out. Ramps onto the highway are the same backwards.
+        /// </summary>
         private static Built Single(Site site, Func<string, double> k)
         {
-            var plan = Begin(site, "Single point", out var halves); double far = k("reach"), y = k("beside"), r = k("turn_radius"), l = Math.Min(plan.limits.ramp, 40); string why;
-            var road = Lay(plan, site, halves[0].road, "road", halves[0].road.first, halves[0].road.Last); road.width = Math.Max(24, site.roadWidth);
+            var plan = Begin(site, "Single point (SPUI)", out var halves); double far = k("reach"), j = k("road_distance"), bend = k("turn_radius"), slip = k("slip_radius"); string why; bool over = k("road_over") > 0.5;
+            Lay(plan, site, halves[0].road, "road", halves[0].road.first, halves[0].road.Last); double rank = over ? 0.5 : -0.5; plan.low = over; if (!over) { plan.ranks["road"] = (t, i) => -1; plan.malus = 6; }
             var all = new List<string> { "road" }; var centre = halves[0].road.At(0, out _);
             foreach (var h in halves)
             {
-                h.host.At(0, out double g); double way = h.Heading; V beside = centre + V.Right(g) * y, right = h.Right;
-                string a = h.Name("off left"), b = h.Name("on left"), c = h.Name("off right"), d = h.Name("on right");
-                var left = plan.Reach(a, h.host, -far, true, new[] { L(beside, g), L(centre + right * 5 + V.Along(way) * 70, way) }, new[] { 200, r }, l, 0.5, out why); if (left == null) return why;
-                var onto = plan.Reach(b, h.host, far, false, new[] { L(centre - right * 5 + V.Along(way) * 70, way + kPi), L(beside, g) }, new[] { r, 200 }, l, 0.5, out why); if (onto == null) return why;
-                // The two ramps of an exit are one two-lane ramp until close to the road.
-                if (plan.Reach(c, left, Near(left, beside - V.Along(g) * 105), true, new[] { L(centre - right * 8 - V.Along(way) * (y + 60), way + kPi) }, new[] { 28.0 }, 16, 0.5, out why, slide: 60) == null) return why;
-                if (plan.Reach(d, onto, Near(onto, beside + V.Along(g) * 105), false, new[] { L(centre + right * 8 - V.Along(way) * (y + 60), way) }, new[] { 28.0 }, 16, 0.5, out why, slide: 60) == null) return why;
-                plan.Join(centre - V.Along(way) * 70, 60, "road", c, d); all.Add(a); all.Add(b); all.Add(c); all.Add(d);
+                double way = h.Heading, g = h.Along(0), back = way + kPi, turn = Track.Wrap(way - g); V u = V.Along(way), right = h.Right, meet = h.road.At(-j, out double along);
+                string off = h.Name("off"), on = h.Name("on"), offLeft = h.Name("off left"), onLeft = h.Name("on left"), offRight = h.Name("off right"), onRight = h.Name("on right");
+                if (!Quarter(plan, h.host, centre - right * kAside, u, g, turn, bend, false, out V fork, out double r0) || !Quarter(plan, h.host, centre + right * kAside, u, g, kPi - turn, bend, true, out V join, out double r1)) return "the left turns find no room beside the highway";
+                var a = plan.Reach(off, h.host, h.host.Nearest(fork) - (far - (fork - centre).Length), true, new[] { L(fork, g) }, new[] { 220.0 }, plan.limits.ramp, rank, out why, slide: 60); if (a == null) return why;
+                var b = plan.Reach(on, h.host, h.host.Nearest(join) + (far - (join - centre).Length), false, new[] { L(join, g) }, new[] { 220.0 }, plan.limits.ramp, rank, out why, slide: 60); if (b == null) return why;
+                On(plan, a, plan.Add(Path.Lay(offLeft, fork, g, new[] { Turn(turn, r0) }, turn), rank), true); On(plan, b, plan.Add(Path.Lay(onLeft, centre + right * kAside, back, new[] { Turn(kPi - turn, r1) }, kPi - turn), rank), false);
+                var c = Path.Corners(offRight, new[] { L(fork, g), L(meet, along + kPi + kMeet) }, new[] { slip }, Math.Min(slip, 25), out why, plain: true); if (c == null) return why;
+                var d = Path.Corners(onRight, new[] { L(meet, along - kMeet), L(join, g) }, new[] { slip }, Math.Min(slip, 25), out why, plain: true); if (d == null) return why; c.loose = d.loose = 1.2;
+                On(plan, a, plan.Add(c, rank), true); On(plan, b, plan.Add(d, rank), false);
+                plan.Join(fork, 30, off, offLeft, offRight); plan.Join(join, 30, on, onLeft, onRight); plan.Join(meet, 40, "road", offRight, onRight); all.Add(offLeft); all.Add(onLeft);
+                // Where the right turns meet the road nobody turns left, and in the middle nobody turns right: that would be against the traffic of a ramp.
+                plan.bans.Add(new Ban { track = offRight, at = meet, turns = Turning.Left }); plan.bans.Add(new Ban { track = "road", at = meet, turns = Turning.Left, heading = back });
+                plan.bans.Add(new Ban { track = offLeft, at = centre, turns = Turning.Right });
             }
-            plan.Join(centre, 72, all.ToArray());
+            plan.bans.Add(new Ban { track = "road", at = centre, turns = Turning.Right }); plan.lights.Add(centre);
+            plan.joints.Add(new Joint { at = centre, reach = 30, beside = true, names = all.ToArray() });
             return plan;
         }
+
+        private static Part Turn(double turn, double radius) => new Part { turn = turn, radius = radius, plain = true };
+
+        /// <summary>
+        /// Between the middle of a single point interchange and a ramp beside the highway: one round bend, as tight as asked or wider where the ramp would
+        /// come too close to the highway. end: where it meets the road, u: along the road towards the highway. corner: its end beside the highway.
+        /// </summary>
+        private static bool Quarter(Plan plan, Track host, V end, V u, double heading, double turn, double radius, bool on, out V corner, out double r)
+        {
+            // Clear of the highway with its pillars, and with room for the short straight with which a ramp leaves the highway and a bend after it.
+            double need = Math.Max((host.width + 8) / 2 + plan.limits.pillar, plan.Aside(host) + (plan.limits.stub + 22) * Math.Sin(plan.limits.stubAngle)), t = radius * Math.Tan(turn / 2); corner = end; r = radius;
+            for (double most = t + 80; t < most; t += 1)
+            {
+                V at = end - u * t; corner = at + V.Along(heading) * (on ? t : -t); r = t / Math.Tan(turn / 2); bool free = true;
+                foreach (var q in new[] { at, corner }) if ((host.At(host.Nearest(q), out _) - q).Length < need) free = false;
+                if (free) return true;
+            }
+            return false;
+        }
+
+        /// <summary>A ramp goes on as another one, or as two.</summary>
+        private static void On(Plan plan, Track from, Track to, bool leaves) => plan.mouths.Add(new Mouth { ramp = to, host = from, station = leaves ? from.Last : from.first, leaves = leaves, side = Side.On });
 
         /// <summary>How far along a track it comes nearest to a place.</summary>
         private static double Near(Track t, V at) { int n = 0; for (int i = 1; i < t.Count; i++) if ((t.p[i] - at).Length < (t.p[n] - at).Length) n = i; return t.Station(n); }

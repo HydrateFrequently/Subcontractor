@@ -29,6 +29,8 @@ namespace RampSolver
         public double off;
         /// <summary>From border to border, with its extra lanes.</summary>
         public double width;
+        /// <summary>Turning that may not be made where it arrives at its last node, and, on a two-way road, at its first.</summary>
+        public Turning banTo, banFrom;
         public double Height(double t) { double u = 1 - t; return a.y * u * u * u + 3 * b.y * u * u * t + 3 * c.y * u * t * t + d.y * t * t * t; }
         /// <summary>The length of the curve on the map, which is what the game measures.</summary>
         public double Run() { double r = 0; V was = a.Flat; for (int i = 1; i <= 24; i++) { V q = At(i / 24.0); r += (q - was).Length; was = q; } return r; }
@@ -43,6 +45,8 @@ namespace RampSolver
     {
         public readonly List<Bit> bits = new List<Bit>();
         public readonly List<P> nodes = new List<P>();
+        /// <summary>The nodes that get traffic lights.</summary>
+        public readonly List<int> lights = new List<int>();
         internal const double kShortest = 24;
         private const double kLongest = 140, kSame = 13, kFit = 0.35;
 
@@ -74,8 +78,21 @@ namespace RampSolver
                 if (s > m.host.first + kShortest && s < m.host.Last - kShortest && !m_Stops[m.host].Any(x => Math.Abs(x.s - s) < kShortest)) Put(m.host, s, Node());
             }
             foreach (var t in roads) Cut(t);
-            Places();
+            Places(); Rules();
         }
+
+        private void Rules()
+        {
+            Func<V, int> at = v => { int n = 0; for (int i = 1; i < nodes.Count; i++) if ((nodes[i].Flat - v).Length < (nodes[n].Flat - v).Length) n = i; return n; };
+            foreach (var v in m_Plan.lights) lights.Add(at(v));
+            foreach (var x in m_Plan.bans)
+            {
+                int n = at(x.at); Func<V, bool> same = way => x.heading == null || way.Dot(V.Along(x.heading.Value)) > 0;
+                foreach (var b in bits.Where(b => b.track == x.track)) { if (b.to == n && same(b.d.Flat - b.c.Flat)) b.banTo |= x.turns; if (b.twoWay && b.from == n && same(b.a.Flat - b.b.Flat)) b.banFrom |= x.turns; }
+            }
+        }
+
+        private static Turning Mirrored(Turning t) => t & Turning.Straight | ((t & Turning.Left) != 0 ? Turning.Right : 0) | ((t & Turning.Right) != 0 ? Turning.Left : 0);
 
         /// <summary>The node where an extra lane begins or ends has a pillar too. Where one cannot stand there, the lane is made a little shorter or longer.</summary>
         private static void Slide(Plan plan)
@@ -227,7 +244,7 @@ namespace RampSolver
             int k = t.Index(b); bool high = High(t, a, b);
             if (high && b - a > m_Plan.limits.bridge + 1) return false;
             if (!last && t.y[k] - m_Plan.Ground(t, k) > kHigh && !free[k]) return false;
-            var bit = Make(t, a, b, right, 1, 0, 0); return bit.off < kFit && !(high && PostList.Cuts(bit.Run(), m_Plan.limits.bridge) > 1);
+            var bit = Make(t, a, b, right, 1, 0, 0); return bit.off < Math.Max(kFit, last ? t.loose : 0) && !(high && PostList.Cuts(bit.Run(), m_Plan.limits.bridge) > 1);
         }
 
         private Bit Make(Track t, double a, double b, double right, int lanes, int from, int to)
@@ -266,14 +283,15 @@ namespace RampSolver
             foreach (var b in bits) { b.from = Give(b.from, b.a, b.kind == Kind.Road); b.to = Give(b.to, b.d, b.kind == Kind.Road); }
             for (int k = 0; k < ends.Count; k++) { var l = through[k].Count > 1 ? through[k] : ends[k].Concat(through[k]).ToList(); nodes.Add(new P(new V(l.Average(p => p.x), l.Average(p => p.z)), l.Average(p => p.y))); }
             // A ramp that ends at a normal road ends in its middle.
-            foreach (var b in bits) if (b.kind == Kind.Ramp) { if (through[b.from].Count > 1) b.a = nodes[b.from]; if (through[b.to].Count > 1) b.d = nodes[b.to]; }
+            Func<Bit, P, bool> beside = (b, p) => m_Plan.joints.Any(j => j.beside && Array.IndexOf(j.names, b.track) >= 0 && (j.at - p.Flat).Length < j.reach);
+            foreach (var b in bits) if (b.kind == Kind.Ramp) { if (through[b.from].Count > 1 && !beside(b, b.a)) b.a = nodes[b.from]; if (through[b.to].Count > 1 && !beside(b, b.d)) b.d = nodes[b.to]; }
         }
 
         /// <summary>For traffic on the left: everything back out of the mirror.</summary>
         public void Mirror()
         {
             Func<P, P> f = p => new P(new V(-p.x, p.z), p.y);
-            foreach (var b in bits) { b.a = f(b.a); b.b = f(b.b); b.c = f(b.c); b.d = f(b.d); }
+            foreach (var b in bits) { b.a = f(b.a); b.b = f(b.b); b.c = f(b.c); b.d = f(b.d); b.banTo = Mirrored(b.banTo); b.banFrom = Mirrored(b.banFrom); }
             for (int i = 0; i < nodes.Count; i++) nodes[i] = f(nodes[i]);
         }
 

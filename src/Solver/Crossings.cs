@@ -21,7 +21,7 @@ namespace RampSolver
             s_Swing = new Knob("swing", 0, 8, 45, "degrees that a flyover first turns away from the highway"),
             s_SwingR = new Knob("swing_radius", 140, 220, 360, "bend of that first turn"),
             s_Split = new Knob("split", 70, 110, 190, "from the exit to where a two-lane ramp splits"),
-            s_Share = new Knob("shared_exits", 1, 1, 1, "1: an outer ramp and a flyover share one two-lane exit, 0: each has its own");
+            s_Share = new Knob("shared_exits", 1, 1, 1, "1: an outer ramp and a flyover share one two-lane exit, 0: each has its own") { whole = true, least = 0 };
 
         public static IEnumerable<Recipe> All()
         {

@@ -10,6 +10,8 @@ namespace RampSolver
         public string[] names;
         public V at;
         public double reach = 30;
+        /// <summary>One junction for several ramps: they end beside the middle of the road, each on its own side, and not in it.</summary>
+        public bool beside;
         public bool Has(Track a, Track b) => Array.IndexOf(names, a.name) >= 0 && Array.IndexOf(names, b.name) >= 0;
     }
 
@@ -30,6 +32,11 @@ namespace RampSolver
         /// <summary>For an entry with an exit soon after it, and for that exit: the other one. One extra lane runs from the first to the second.</summary>
         public Mouth mate;
     }
+
+    [Flags] public enum Turning { None = 0, Left = 1, Right = 2, Straight = 4 }
+
+    /// <summary>A turn that traffic of a road may not make where it arrives at a junction. heading: only traffic that drives about that way, for a two-way road.</summary>
+    public sealed class Ban { public string track; public V at; public Turning turns; public double? heading; }
 
     /// <summary>One interchange while it is being worked out: its roads, where they join, and in the end their heights.</summary>
     public sealed class Plan
@@ -52,6 +59,15 @@ namespace RampSolver
         /// <summary>How many posts of pillars would stand on a road below, which the game refuses.</summary>
         public int onRoads;
         public readonly Dictionary<string, double> used = new Dictionary<string, double>();
+
+        /// <summary>Where junctions get traffic lights, and which turns are forbidden.</summary>
+        public readonly List<V> lights = new List<V>();
+        public readonly List<Ban> bans = new List<Ban>();
+
+        /// <summary>Added to the score of a layout that is only for places where the usual one does not fit.</summary>
+        public double malus;
+        /// <summary>The highways should stay on the ground: each metre that they are lifted counts.</summary>
+        public bool low;
 
         /// <summary>Stretches of highways that are not where the highway would be by itself: they belong to the interchange.</summary>
         public readonly Dictionary<string, double> bent = new Dictionary<string, double>();
@@ -342,7 +358,7 @@ namespace RampSolver
             var r = new Plan(limits) { type = type, highest = highest, score = score }; if (land != null) r.land = q => land(new V(-q.x, q.z)); if (graded != null) r.graded = q => graded(new V(-q.x, q.z));
             var to = new Dictionary<Track, Track>();
             foreach (var t in tracks) { var f = to[t] = t.Flipped(Other(t.name)); r.tracks.Add(f); if (ranks.TryGetValue(t.name, out var k)) { var was = t; r.ranks[f.name] = (x, i) => k(was, was.Count - 1 - i); } }
-            foreach (var j in joints) r.joints.Add(new Joint { at = new V(-j.at.x, j.at.z), reach = j.reach, names = j.names.Select(Other).ToArray() });
+            foreach (var j in joints) r.joints.Add(new Joint { at = new V(-j.at.x, j.at.z), reach = j.reach, beside = j.beside, names = j.names.Select(Other).ToArray() });
             foreach (var m in mouths) r.mouths.Add(new Mouth { ramp = to[m.ramp], host = to[m.host], station = -m.station, leaves = !m.leaves, side = m.side, lanes = m.lanes });
             foreach (var x in bent) r.bent[Other(x.Key)] = x.Value;
             foreach (string w in ways) { int i = w.IndexOf(" to ", StringComparison.Ordinal); r.ways.Add(Other(w.Substring(i + 4)) + " to " + Other(w.Substring(0, i))); }

@@ -47,6 +47,8 @@ namespace RampSolver
         public double radius = 1e9, rough;
         /// <summary>All its bends added up, to the left and to the right.</summary>
         public double turned;
+        /// <summary>A short turn at a junction: one piece, also when that is so many metres beside the line.</summary>
+        public double loose;
         /// <summary>It has one height all along, like a roundabout.</summary>
         public bool level;
 

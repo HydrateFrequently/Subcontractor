@@ -56,7 +56,7 @@ namespace RampSolver
             var knobs = Solver.Recipes.SelectMany(x => x.knobs).Where(k => k.name == name).ToList();
             if (knobs.Count == 0) return $"there is no setting \"{name}\"";
             // Beyond the usual range is allowed, within reason: the checks still hold.
-            double least = knobs.Min(k => k.from), most = knobs.Max(k => k.to), wide = most - least; if (knobs.All(k => k.whole)) wide = 0;
+            double least = knobs.Min(k => k.least), most = knobs.Max(k => k.to), wide = most - least; if (knobs.All(k => k.whole)) wide = 0;
             if (v[0] < Math.Max(least >= 0 ? 0 : -1e9, least - wide) || v[v.Length - 1] > most + wide * 2) return FormattableString.Invariant($"{name}: {Math.Max(0, least - wide):0} to {most + wide * 2:0}, {knobs[0].about}");
             site.given[name] = v; return null;
         }
@@ -66,7 +66,7 @@ namespace RampSolver
         /// <summary>One line for each setting of a type, or for the general ones without a type: name, usual range, meaning.</summary>
         public static IEnumerable<string> List(Recipe type)
         {
-            if (type != null) return type.knobs.Select(k => FormattableString.Invariant($"{k.name}: {k.from:0}-{k.to:0}, {k.about}"));
+            if (type != null) return type.knobs.Select(k => FormattableString.Invariant($"{k.name}: {k.least:0}-{k.to:0}, {k.about}"));
             var usual = new Limits();
             return s_Rules.Select(r => FormattableString.Invariant($"{r.name}: usually {r.get(usual) / r.scale:0.##}, {r.about}")).Concat(new[] { "compact, flow, low: 0-10, usually 1, what matters more: small, gentle bends, low bridges", "tries: usually 120, how long to look", "variant: another number gives another solution" });
         }

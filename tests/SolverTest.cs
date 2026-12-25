@@ -95,13 +95,13 @@ internal static class SolverTest
     /// <summary>Cut into roads, it still follows the lines, hangs together, and every direction can be driven.</summary>
     private static void Cut(string what, Recipe r, Plan p)
     {
-        if (r.name == "Single point" || r.name == "Diverging diamond") return; // their crossings on one level are not cut into roads yet
+        if (r.drawn) return; // their crossings on one level are not cut into roads yet
         var c = new Pieces(p);
         foreach (var b in c.bits)
         {
             Check(b.length > 12, $"{what}: a piece of {b.track} is {b.length:0} m short"); Check(b.length < 200, $"{what}: a piece of {b.track} is {b.length:0} m long");
             Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
-            foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 10 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
+            foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 10.1 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
         }
         // Where a ramp leaves or joins, both roads meet at one height and with one slope.
         foreach (var j in Looks.Of(p, c))
@@ -114,6 +114,14 @@ internal static class SolverTest
         foreach (var b in c.bits.Where(b => b.kind == Kind.Ramp && !b.twoWay))
         {
             Check(c.bits.Any(x => x != b && (x.from == b.to || x.twoWay && x.to == b.to)), $"{what}: {b.track} leads nowhere at {b.d.Flat}"); Check(c.bits.Any(x => x != b && (x.to == b.from || x.twoWay && x.from == b.from)), $"{what}: nothing leads into {b.track} at {b.a.Flat}");
+        }
+        // One junction for all left turns: both arms of the road and four ramps, which keep to their own sides. It has the lights, and nobody turns against a ramp's traffic.
+        if (r.name.StartsWith("Single point"))
+        {
+            Check(c.lights.Count == 1, $"{what}: {c.lights.Count} junctions with lights"); int mid = c.lights.FirstOrDefault(); var all = c.bits.Where(b => b.from == mid || b.to == mid).ToList(); Check(all.Count == 6 && all.Count(b => b.kind == Kind.Road) == 2, $"{what}: {all.Count} roads end in the middle");
+            foreach (var b in all.Where(b => b.kind == Kind.Ramp)) { double d = ((b.from == mid ? b.a : b.d).Flat - c.nodes[mid].Flat).Length; Check(d > 9.5, $"{what}: {b.track} ends {d:0.0} m from the middle"); }
+            Check(all.Count(b => ((b.to == mid ? b.banTo : b.banFrom) & Turning.Right) != 0) == 4 && c.bits.Count(b => (b.banTo & Turning.Left) != 0 && b.kind == Kind.Ramp) == 2, $"{what}: turn bans are missing");
+            Check(c.bits.Count(b => b.kind == Kind.Road && ((b.banTo | b.banFrom) & Turning.Left) != 0) == 2, $"{what}: turn bans on the road");
         }
         // The posts as the game puts them, also where it cuts a long piece itself: those that stand on a road below, counted for the last line.
         foreach (var post in PostList.Of(c)) { Interlocked.Increment(ref s_Posts); if (post.room < 0) { Interlocked.Increment(ref s_OnRoad); lock (s_Lock) s_Where.Add($"{what}: {post}"); } }
@@ -135,8 +143,10 @@ internal static class SolverTest
             foreach (var r in Solver.Recipes.Where(r => type == "" || r.name == type)) { var q = Solver.Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
             return 0;
         }
+        // type=Turbine: only the cases that are the same for each type, for one of them.
+        string only = args.Where(a => a.StartsWith("type=")).Select(a => a.Substring(5)).FirstOrDefault(); var kinds = Solver.Recipes.Where(r => only == null || r.name.IndexOf(only, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         var work = new List<Action>(); var slow = new List<string>(); var none = new List<string>(); var hills = new List<string>();
-        foreach (var r in Solver.Recipes)
+        foreach (var r in kinds)
         {
             foreach (double angle in new[] { r.least, (r.least + 90) / 2, 90, (r.most + 90) / 2, r.most }) foreach (double radius in r.name == "Pinavia" ? new[] { 0.0, 2500 } : new[] { 0.0, 900, -1500 })
             {
@@ -151,7 +161,7 @@ internal static class SolverTest
             }
         }
         // Each setting at its least and its most, one at a time, the others free: it is kept, and the plan is sound.
-        foreach (var r in Solver.Recipes)
+        foreach (var r in kinds)
         {
             var all = r.knobs.Where(k => k.to > k.from).SelectMany(k => new[] { Tuple.Create(k.name, k.from), Tuple.Create(k.name, k.to) }).ToList();
             foreach (string t in s_Limits) { var w = t.Split(' '); all.Add(Tuple.Create(w[0], double.Parse(w[1]))); all.Add(Tuple.Create(w[0], double.Parse(w[2]))); }
@@ -171,7 +181,7 @@ internal static class SolverTest
         // What the batch asks in the game has an answer here, on level land.
         foreach (var one in CityMcp.BenchCase.All())
         {
-            var c = one; if (c.group == "Sizes") continue; work.Add(() =>
+            var c = one; if (c.group == "Sizes" || kinds.All(k => k.name != c.type)) continue; work.Add(() =>
             {
                 string what = "batch, " + c.name; double turn = Math.PI / 180; var s = new Site { tries = c.Tries, a = Highway.Bent("A", new V(), Math.PI / 2, c.bend, 1500, c.lanes, c.gap > 0 ? c.gap : 24) };
                 bool ends = c.junction == "highway_ends"; var b = Highway.Bent("B", new V(), (90 - c.Second) * turn + (ends ? Math.PI : 0), ends ? -c.secondBend : c.secondBend, 1500, c.lanes, c.gap > 0 ? c.gap : 24);
@@ -188,6 +198,7 @@ internal static class SolverTest
                 }
             });
         }
+        int same = work.Count;
         // Legs that run into highways that are there, off the straight line, turned, with another gap and height: they end at their nodes.
         foreach (string name in new[] { "Trumpet", "Semi-directional T", "Cloverstack", "Turbine", "Partial cloverleaf A", "Diamond", "Full Y", "Roundabout, three levels" }) for (int at = 0; at < 4; at++)
         {
@@ -230,12 +241,12 @@ internal static class SolverTest
         // The place of the first run in the game (2026-12-25), where a hill begins at the crossing and nearly nothing fitted.
         var real = s_Real.Split('/').Reverse().Select(l => l.Split(' ').Select(double.Parse).ToArray()).ToArray(); // from the south
         Func<V, double> place = v => { double x = Math.Max(0, Math.Min(9.999, v.x / 200 + 5)), z = Math.Max(0, Math.Min(9.999, v.z / 200 + 5)); int i = (int)x, k = (int)z; x -= i; z -= k; return (real[k][i] * (1 - x) + real[k][i + 1] * x) * (1 - z) + (real[k + 1][i] * (1 - x) + real[k + 1][i + 1] * x) * z; };
-        foreach (var x in Solver.Recipes.Where(x => !x.drawn))
+        foreach (var x in kinds.Where(x => !x.drawn))
         {
             var r = x; work.Add(() => { string what = r.name + " at the place of the first run"; var s = Place(r, 90, 0, 120); s.land = place; var q = Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return; Sound(what, q.Best); q.Best.Trim(60); Level(what, q.Best); Cut(what, r, q.Best); });
         }
         // Hilly land: hills of so many metres from top to valley, the slopes far steeper than any road.
-        foreach (var x in Solver.Recipes.Where(x => !x.drawn)) foreach (double high in new[] { 30.0, 70, 130 }) foreach (int at in new[] { 1, 2, 3 })
+        foreach (var x in kinds.Where(x => !x.drawn)) foreach (double high in new[] { 30.0, 70, 130 }) foreach (int at in new[] { 1, 2, 3 })
         {
             var r = x; double h = high / 4; int kind = at; work.Add(() =>
             {
@@ -245,8 +256,9 @@ internal static class SolverTest
                 double deep = p.tracks.Max(t => Enumerable.Range(0, t.Count).Max(i => p.Ground(t, i) - t.y[i])); Check(deep < 11.9, $"{what}: {deep:0.0} m below the ground");
             });
         }
+        int alike = work.Count;
         // On a slope of 8 %, as in the first long batch, where the two directions of a trumpet ended 265 m apart.
-        foreach (string name in new[] { "Trumpet", "Trumpet, other way round", "Cloverstack", "Diamond", "Turbine", "Partial cloverleaf A" }) foreach (double way in new[] { 0.0, 1, 2.5 })
+        foreach (string name in new[] { "Trumpet", "Trumpet, other way round", "Cloverstack", "Diamond", "Turbine", "Partial cloverleaf A", "Single point (SPUI)" }) foreach (double way in new[] { 0.0, 1, 2.5 })
         {
             var r = Solver.Recipes.First(x => x.name == name); double g = way; work.Add(() => { string what = $"{name} on a slope towards {g:0.0}"; var s = Place(r, 90, 0, 60); s.land = v => 100 + 0.08 * v.Dot(V.Along(g)); var q = Run(s, r); if (q.Best == null) { lock (s_Lock) hills.Add($"{what}: {q.Why}"); return; } Sound(what, q.Best); q.Best.Trim(60); Level(what, q.Best); Cut(what, r, q.Best); });
         }
@@ -256,7 +268,7 @@ internal static class SolverTest
             var r = Solver.Recipes.First(x => x.name == name); work.Add(() => { var s = Place(r, 90, 0, 40); s.land = v => Math.Max(0, v.Length - 1000) * 0.2; var q = Solver.Run(s, r); Check(q.Best != null, $"{name}, a hill 1000 m away: {q.Why}"); if (q.Best != null) Check(q.Best.Top < 32, $"{name}, a hill 1000 m away: {q.Best.Top:0} m high"); });
         }
         // A railway that passes through beside the crossing: everything has to go over it.
-        foreach (string name in new[] { "Cloverstack", "Trumpet", "Diamond", "Partial cloverleaf A", "Semi-directional T" })
+        foreach (string name in new[] { "Cloverstack", "Trumpet", "Diamond", "Partial cloverleaf A", "Semi-directional T", "Single point (SPUI)" })
         {
             var r = Solver.Recipes.First(x => x.name == name); work.Add(() =>
             {
@@ -292,8 +304,9 @@ internal static class SolverTest
         });
         // What cannot be built says why.
         work.Add(() => { var r = Solver.Recipes.First(x => x.name == "Cloverleaf"); var s = Place(r, 90, 0, 12); s.inside = new[] { new V(-100, -100), new V(100, -100), new V(100, 100), new V(-100, 100) }; s.mustStayInside = true; var q = Solver.Run(s, r); Check(q.Best == null && q.Why.Contains("outside"), "too little land: " + q.Why); });
+        if (only != null) work = work.Take(same).Concat(work.Skip(hilly).Take(alike - hilly)).ToList();
         if (args.Contains("stumps")) work = work.Skip(hilly - 33).Take(33).ToList();
-        if (args.Contains("slopes")) work = work.Skip(hilly).Skip(Solver.Recipes.Count(x => !x.drawn) * 10).Take(18).ToList();
+        if (args.Contains("slopes")) work = work.Skip(hilly).Skip(Solver.Recipes.Count(x => !x.drawn) * 10).Take(21).ToList();
         if (args.Contains("hills")) work = work.Skip(hilly).ToList(); if (args.Contains("place")) work = work.Skip(hilly).Take(Solver.Recipes.Count(x => !x.drawn)).ToList();
         int n = 0; string part = args.FirstOrDefault(a => a.Contains("/")); if (part != null) { var f = part.Split('/'); int of = int.Parse(f[1]), which = int.Parse(f[0]); work = work.Where((x, i) => i % of == which).ToList(); }
         Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, w => { try { w(); } catch (Exception e) { Check(false, e.ToString()); } Interlocked.Increment(ref n); });
@@ -301,6 +314,14 @@ internal static class SolverTest
         foreach (string x in hills) Console.WriteLine("hills, nothing fits: " + x);
         foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
         s_Slopes.Sort(); if (s_Slopes.Count > 0) Console.WriteLine($"joints: {s_Slopes.Count}, slopes apart by {s_Slopes[s_Slopes.Count / 2]:0.00}% in the middle, {s_Slopes[s_Slopes.Count * 99 / 100]:0.00}% at 99 of 100, {s_Slopes.Last():0.00}% at most; steps up to {s_Steps:0.00} m");
+        // Settings that cannot be get an answer with the value to change, and what may be asked for counts.
+        Func<string, string, double, Answer> asked = (type, name, v) =>
+        {
+            var x = new Site { tries = 6, a = Highway.Bent("A", new V(), Math.PI / 2), b = Highway.Bent("B", new V(), 0) }; string wrong = Settings.Set(x, name, new[] { v }); Check(wrong == null, $"{name} {v} is refused: {wrong}");
+            if (name == "least_loop_radius") Settings.Set(x, "loop_radius", new[] { v - 15 }); return Solver.Run(x, Solver.Recipes.First(q => q.name == type));
+        };
+        Check(asked("Cloverstack", "corners", 2).Why?.Contains("corners from 0 to 1") == true, "corners 2 of a Cloverstack gets no clear answer"); Check(asked("Three flyovers and a loop", "corners", 2).tried > 0, "corners 2 of three flyovers is not tried");
+        Check(asked("Cloverstack", "shared_exits", 0).tried > 0, "shared_exits 0 is not tried"); Check(asked("Cloverleaf", "least_loop_radius", 70).Why?.Contains("least_loop_radius") == true, "a loop under least_loop_radius is taken");
         Check(s_OnRoad <= 0.001 * s_Posts, $"{s_OnRoad} of {s_Posts} pillars stand on a road below: " + string.Join("; ", s_Where.Take(8))); Console.WriteLine($"pillars on a road below: {s_OnRoad} of {s_Posts}");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;

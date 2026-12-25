@@ -44,6 +44,8 @@ namespace CityMcp
             public List<Looks> joints = new List<Looks>();
             /// <summary>Where the posts of the last plan are expected, for the scripted test.</summary>
             public List<Post> posts = new List<Post>();
+            /// <summary>The junctions of the last plan that get traffic lights, in the city.</summary>
+            public List<float3> lights = new List<float3>();
             /// <summary>Open ends of highways that legs run into: the node, and whether traffic leaves the interchange there.</summary>
             public readonly List<(Entity node, bool leaves, string id)> meets = new List<(Entity, bool, string)>();
             /// <summary>Highways too far away for that: the direction from the crossing and how far away they begin, as the solver sees it.</summary>
@@ -114,10 +116,11 @@ namespace CityMcp
                 if (Mod.Diagnostics && Bench.TestCity) Faults.Taken(recipe.name, ask.origin, ask.joints);
                 if (Mod.Diagnostics && Bench.TestCity && b.joints != null) { double size = Math.Max(plan.Size.x, plan.Size.z); await MainThreadSystem.City<object>(() => { Faults.Joints(recipe.name, size, ask.origin, courses, b); return null; }); }
                 var off = dry ? default : await Courses.Reached(courses);
+                string dark = dry ? null : await Lights(ask.lights);
                 return new
                 {
                     ok = true, dry_run = dry ? true : (bool?)null, type = recipe.name, recipe.about, size_m = new[] { Math.Round(plan.Size.x), Math.Round(plan.Size.z) }, b.cost, highest_road_m = Math.Round(plan.Top), tightest_ramp_m = Math.Round(plan.Ramps.Min(t => t.radius)),
-                    settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = found.Any(f => f.Key == recipe && f.Value.steeper) ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
+                    settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = found.Any(f => f.Key == recipe && f.Value.steeper) ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null, traffic_lights = dark ?? (dry || ask.lights.Count == 0 ? null : "set"),
                     others = found.Where(f => f.Key != recipe && f.Value.Best != null).Take(4).Select(f => new { type = f.Key.name, size_m = Math.Round(Math.Max(f.Value.Best.Size.x, f.Value.Best.Size.z)), highest_road_m = Math.Round(f.Value.Best.Top) }).ToArray(),
                     ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
                     note = dry ? "Nothing was built. The player sees the plan for a minute, or until they click. Change it with type and settings; list_settings names them." + (older > 0 ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
@@ -126,6 +129,29 @@ namespace CityMcp
             }
             string kept = Keep(text, string.Join("\n", refused));
             throw new ToolError($"Nothing was built. {string.Join("; ", refused.Take(6))}. {(none == found.Count ? "No type fits with these values: give more room, another place or angle, or change the setting that the reason names." : "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant.")} {kept}");
+        }
+
+        /// <summary>Gives junctions traffic lights, in the same undo step as the roads. Null, or what went wrong: the roads stay either way.</summary>
+        private static async Task<string> Lights(List<float3> at)
+        {
+            if (at.Count == 0) return null;
+            try
+            {
+                string service = await MainThreadSystem.City(() => RoadServices.Lights()); if (service == null) return "not set: this city has no traffic lights unlocked yet";
+                var ids = await MainThreadSystem.City(() => at.Select(p => Courses.NodeAt(p, 14f)).Where(n => n != Entity.Null).Select(n => Fmt.Id(n)).Distinct().ToList());
+                if (ids.Count < at.Count) return "not set: the junction was not found";
+                var r = JObject.FromObject(await RoadServices.Run(new JObject { ["service"] = service }, ids, Tools.Build));
+                return (bool?)r["ok"] == true ? null : "not set: " + Fmt.Cut(r["failed"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "no reason given", 200);
+            }
+            catch (ToolError e) when (!e.halt) { return "not set: " + Fmt.Cut(e.Message, 200); }
+        }
+
+        /// <summary>The turns that a road may not make at its ends, as the game marks them: for its end on its right side, for its start on its left, and the other way round where traffic keeps left.</summary>
+        private static CompositionFlags Bans(Bit b, Entity road, bool left)
+        {
+            Func<Turning, CompositionFlags.Side> side = t => ((t & Turning.Left) != 0 ? CompositionFlags.Side.ForbidLeftTurn : 0) | ((t & Turning.Right) != 0 ? CompositionFlags.Side.ForbidRightTurn : 0) | ((t & Turning.Straight) != 0 ? CompositionFlags.Side.ForbidStraight : 0);
+            var can = EM.GetComponentData<NetData>(road).m_SideFlagMask; CompositionFlags.Side end = side(b.banTo) & can, start = side(b.banFrom) & can;
+            return new CompositionFlags { m_Right = left ? start : end, m_Left = left ? end : start };
         }
 
         private static BuildOp Preview(List<Course> roads, List<Entity> away) => new BuildOp { kind = OpKind.Courses, courses = roads, dryRun = true, brief = true, show = kShow, prepare = op => { if (away.Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile."); op.entities = away; } };
@@ -385,6 +411,7 @@ namespace CityMcp
             var cut = new Pieces(plan, ask.most);
             if (Mod.Diagnostics && Bench.TestCity) { ask.posts = PostList.Of(cut); if (ask.left) foreach (var p in ask.posts) p.at.x = -p.at.x; }
             if (ask.left) cut.Mirror();
+            ask.lights = cut.lights.Select(n => World(ask, cut.nodes[n])).ToList();
             if (Mod.Diagnostics && Bench.TestCity) ask.joints = Looks.Of(plan, cut);
             var meets = ask.meets.Where(m => Courses.Alive(m.node)).Select(m => (m.node, m.leaves, m.id, at: EM.GetComponentData<Node>(m.node).m_Position)).ToList(); int met = 0;
             if (meets.Count < ask.meets.Count) return "the highway that a leg should run into changed meanwhile";
@@ -395,7 +422,7 @@ namespace CityMcp
                 var k = b.kind == RampSolver.Kind.Main ? (b.lanes == same.lanes ? same : Highway.Wider(same, b.lanes) ?? same) : b.ring ? ask.ring ?? Highway.Wider(ask.ramp, 2) : b.kind == RampSolver.Kind.Ramp ? (b.lanes == 1 ? ask.ramp : Highway.Wider(ask.ramp, b.lanes) ?? ask.ramp)
                     : ask.road != null && b.twoWay ? ask.road : ask.ring;
                 if (k == null) return "this city has no one-way road unlocked for the roundabout";
-                var c = new Course { prefab = k.entity, curve = new Bezier4x3(World(ask, b.a), World(ask, b.b), World(ask, b.c), World(ask, b.d)), nodeA = World(ask, cut.nodes[b.from]), nodeB = World(ask, cut.nodes[b.to]) };
+                var c = new Course { prefab = k.entity, curve = new Bezier4x3(World(ask, b.a), World(ask, b.b), World(ask, b.c), World(ask, b.d)), nodeA = World(ask, cut.nodes[b.from]), nodeB = World(ask, cut.nodes[b.to]), upgrades = Bans(b, k.entity, ask.left) };
                 if (b.kind == RampSolver.Kind.Main && own.TryGetValue(b.track, out var o))
                 {
                     if (!used.TryGetValue(o, out var at)) used[o] = at = new List<int>();
