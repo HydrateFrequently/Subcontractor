@@ -181,7 +181,8 @@ namespace RampSolver
             double h0, h1; V p = t.Beside(a, right, out h0), q = t.Beside(b, right, out h1); double l = b - a, near = Math.Min(t.step * 2, l / 4);
             // As long as the line itself where it is moved to the side of a bend.
             double k = 0; int n = Math.Max(4, (int)(l / 5)); V was = p; for (int i = 1; i <= n; i++) { var x = t.Beside(a + l * i / n, right, out _); k += (x - was).Length; was = x; }
-            k /= 3; double y0 = t.Height(a), y1 = t.Height(b), s0 = (t.Height(a + near) - y0) / near, s1 = (y1 - t.Height(b - near)) / near;
+            k /= 3; double turn = Math.Abs(Track.Wrap(h1 - h0)); if (turn > 0.2 && turn < 2.6) k *= 4 * Math.Tan(turn / 4) / turn; // the handles of a round bend
+            double y0 = t.Height(a), y1 = t.Height(b), s0 = (t.Height(a + near) - y0) / near, s1 = (y1 - t.Height(b - near)) / near;
             bit.a = new P(p, y0); bit.d = new P(q, y1); bit.b = new P(p + V.Along(h0) * k, y0 + s0 * k); bit.c = new P(q - V.Along(h1) * k, y1 - s1 * k);
             for (int i = 1; i < 6; i++) { double best = 1e9; var c = bit.At(i / 6.0); for (int j = -4; j <= 4; j++) best = Math.Min(best, (t.Beside(a + l * Math.Max(0, Math.Min(1, i / 6.0 + j * 0.01)), right, out _) - c).Length); bit.off = Math.Max(bit.off, best); }
             return bit;

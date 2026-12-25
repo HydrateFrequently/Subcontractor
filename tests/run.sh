@@ -32,7 +32,7 @@ build -out:bench.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/net
 echo 'namespace CityMcp { public class L { public void Warn(object o) {} public void Info(object o) {} } public static class Mod { public static L log = new L(); public static bool Diagnostics => false; } }' > mod.cs
 build -out:fmt.exe -r:Newtonsoft.Json.dll -r:Unity.Mathematics.dll -r:Unity.Entities.dll -r:Unity.Collections.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/FmtTest.cs" mod.cs "$s"/{Fmt,Work,Contract,ConfigFile}.cs &
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
-build -out:solver.exe "$t/SolverTest.cs" "$s"/Solver/*.cs &
+build -out:solver.exe "$t/SolverTest.cs" "$s/BenchCases.cs" "$s"/Solver/*.cs &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
 bad=0; for x in shape split gaps dubins layout routesearch profile fit land gamerules netplan survey trees partway made blueprint canvas ways bench fmt geo solver; do echo "== $x"; mono $x.exe || bad=1; done

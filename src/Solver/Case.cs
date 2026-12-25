@@ -24,7 +24,7 @@ namespace RampSolver
             Line($"search {site.tries} {site.seed} {N(site.flow)} {N(site.size)} {N(site.height)}");
             foreach (var f in typeof(Limits).GetFields().OrderBy(f => f.Name)) Line($"limit {f.Name} {N((double)f.GetValue(site.limits))}");
             foreach (var g in site.given) Line($"given {g.Key} {string.Join(" ", g.Value.Select(N))}");
-            foreach (var h in new[] { site.a, site.b }) if (h != null) { Line($"highway {h.lanes} {N(h.gap)} {(h.stays ? 1 : 0)}"); Put(h.middle, Line); }
+            foreach (var h in new[] { site.a, site.b }) if (h != null) { Line($"highway {h.lanes} {N(h.gap)} {(h.stays ? 1 : 0)} {N(h.ahead)} {N(h.behind)}"); Put(h.middle, Line); }
             if (site.road != null) { Line("road " + N(site.roadWidth)); Put(site.road, Line); }
             foreach (var t in site.through) { Line("through"); Put(t, Line); }
             if (site.inside != null) Line($"inside {(site.mustStayInside ? 1 : 0)} {string.Join(" ", site.inside.Select(v => N(v.x) + " " + N(v.z)))}");
@@ -49,7 +49,7 @@ namespace RampSolver
                     case "search": site.tries = int.Parse(w[0]); site.seed = int.Parse(w[1]); site.flow = D(w[2]); site.size = D(w[3]); site.height = D(w[4]); break;
                     case "limit": typeof(Limits).GetField(w[0])?.SetValue(site.limits, D(w[1])); break;
                     case "given": site.given[w[0]] = w.Skip(1).Select(D).ToArray(); break;
-                    case "highway": var h = new Highway { lanes = int.Parse(w[0]), gap = D(w[1]), stays = w[2] == "1" }; if (site.a == null) site.a = h; else site.b = h; goes = t => h.middle = t; break;
+                    case "highway": var h = new Highway { lanes = int.Parse(w[0]), gap = D(w[1]), stays = w[2] == "1", ahead = w.Length > 3 ? D(w[3]) : 0, behind = w.Length > 4 ? D(w[4]) : 0 }; if (site.a == null) site.a = h; else site.b = h; goes = t => h.middle = t; break;
                     case "road": site.roadWidth = D(w[0]); goes = t => site.road = t; break;
                     case "through": goes = t => site.through.Add(t); break;
                     case "track": goes(Get(w, r.ReadLine(), r.ReadLine(), r.ReadLine())); break;

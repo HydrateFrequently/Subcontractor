@@ -11,6 +11,8 @@ namespace RampSolver
         public int lanes = 3;
         /// <summary>From the middle of one carriageway to the middle of the other.</summary>
         public double gap = 24;
+        /// <summary>The same where its legs end, the one it runs to and the one it comes from, or 0 for no change: what should join there may lie wider or closer.</summary>
+        public double ahead, behind;
         /// <summary>It is there already and keeps its heights.</summary>
         public bool stays;
         public static Highway Bent(string name, V at, double heading, double radius = 0, double half = 1500, int lanes = 3, double gap = 24) => new Highway { middle = Track.Arc(name, at, heading, radius, half), lanes = lanes, gap = gap };
@@ -48,6 +50,21 @@ namespace RampSolver
         /// <summary>From the first highway's direction to the right, to the second one's: 90 crosses it squarely.</summary>
         public double Angle { get { a.middle.At(0, out double x); double y; if (b != null) b.middle.At(0, out y); else road.At(0, out y); return ((x - y) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); } }
 
+        /// <summary>The leg that lies in a direction from the crossing ends with another gap. Gives its highway, or null when none goes there.</summary>
+        public Highway Leg(double heading, double gap)
+        {
+            Highway best = null; bool on = false; double near = 0.7; // 45 degrees
+            foreach (var h in new[] { a, b }) foreach (int way in new[] { 1, -1 })
+            {
+                if (h == null || h == b && way > 0 && ends) continue;
+                var v = h.middle.At(way * 400, out _) - h.middle.At(0, out _); double c = v.Dot(V.Along(heading)) / v.Length; if (c > near) { near = c; best = h; on = way > 0; }
+            }
+            if (best == null) return null;
+            if (on) best.ahead = gap; else best.behind = gap; return best;
+        }
+        /// <summary>The second highway comes from behind and ends at the first.</summary>
+        public bool ends;
+
         /// <summary>The two carriageways of a highway, each in the direction of its traffic.</summary>
         public Track[] Carriageways(Highway h, Plan plan, double rank)
         {
@@ -59,14 +76,14 @@ namespace RampSolver
         /// <summary>The same place in a mirror: how a place with traffic on the left looks to the solver, which knows only the right.</summary>
         public Site Mirrored()
         {
-            var r = new Site { a = Mirrored(a), b = Mirrored(b), road = road?.Mirrored(), roadWidth = roadWidth, limits = limits, mustStayInside = mustStayInside, tries = tries, seed = seed, flow = flow, size = size, height = height };
+            var r = new Site { a = Mirrored(a), b = Mirrored(b), road = road?.Mirrored(), roadWidth = roadWidth, limits = limits, mustStayInside = mustStayInside, ends = ends, tries = tries, seed = seed, flow = flow, size = size, height = height };
             if (land != null) { var l = land; r.land = v => l(new V(-v.x, v.z)); }
             foreach (var t in through) r.through.Add(t.Mirrored());
             foreach (var g in given) r.given[g.Key] = g.Value;
             r.inside = inside?.Select(v => new V(-v.x, v.z)).ToArray();
             return r;
         }
-        private static Highway Mirrored(Highway h) => h == null ? null : new Highway { middle = h.middle.Mirrored(), lanes = h.lanes, gap = h.gap, stays = h.stays };
+        private static Highway Mirrored(Highway h) => h == null ? null : new Highway { middle = h.middle.Mirrored(), lanes = h.lanes, gap = h.gap, ahead = h.ahead, behind = h.behind, stays = h.stays };
 
         public Plan Begin(string type)
         {

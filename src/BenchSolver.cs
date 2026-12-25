@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Colossal.Mathematics;
+using Newtonsoft.Json.Linq;
+using Unity.Mathematics;
+
+namespace CityMcp
+{
+    /// <summary>
+    /// The interchange batch: many questions to solve_interchange in the test city, without AI (BenchCases). Most are only checked by the game as a
+    /// preview; the telling ones are built, looked at and undone. Each result goes into cases.tsv at once, so that a crash or a stop keeps them.
+    /// </summary>
+    internal sealed partial class BenchTasks
+    {
+        private const string kLines = "No type fits";
+        private float2? m_Field;
+
+        private sealed class Tally { public int n, good, none; public readonly Dictionary<string, List<string>> refused = new Dictionary<string, List<string>>(); }
+        private readonly Dictionary<string, Tally> m_Tally = new Dictionary<string, Tally>();
+
+        public async Task Interchanges()
+        {
+            var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
+            File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
+            await Part("Interchanges, joints", default, c => Cases(c, all, 0, first), null, Field);
+            await Part("Interchange on a highway", default, c => There(c, false), null, Field);
+            await Part("Interchange on a curved highway", default, c => There(c, true), null, Field);
+            await Part("Interchange that meets a highway", default, Stump, null, Field);
+            await Part("Interchanges, types and sizes", default, c => Cases(c, all, first, all.Count), null, Field);
+        }
+
+        /// <summary>One large, empty and level place for all of it: what is built there is undone. When something is left there, another one.</summary>
+        private async Task<float2?> Field()
+        {
+            if (m_Field != null && await Main(() => Range(Around(m_Field.Value, 900f, 900f))) < float.MaxValue) return m_Field;
+            foreach (float half in new[] { 1100f, 900f, 700f })
+                try
+                {
+                    var c = await Site(new float2(half));
+                    m_Report.setup["Ground of the batch"] = FormattableString.Invariant($"{c.x:0},{c.y:0}, {await Main(() => Range(Around(c, half, half))):0} m between its lowest and highest place, {half * 2:0} m wide");
+                    return m_Field = c;
+                }
+                catch (ToolError) { }
+            return null;
+        }
+
+        private async Task Look(float2 at, float zoom) => await Main<object>(() =>
+        {
+            var cam = City.Sys<Game.Rendering.CameraUpdateSystem>().gamePlayController;
+            if (cam != null) { cam.pivot = new UnityEngine.Vector3(at.x, City.Ground(at), at.y); cam.angle = new float2(20f, 50f); cam.zoom = zoom; }
+            return null;
+        });
+
+        private async Task Cases(float2 c, List<BenchCase> all, int from, int to)
+        {
+            await Look(c, 1100f);
+            for (int i = from; i < to; i++)
+            {
+                var k = all[i]; Bench.Status(FormattableString.Invariant($"Interchange {i + 1} of {all.Count}: {k.name}"));
+                var set = new JObject { ["tries"] = k.Tries }; foreach (var s in k.settings) set[s.Key] = s.Value;
+                var a = new JObject { ["junction"] = k.junction, ["type"] = k.type, ["at"] = At(c), ["heading_deg"] = 0, ["second_heading_deg"] = k.Second, ["prefab"] = FormattableString.Invariant($"Highway Oneway - {k.lanes} lanes"), ["settings"] = set };
+                if (k.bend != 0) a["bend_radius"] = k.bend; if (k.secondBend != 0) a["second_bend_radius"] = k.secondBend; if (k.gap > 0) a["carriageway_gap"] = k.gap;
+                if (k.legs.Count > 0) a["legs"] = new JArray(k.legs.Select(l => (object)new JObject { ["heading_deg"] = l.heading, ["gap"] = l.gap }).ToArray());
+                try
+                {
+                    var dry = await Call("solve_interchange", With(a, "dry_run", true));
+                    Note(k.group, k.name, dry, k.edge);
+                    if (k.build && dry.ok && !await Build(c, FormattableString.Invariant($"solver.{i}"), k.name, a, dry, k.junction == "highway_ends" ? 3 : 4))
+                    {
+                        var next = await Field(); if (next == null) return;
+                        if (!next.Value.Equals(c)) { c = next.Value; await Look(c, 1100f); }
+                    }
+                }
+                // One that goes wrong does not end the batch.
+                catch (Exception e) when (!m_Stop.IsCancellationRequested && Bench.TestCity && !(e is ToolError t && t.halt)) { Note(k.group, k.name, new Said { text = "it broke off: " + e.Message }, false); }
+            }
+        }
+
+        /// <summary>Writes one result down, and counts it for its group.</summary>
+        private void Note(string group, string name, Said said, bool edge)
+        {
+            // What the game refused before the answer that it took counts too: the solver's first choice should be right.
+            var before = said.ok ? (said.data["refused"] as JArray ?? new JArray()).Select(x => (string)x).ToList() : new List<string>();
+            string text = said.ok ? string.Join("; ", before) : said.text ?? "", result = said.Ok ? before.Count > 0 ? "taken at a later try" : "taken" : text.Contains(kLines) ? "no lines fit" : "refused";
+            try
+            {
+                Func<string, string> clean = s => Fmt.Cut((s ?? "").Replace('\t', ' ').Replace('\n', ' '), 900);
+                string size = said.ok && said.data["size_m"] is JArray m && m.Count == 2 ? m[0] + "x" + m[1] : "";
+                File.AppendAllText(Path.Combine(m_Dir, "cases.tsv"), string.Join("\t", group, clean(name), result, FormattableString.Invariant($"{said.ms / 1000.0:0.0}"), said.ok ? (string)said.data["type"] : "", size, clean(text)) + "\n");
+            }
+            catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
+            if (!m_Tally.TryGetValue(group, out var g)) m_Tally[group] = g = new Tally();
+            g.n++; if (said.Ok) g.good++; else if (result == "no lines fit" && edge) g.none++;
+            else { string why = Fmt.Cut(System.Text.RegularExpressions.Regex.Replace(text, @"-?\d+(\.\d+)?", "#"), 160); if (!g.refused.TryGetValue(why, out var l)) g.refused[why] = l = new List<string>(); l.Add(name); }
+            int bad = g.n - g.good - g.none;
+            m_Report.Add("solver.group." + group, group + ": the game takes every interchange", bad == 0, FormattableString.Invariant($"{g.good} of {g.n} taken") + (g.none > 0 ? FormattableString.Invariant($", {g.none} at the end of a range where no lines fit") : "")
+                + (bad == 0 ? "" : ". Not: " + string.Join("; ", g.refused.OrderByDescending(x => x.Value.Count).Take(4).Select(x => FormattableString.Invariant($"{x.Value.Count} x {x.Key} ({string.Join(" / ", x.Value.Take(3))})")))), g.good, "taken");
+        }
+
+        /// <summary>Builds one, looks at its roads, pillars and ways, and takes it away again. False when something is left.</summary>
+        private async Task<bool> Build(float2 c, string id, string name, JObject args, Said dry, int ends)
+        {
+            string what = "Built: " + name; var box = Around(c, 1500f, 1500f);
+            var before = await Roads(box, null); var old = new HashSet<string>(before.Select(s => s.id));
+            var made = await Paid(id, what, "solve_interchange", args, dry.Number("cost"));
+            if (!made.ok) { Note("Built", name, made, false); return true; }
+            var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
+            m_Report.Add(id + ".heights", what + " stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5 && made.data["nodes_missing"] == null, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m, nodes missing: {made.data["nodes_missing"] ?? 0}"));
+            var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > 1; }).ToList());
+            var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
+            if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
+            if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, 8f);
+            if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, now, ends);
+            await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
+            var undone = await Call("undo_last", new JObject());
+            await Settle();
+            var after = await Roads(box, null); bool clean = undone.Ok && math.abs(Length(after) - Length(before)) < 5f;
+            m_Report.Add(id + ".undo", what + ": undo puts everything back", clean, undone.Ok ? FormattableString.Invariant($"{Length(before):0} m of road before, {Length(after):0} m after") : undone.Told);
+            Note("Built", name, clean ? made : new Said { text = "undo left something: " + undone.Told, ms = made.ms }, false);
+            return clean;
+        }
+
+        /// <summary>A trumpet in the middle of a highway that is there, and a cloverstack across it as a preview.</summary>
+        private async Task There(float2 c, bool curved)
+        {
+            string on = curved ? "on a curved highway that is there" : "on a highway that is there";
+            var main = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = curved ? Points(c, -850, -150, 0, 150, 850, -150) : Points(c, -850, 0, 850, 0) });
+            if (!main.Ok) { m_Report.Skip("solver.there." + curved, "A trumpet " + on, "the highway for it was not built: " + main.Told); return; }
+            await Settle();
+            var middle = c + new float2(0f, curved ? 100f : 0f);
+            string id = (await Roads(Around(c, 300f, 300f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, middle)).Select(s => s.id).FirstOrDefault();
+            if (id != null)
+            {
+                await Look(c, 1100f);
+                var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["highway"] = id, ["second_heading_deg"] = 180, ["replace_highway"] = true, ["prefab"] = kHighway };
+                var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Existing highway", "Trumpet " + on, dry, false);
+                bool clean = !dry.ok || await Build(c, "solver.there." + curved, "Trumpet " + on, a, dry, 3);
+                if (clean)
+                {
+                    var b = new JObject { ["junction"] = "highway_crosses", ["type"] = "Cloverstack", ["highway"] = (await Roads(Around(c, 300f, 300f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, middle)).Select(s => s.id).FirstOrDefault(), ["second_heading_deg"] = 170, ["prefab"] = kHighway, ["dry_run"] = true };
+                    Note("Existing highway", "Cloverstack " + on, await Call("solve_interchange", b), false);
+                }
+            }
+            await Call("undo_last", new JObject()); await Settle();
+        }
+
+        /// <summary>A leg that has to end as wide as a highway that waits for it, whose two directions are further apart than usual.</summary>
+        private async Task Stump(float2 c)
+        {
+            var stump = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, 0, -860, 0, -1000), ["gap"] = 44 });
+            if (!stump.Ok) { m_Report.Skip("solver.stump", "A leg that meets a highway", "the highway for it was not built: " + stump.Told); return; }
+            await Settle();
+            var near = c + new float2(0f, -860f); string id = (await Roads(Around(c + new float2(0f, -930f), 90f, 120f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, near)).Select(s => s.id).FirstOrDefault();
+            if (id != null)
+            {
+                var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["at"] = At(c), ["heading_deg"] = 90, ["second_heading_deg"] = 180, ["prefab"] = kHighway, ["legs"] = new JArray { new JObject { ["highway"] = id } } };
+                var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Gap of each leg", "Trumpet whose leg meets a wider highway", dry, false);
+                if (dry.ok) await Build(c, "solver.stump", "Trumpet whose leg meets a wider highway", a, dry, 3);
+            }
+            await Call("undo_last", new JObject()); await Settle();
+        }
+    }
+}

@@ -39,6 +39,8 @@ namespace CityMcp
             public bool left;
             public RoadKind highway, second, ramp, road, ring;
             public int most;
+            /// <summary>Highways that legs should meet: the direction from the crossing and how far away they begin, as the solver sees it.</summary>
+            public readonly List<(V way, double far, string id)> stumps = new List<(V, double, string)>();
             /// <summary>The carriageways that are there.</summary>
             public readonly List<Old> old = new List<Old>();
         }
@@ -151,8 +153,8 @@ namespace CityMcp
             limits.clear = math.clamp(math.ceil(math.max(ask.highway.above, ask.second.above) - ask.ramp.below + 0.5f), 10f, 14f);
 
             // The two roads, first as they lie in the world.
-            float gap = Fmt.In(a, "carriageway_gap", 8f, 80f, 24f); var skip = new HashSet<Entity>();
-            if (one != null && two != null) ask.origin = Cross(one, two);
+            var skip = new HashSet<Entity>(); if (one != null && two != null) ask.origin = Cross(one, two);
+            float gap = Fmt.In(a, "carriageway_gap", 8f, 80f, one != null ? math.clamp(one.Gap, 8f, 80f) : 24f);
             site.a = one != null ? Existing(ask, one, "A", skip) : New(a, "A", "heading_deg", "bend_radius", ask, ask.highway, math.max(gap, ask.highway.width), false);
             if (two != null) site.b = Existing(ask, two, "B", skip);
             else
@@ -161,6 +163,8 @@ namespace CityMcp
                 var b = New(a, "B", "second_heading_deg", "second_bend_radius", ask, ask.second, math.max(gap, ask.second.width), ask.joins == "end");
                 if (ask.joins == "road") { b.middle.name = "road"; b.middle.kind = RampSolver.Kind.Road; site.road = b.middle; } else site.b = b;
             }
+            site.ends = ask.joins == "end";
+            Legs(a, ask, skip);
             if (a["settings"] is JObject set)
                 foreach (var p in set.Properties())
                 {
@@ -184,8 +188,47 @@ namespace CityMcp
             }
             if (Fmt.B(a, "inside_selection")) { site.inside = Selection.Need().points.Select(p => Local(ask, p)).ToArray(); site.mustStayInside = true; }
             // So far as in the world; the solver knows only traffic on the right.
-            if (ask.left) { ask.site = site.Mirrored(); foreach (var o in ask.old) o.line = o.line.Mirrored(); }
+            if (ask.left) { for (int i = 0; i < ask.stumps.Count; i++) { var s = ask.stumps[i]; s.way = new V(-s.way.x, s.way.z); ask.stumps[i] = s; } ask.site = site.Mirrored(); foreach (var o in ask.old) o.line = o.line.Mirrored(); }
             return ask;
+        }
+
+        /// <summary>The gap between the two directions where each leg ends: as given, or as wide as at the highway that the leg should meet.</summary>
+        private static void Legs(JObject a, Ask ask, HashSet<Entity> skip)
+        {
+            if (!(a["legs"] is JArray legs)) return;
+            var wide = new Dictionary<RampSolver.Highway, List<double>>();
+            foreach (var x in legs)
+            {
+                var leg = x as JObject ?? throw new ToolError("legs: each is {heading_deg, gap} or {highway}.");
+                string id = Fmt.S(leg, "highway"); double heading, gap;
+                if (id != null)
+                {
+                    var m = Mainline.Find(id, 0.5f); if (m.twin == null) throw new ToolError($"{id}: the highway of a leg needs two one-way carriageways.");
+                    // The end of it that is nearer to the crossing.
+                    var c = EM.GetComponentData<Curve>(m.mine.edge).m_Bezier; m = Mainline.Find(id, math.distance(c.a.xz, ask.origin) < math.distance(c.d.xz, ask.origin) ? 0f : 1f);
+                    var v = Local(ask, m.centre); heading = Math.Atan2(v.z, v.x); gap = m.Gap; ask.stumps.Add((V.Along(heading), v.Length, id));
+                    foreach (var w in m.Ways) { var old = new Old(); Line(m, w, m.dir, old); foreach (var e in old.edges) skip.Add(e); foreach (var n in old.nodes) foreach (var e in Courses.Ends(n)) skip.Add(e); }
+                }
+                else { if (leg["heading_deg"] == null || leg["gap"] == null) throw new ToolError("legs: give highway, or heading_deg and gap."); heading = (90 - Fmt.Deg(leg, "heading_deg", 0f)) * Math.PI / 180; gap = Fmt.F(leg, "gap", 24f); }
+                float least = math.max(ask.highway.width, ask.second.width);
+                if (gap < least - 0.5 || gap > 100) throw new ToolError($"legs: the gap is {gap:0.#} m; it can be {least:0} to 100 m.");
+                var h = ask.site.Leg(heading, gap) ?? throw new ToolError($"legs: no highway leg of this interchange lies towards {(450 - heading * 180 / Math.PI) % 360:0} degrees.");
+                if (h.stays) throw new ToolError("legs: a highway that is there keeps its own gap; give legs only for new highways.");
+                if (!wide.TryGetValue(h, out var l)) wide[h] = l = new List<double>(); l.Add(gap);
+            }
+            // In the middle something between them, when nobody said what.
+            if (a["carriageway_gap"] == null) foreach (var w in wide) w.Key.gap = math.clamp(w.Value.Average(), math.max(ask.highway.width, ask.second.width), 40);
+        }
+
+        /// <summary>Why a leg does not end before the highway that it should meet, or null.</summary>
+        private static string Short(Ask ask, Plan plan)
+        {
+            foreach (var s in ask.stumps)
+            {
+                double far = plan.tracks.Where(t => t.kind == RampSolver.Kind.Main).SelectMany(t => new[] { t.p[0], t.p[t.Count - 1] }).Where(p => p.Length > 1 && p.Dot(s.way) / p.Length > 0.8).Select(p => p.Dot(s.way)).DefaultIfEmpty(0).Max();
+                if (far > s.far - 20) return $"its leg is {far:0} m long, and the highway {s.id} that it should meet begins {s.far:0} m from the crossing";
+            }
+            return null;
         }
 
         private static V Local(Ask ask, float2 p) => new V(p.x - ask.origin.x, p.y - ask.origin.y);
@@ -259,7 +302,12 @@ namespace CityMcp
                 double best = 1e9;
                 foreach (var n in o.nodes) { double x = (t.Nearest(Flat(ask, EM.GetComponentData<Node>(n).m_Position)) - s) * way; if (x >= 0 && x < best) best = x; }
                 return s + way * (best < 1e9 ? best : 0);
+            }, (t, s) =>
+            {
+                if (!own.TryGetValue(t.name, out var o)) return 0;
+                var at = t.At(s, out double h); return (o.line.At(o.line.Nearest(at), out _) - at).Dot(V.Right(h));
             });
+            string near = Short(ask, plan); if (near != null) return near;
             var cut = new Pieces(plan, ask.most); if (ask.left) cut.Mirror();
             var road = new List<Course>(); var used = new Dictionary<Old, List<int>>();
             foreach (var b in cut.bits)
@@ -300,8 +348,8 @@ namespace CityMcp
             if (text == null) return ""; // only with diagnostics on
             try
             {
-                string dir = Path.Combine(Config.Dir, "interchange-cases"); Directory.CreateDirectory(dir);
-                foreach (var f in Directory.GetFiles(dir, "case-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(kCases - 1)) File.Delete(f);
+                string dir = Path.Combine(Config.Dir, Bench.TestCity ? "interchange-cases-test" : "interchange-cases"); Directory.CreateDirectory(dir);
+                foreach (var f in Directory.GetFiles(dir, "case-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(Bench.TestCity ? 400 : kCases - 1)) File.Delete(f);
                 string name = $"case-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.txt";
                 File.WriteAllText(Path.Combine(dir, name), text + string.Concat(what.Split('\n').Select(l => "said " + l + "\n")));
                 return $"Kept as {name} for the mod's author.";

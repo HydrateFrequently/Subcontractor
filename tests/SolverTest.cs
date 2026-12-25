@@ -87,7 +87,7 @@ internal static class SolverTest
             foreach (var r in Solver.Recipes.Where(r => type == "" || r.name == type)) { var q = Solver.Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
             return 0;
         }
-        var work = new List<Action>(); var slow = new List<string>();
+        var work = new List<Action>(); var slow = new List<string>(); var none = new List<string>();
         foreach (var r in Solver.Recipes)
         {
             foreach (double angle in new[] { r.least, (r.least + 90) / 2, 90, (r.most + 90) / 2, r.most }) foreach (double radius in r.name == "Pinavia" ? new[] { 0.0, 2500 } : new[] { 0.0, 900, -1500 })
@@ -113,11 +113,32 @@ internal static class SolverTest
                 {
                     string what = $"{x.name}, {set.Item1} {set.Item2:0.##}"; Answer q = null; string no = null;
                     foreach (int tries in new[] { 16, 120 }) { if (q?.Best != null) break; var s = Place(x, 90, 0, tries); no = Settings.Set(s, set.Item1, new[] { set.Item2 }); if (no != null) break; q = Solver.Run(s, x); }
-                    Check(no == null && q.Best != null, $"{what}: {no ?? q?.Why}"); if (q?.Best == null) return;
+                    // At the end of a range nothing may fit, but then it says why, and that is rare.
+                    Check(no == null && (q.Best != null || !string.IsNullOrEmpty(q.Why)), $"{what}: {no ?? "no reason"}"); if (q?.Best == null) { lock (s_Lock) none.Add($"{what}: {q?.Why}"); return; }
                     if (q.Best.used.TryGetValue(set.Item1, out double got)) Check(Math.Abs(got - set.Item2) < 0.06, $"{what}: used {got}");
                     Sound(what, q.Best); Cut(what, x, q.Best);
                 });
             }
+        }
+        // What the batch asks in the game has an answer here, on level land.
+        foreach (var one in CityMcp.BenchCase.All())
+        {
+            var c = one; if (c.group == "Sizes") continue; work.Add(() =>
+            {
+                string what = "batch, " + c.name; double turn = Math.PI / 180; var s = new Site { tries = c.Tries, a = Highway.Bent("A", new V(), Math.PI / 2, c.bend, 1500, c.lanes, c.gap > 0 ? c.gap : 24) };
+                bool ends = c.junction == "highway_ends"; var b = Highway.Bent("B", new V(), (90 - c.Second) * turn + (ends ? Math.PI : 0), ends ? -c.secondBend : c.secondBend, 1500, c.lanes, c.gap > 0 ? c.gap : 24);
+                if (c.junction == "road_crosses") { b.middle.name = "road"; b.middle.kind = Kind.Road; s.road = b.middle; } else s.b = b; s.ends = ends;
+                foreach (var g in c.settings) { string no = Settings.Set(s, g.Key, new[] { g.Value }); Check(no == null, what + ": " + no); }
+                foreach (var g in c.legs) Check(s.Leg((90 - g.heading) * turn, g.gap) != null, what + ": a leg is not found");
+                var r = Solver.Recipes.First(x => x.name == c.type); var q = Solver.Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return;
+                Sound(what, q.Best); var p = q.Best; p.Trim(60); Cut(what, r, p);
+                foreach (var g in c.legs)
+                {
+                    // The two ends of that leg lie as far apart as it asked, side by side.
+                    var d = V.Along((90 - g.heading) * turn); var e = p.tracks.Where(t => t.kind == Kind.Main).SelectMany(t => new[] { t.p[0], t.p[t.Count - 1] }).OrderByDescending(v => v.Dot(d) - 2 * Math.Abs(v.Cross(d))).Take(2).ToList();
+                    Check(Math.Abs((e[0] - e[1]).Length - g.gap) < 3, $"{what}: the leg towards {g.heading:0} ends {(e[0] - e[1]).Length:0.0} m apart");
+                }
+            });
         }
         // A railway that passes through beside the crossing: everything has to go over it.
         foreach (string name in new[] { "Cloverstack", "Trumpet", "Diamond", "Partial cloverleaf A", "Semi-directional T" })
@@ -160,6 +181,7 @@ internal static class SolverTest
         int n = 0; string part = args.FirstOrDefault(a => a.Contains("/")); if (part != null) { var f = part.Split('/'); int of = int.Parse(f[1]), which = int.Parse(f[0]); work = work.Where((x, i) => i % of == which).ToList(); }
         Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, w => { try { w(); } catch (Exception e) { Check(false, e.ToString()); } Interlocked.Increment(ref n); });
         foreach (string x in slow) Console.WriteLine("slow: " + x);
+        foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;
     }

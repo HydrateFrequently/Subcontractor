@@ -57,7 +57,7 @@ namespace RampSolver
                 for (int i = 0; i < at.Length; i++) if (knobs[i].whole) at[i] = near >= 1 ? knobs[i].from + n % (int)(knobs[i].to - knobs[i].from + 1) : best[i];
                 Func<string, double> Get = name => at[Array.FindIndex(knobs, k => k.name == name)];
                 r.tried++;
-                var b = recipe.build(site, Get); string why = b.why ?? Judge(site, recipe, b.plan, best == null && n % 4 == 0 ? 1 : 0);
+                var b = recipe.build(site, Get); if (b.plan != null) foreach (var h in new[] { site.a, site.b }) if (h != null) b.plan.legs.Add(h); string why = b.why ?? Judge(site, recipe, b.plan, best == null && n % 4 == 0 ? 1 : 0);
                 if (why != null) { string kind = Plain(why); if (!first.TryGetValue(kind, out string f)) first[kind] = f = why; r.refused.TryGetValue(f, out int c); r.refused[f] = c + 1; continue; }
                 for (int i = 0; i < knobs.Length; i++) b.plan.used[knobs[i].name] = Math.Round(at[i], 1);
                 if (b.plan.score < least) { least = b.plan.score; best = at; seen?.Invoke(b.plan); r.plans.Insert(0, b.plan); if (r.plans.Count > 5) r.plans.RemoveAt(5); }
@@ -77,6 +77,8 @@ namespace RampSolver
             if (!recipe.weaves) { string w = Weaves(p); if (w != null) return w; }
             string why = Levels.Solve(p, flips); if (why != null) return why;
             why = Spans(p); if (why != null) return why;
+            // Rounding the heights where roads part can make a slope steeper than it was solved.
+            foreach (var t in p.tracks) if (t.kind != Kind.Fixed && !t.level) for (int i = 1; i < t.Count; i++) if (Math.Abs(t.y[i] - t.y[i - 1]) > (p.Slope(t) + 0.015) * t.step) return FormattableString.Invariant($"too steep: {t.name} climbs {Math.Abs(t.y[i] - t.y[i - 1]) / t.step * 100:0.0}% at {t.p[i]}");
             double outside = 0;
             if (site.inside != null)
                 foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) if (!Inside(site.inside, t.p[i])) outside += t.step;

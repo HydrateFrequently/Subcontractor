@@ -50,7 +50,7 @@ namespace CityMcp
             if (!Mod.Diagnostics) return;
             if (what == "stop") { if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
             bool agent = what == "agent";
-            if (what != "run" && !agent || Running) return;
+            if (what != "run" && what != "solver" && !agent || Running) return;
             var gm = GameManager.instance;
             string no = Chat.Busy ? "the agent is working" : Plans.Open ? "a plan is open; loading the test city would end it. End the plan first" : Work.Any ? "a tool call is still running" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
             if (no == null && agent) no = !Chat.Connected || Direct.By != "" || Agents.Codex ? "the test with an agent needs the Subcontractor app with Claude Code" : Chat.Queued ? "a prompt of yours is still waiting" : null;
@@ -59,7 +59,7 @@ namespace CityMcp
             s_Stop = new CancellationTokenSource();
             Mcp.Reserved = "The standard test is running, so nothing else may change the city now. Nothing was done.";
             var token = s_Stop.Token;
-            using (ExecutionContext.SuppressFlow()) Task.Run(() => Run(token, agent));
+            using (ExecutionContext.SuppressFlow()) Task.Run(() => Run(token, what == "run" ? "tools" : what));
         }
 
         /// <summary>A city is about to be loaded, or the menu. Main thread.</summary>
@@ -86,9 +86,9 @@ namespace CityMcp
             return f();
         });
 
-        private static async Task Run(CancellationToken stop, bool agent)
+        private static async Task Run(CancellationToken stop, string kind)
         {
-            var report = new BenchReport { at = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), kind = agent ? "agent" : "tools" };
+            var report = new BenchReport { at = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), kind = kind };
             string dir = null, said, saved = null;
             try
             {
@@ -111,7 +111,7 @@ namespace CityMcp
                 await City.WarmIndex();
                 await Setup(report, stop);
                 var tasks = new BenchTasks(report, dir, stop);
-                await (agent ? tasks.Agent() : tasks.All());
+                await (kind == "agent" ? tasks.Agent() : kind == "solver" ? tasks.Interchanges() : tasks.All());
                 report.finished = !stop.IsCancellationRequested;
                 if (!report.finished) report.problem = "stopped";
             }

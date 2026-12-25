@@ -48,6 +48,18 @@ namespace RampSolver
         /// <summary>Stretches of highways that are not where the highway would be by itself: they belong to the interchange.</summary>
         public readonly Dictionary<string, double> bent = new Dictionary<string, double>();
 
+        /// <summary>The highways as they were asked for, with the gaps where their legs end.</summary>
+        public readonly List<Highway> legs = new List<Highway>();
+
+        /// <summary>How far to its right a carriageway has to go until its leg ends at a distance along it.</summary>
+        private double Leg(Track t, double s)
+        {
+            var at = t.At(s, out _); Highway best = null; double near = 1e9, station = 0;
+            foreach (var h in legs) { double q = h.middle.Nearest(at), d = (h.middle.At(q, out _) - at).Length; if (d < near) { near = d; best = h; station = q; } }
+            if (best == null) return 0;
+            double gap = station > 0 ? best.ahead : best.behind; return gap > 0 ? (gap - best.gap) / 2 : 0;
+        }
+
         public Plan(Limits l) { limits = l; highest = l.highest; }
 
         public Track Add(Track t, double rank) { tracks.Add(t); ranks[t.name] = (x, i) => rank; return t; }
@@ -169,9 +181,10 @@ namespace RampSolver
 
         /// <summary>
         /// Ends the highways and roads a little after the last thing that needs them: a ramp, an extra lane, or a bridge that has to come down.
-        /// node: where such a road may end, for one that is there already: gets the road, a distance and a direction, and gives the next such distance.
+        /// After that a carriageway eases over to where its leg wants it. node: where such a road may end, for one that is there already: gets the road, a
+        /// distance and a direction, and gives the next such distance. aside: how far to its right the old road lies there.
         /// </summary>
-        public void Trim(double arm, Func<Track, double, int, double> node = null)
+        public void Trim(double arm, Func<Track, double, int, double> node = null, Func<Track, double, double> aside = null)
         {
             var span = new Dictionary<Track, double[]>();
             foreach (var t in tracks.ToList())
@@ -192,10 +205,26 @@ namespace RampSolver
                 var t = x.Key; double lo = x.Value[0], hi = x.Value[1]; bool stays = node != null && t.floor != null;
                 if (t.name.EndsWith("+", StringComparison.Ordinal) || t.name.EndsWith("-", StringComparison.Ordinal))
                     foreach (var o in span) if (!stays && o.Key != t && o.Key.name.Length == t.name.Length && o.Key.name.Substring(0, t.name.Length - 1) == t.name.Substring(0, t.name.Length - 1)) { lo = Math.Min(lo, t.Nearest(o.Key.At(o.Value[1], out _))); hi = Math.Max(hi, t.Nearest(o.Key.At(o.Value[0], out _))); }
-                if (stays) { lo = node(t, lo, -1); hi = node(t, hi, 1); }
-                Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));
+                double from = lo, to = hi, before = 0, after = 0;
+                for (int end = -1; end <= 1; end += 2)
+                {
+                    double s = end < 0 ? lo : hi, was = s; if (end < 0 ? s <= t.first : s >= t.Last) continue; // the highway ends in the interchange
+                    if (stays) s = node(t, s, end);
+                    double off = t.kind != Kind.Main ? 0 : stays ? aside?.Invoke(t, s) ?? 0 : Leg(t, s);
+                    if (Math.Abs(off) > 0.3)
+                    {
+                        s = was + end * Math.Max(60, Math.Sqrt(6 * Math.Abs(off) * limits.legBend));
+                        if (stays) { s = node(t, s, end); off = aside(t, s); }
+                    }
+                    else off = 0;
+                    if (end < 0) { lo = Math.Max(t.first, s); before = off; } else { hi = Math.Min(t.Last, s); after = off; }
+                }
+                var c = Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));
+                if (c != null && (before != 0 || after != 0)) c.Aside(s => s < from ? before * Soft((from - s) / Math.Max(1, from - c.first)) : s > to ? after * Soft((s - to) / Math.Max(1, c.Last - to)) : 0);
             }
         }
+
+        private static double Soft(double f) { f = Math.Max(0, Math.Min(1, f)); return f * f * (3 - 2 * f); }
 
         /// <summary>Takes away the part of a road that nothing uses, for a highway that ends here.</summary>
         public Track Cut(Track t, double from, double to)
@@ -235,6 +264,8 @@ namespace RampSolver
     {
         public double lane = 4, border = 4;
         /// <summary>The joint of a ramp: a short straight at an angle from the node where the highway loses its extra lane.</summary>
+        /// <summary>The bend with which the two directions of a highway go over to another gap at the end of a leg.</summary>
+        public double legBend = 700;
         public double stub = 30, stubAngle = 12 * Math.PI / 180, extra = 140;
         public double rampSlope = 0.06, highwaySlope = 0.04, roadSlope = 0.06;
         public double clear = 10, clearFixed = 10, highest = 40, dig = 0;

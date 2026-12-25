@@ -170,6 +170,13 @@ namespace RampSolver
             return t;
         }
 
+        /// <summary>Moves its places to the right by so many metres at each distance, and keeps the distances.</summary>
+        public void Aside(Func<double, double> right)
+        {
+            p = p.Select((q, i) => q + V.Right(heading[i]) * right(Station(i))).ToArray(); var old = heading; heading = new double[p.Length]; double r = radius; Head(); radius = Math.Min(r, radius);
+            double turn = Math.Round((old[old.Length / 2] - heading[old.Length / 2]) / (2 * Math.PI)) * 2 * Math.PI; for (int i = 0; i < heading.Length; i++) heading[i] += turn;
+        }
+
         /// <summary>Mirrored, and driven the same way.</summary>
         public Track Mirrored()
         {
