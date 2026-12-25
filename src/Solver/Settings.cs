@@ -27,7 +27,7 @@ namespace RampSolver
             R("clearance", 6, 30, 1, l => l.clear, (l, v) => l.clear = v, "from the surface of a road to that of the one above it"),
             R("clearance_existing", 6, 30, 1, l => l.clearFixed, (l, v) => l.clearFixed = v, "the same over railways and roads that pass through"),
             R("max_height", 10, 100, 1, l => l.highest, (l, v) => l.highest = v, "highest road above the ground"),
-            R("max_cutting", 0, 20, 1, l => l.dig, (l, v) => l.dig = v, "how deep ramps may lie below the ground"),
+            R("max_cutting", 0, 11, 1, l => l.dig, (l, v) => l.dig = v, "how deep roads may lie below the ground"),
             R("longest_span", 30, 200, 1, l => l.bridge, (l, v) => l.bridge = v, "longest bridge piece between two pillars"),
             R("pillar_gap", 0, 15, 1, l => l.pillar, (l, v) => l.pillar = v, "from a pillar to the edge of a road below"),
             R("least_loop_radius", 25, 150, 1, l => l.loop, (l, v) => l.loop = v, "tightest bend of a loop"),

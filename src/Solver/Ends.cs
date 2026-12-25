@@ -31,6 +31,7 @@ namespace RampSolver
         {
             var r = new Site { a = Flip(s.a), b = Flip(s.b), limits = s.limits };
             if (s.land != null) { var land = s.land; r.land = q => land(new V(-q.x, q.z)); }
+            if (s.graded != null) { var graded = s.graded; r.graded = q => graded(new V(-q.x, q.z)); }
             foreach (var t in s.through) r.through.Add(t.Flipped(t.name));
             foreach (var g in s.given) r.given[g.Key] = g.Value;
             return r;

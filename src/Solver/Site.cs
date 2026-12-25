@@ -37,6 +37,8 @@ namespace RampSolver
         public double roadWidth = 16;
         public Limits limits = new Limits();
         public Func<V, double> land;
+        /// <summary>The land as roads would like it, or null for as it is. See Grade.</summary>
+        public Func<V, double> graded;
         /// <summary>Railways and roads that pass through without joining. They keep their place and height.</summary>
         public readonly List<Track> through = new List<Track>();
         /// <summary>An outline that ramps should stay inside, and whether they must.</summary>
@@ -49,6 +51,13 @@ namespace RampSolver
 
         /// <summary>From the first highway's direction to the right, to the second one's: 90 crosses it squarely.</summary>
         public double Angle { get { a.middle.At(0, out double x); double y; if (b != null) b.middle.At(0, out y); else road.At(0, out y); return ((x - y) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); } }
+
+        /// <summary>The same place with slopes that are only taken when nothing fits with the usual ones, or null when other slopes were asked for.</summary>
+        public Site Steeper()
+        {
+            var usual = new Limits(); if (limits.rampSlope != usual.rampSlope || limits.highwaySlope != usual.highwaySlope) return null;
+            var r = (Site)MemberwiseClone(); r.limits = limits.Copy(); r.limits.rampSlope = 0.09; r.limits.highwaySlope = 0.06; r.limits.roadSlope = Math.Max(limits.roadSlope, 0.08); r.graded = null; return r;
+        }
 
         /// <summary>The leg that lies in a direction from the crossing ends with another gap. Gives its highway, or null when none goes there.</summary>
         public Highway Leg(double heading, double gap)
@@ -87,7 +96,7 @@ namespace RampSolver
 
         public Plan Begin(string type)
         {
-            var p = new Plan(limits) { type = type, land = land };
+            var p = new Plan(limits) { type = type, land = land, graded = graded };
             foreach (var t in through) { var c = t.Part(t.first, t.Last); c.kind = Kind.Fixed; p.tracks.Add(c); }
             return p;
         }

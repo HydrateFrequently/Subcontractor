@@ -115,6 +115,20 @@ namespace CityMcp
             return now;
         }
 
+        /// <summary>Only for the test city: makes a large piece of empty land level. Gives how much it still goes up and down, by range.</summary>
+        internal static async Task<float> Flatten(float2 c, float r, Func<float> range, System.Threading.CancellationToken stop)
+        {
+            float height = 0f, left = 0f;
+            await Bench.Main<object>(() => { float s = 0f; int n = 0; for (int i = -4; i <= 4; i++) for (int k = -4; k <= 4; k++) { s += City.Ground(c + new float2(i, k) * r / 8f); n++; } height = s / n; return null; }, stop);
+            for (int i = 0; i < 60; i++)
+            {
+                await Bench.Main<object>(() => { Push(TerraformingType.Level, c, r, 100f, new float3(c.x, height, c.y), new float3(c.x, height, c.y)); return null; }, stop);
+                await Task.Delay(100, stop);
+                if (i % 5 == 4) { await Task.Delay(400, stop); left = await Bench.Main(range, stop); if (left < 3f) break; }
+            }
+            return left;
+        }
+
         public static async Task<object> Terraform(JObject a)
         {
             string mode = Fmt.Req(a, "mode");

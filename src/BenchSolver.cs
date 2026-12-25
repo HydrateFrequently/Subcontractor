@@ -17,12 +17,14 @@ namespace CityMcp
     {
         private const string kLines = "No type fits";
         private float2? m_Field;
+        private const float kUneven = 25f;
 
         private sealed class Tally { public int n, good, none; public readonly Dictionary<string, List<string>> refused = new Dictionary<string, List<string>>(); }
         private readonly Dictionary<string, Tally> m_Tally = new Dictionary<string, Tally>();
 
         public async Task Interchanges()
         {
+            await Part("Level ground", default, Level, null, Field);
             var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
             await Part("Interchanges, joints", default, c => Cases(c, all, 0, first), null, Field);
@@ -30,6 +32,21 @@ namespace CityMcp
             await Part("Interchange on a curved highway", default, c => There(c, true), null, Field);
             await Part("Interchange that meets a highway", default, Stump, null, Field);
             await Part("Interchanges, types and sizes", default, c => Cases(c, all, first, all.Count), null, Field);
+            // As the map has it: what the player's own land asks.
+            var hills = BenchCase.Hills();
+            await Part("Interchanges on hills", new float2(700f, 700f), c => Cases(c, hills, 0, hills.Count));
+        }
+
+        /// <summary>The joints and types are tested on level ground, so that a refusal is about them. The test city is thrown away afterwards.</summary>
+        private async Task Level(float2 c)
+        {
+            float before = await Main(() => Range(Around(c, 900f, 900f)));
+            Bench.Status("Levelling the ground for the interchanges"); await Look(c, 1500f);
+            float after = before < 3f ? before : await Land.Flatten(c, 1700f, () => Range(Around(c, 900f, 900f)), m_Stop);
+            bool level = after <= kUneven;
+            string said = FormattableString.Invariant($"at {c.x:0},{c.y:0}, {before:0} m between the lowest and the highest place before, {(after == float.MaxValue ? "water or roads in it" : FormattableString.Invariant($"{after:0.0} m"))} now");
+            m_Report.setup["Ground of the batch"] = said;
+            m_Report.Add("solver.ground", "The ground for the interchanges is level enough", level, said + (level ? "" : ". Refusals below can come from the ground"), after < float.MaxValue ? after : (double?)null, "m");
         }
 
         /// <summary>One large, empty and level place for all of it: what is built there is undone. When something is left there, another one.</summary>
@@ -39,8 +56,7 @@ namespace CityMcp
             foreach (float half in new[] { 1100f, 900f, 700f })
                 try
                 {
-                    var c = await Site(new float2(half));
-                    m_Report.setup["Ground of the batch"] = FormattableString.Invariant($"{c.x:0},{c.y:0}, {await Main(() => Range(Around(c, half, half))):0} m between its lowest and highest place, {half * 2:0} m wide");
+                    var c = await Site(new float2(half, half));
                     return m_Field = c;
                 }
                 catch (ToolError) { }

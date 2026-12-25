@@ -10,6 +10,8 @@ namespace RampSolver
         public readonly List<Plan> plans = new List<Plan>();
         public readonly Dictionary<string, int> refused = new Dictionary<string, int>();
         public int tried;
+        /// <summary>Only found with steeper slopes than usual.</summary>
+        public bool steeper;
         public Plan Best => plans.FirstOrDefault();
         public string Why => refused.Count == 0 ? null : refused.OrderByDescending(r => r.Value).First().Key;
     }
@@ -25,11 +27,18 @@ namespace RampSolver
         /// </summary>
         public static List<KeyValuePair<Recipe, Answer>> Choose(Site site, string joins, string word, Action<Plan> seen = null, Func<bool> stop = null)
         {
+            var usual = Once(site, joins, word, seen, stop); var steep = usual.Count == 0 || usual.Any(f => f.Value.Best != null) || stop != null && stop() ? null : site.Steeper(); if (steep == null) return usual;
+            var other = Once(steep, joins, word, seen, stop); if (other.All(f => f.Value.Best == null)) return usual;
+            foreach (var f in other) f.Value.steeper = true; return other;
+        }
+
+        private static List<KeyValuePair<Recipe, Answer>> Once(Site site, string joins, string word, Action<Plan> seen, Func<bool> stop)
+        {
             var all = Recipes.Where(r => r.joins == joins).ToList(); bool exact = !string.IsNullOrEmpty(word);
             if (exact) { var same = all.Where(r => string.Equals(r.name, word, StringComparison.OrdinalIgnoreCase) || r.name.StartsWith(word + ",", StringComparison.OrdinalIgnoreCase)).ToList(); all = same.Count > 0 ? same : all.Where(r => r.name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0).ToList(); }
             else all = all.Where(r => !r.weaves && r.missing == 0).ToList();
             all.RemoveAll(r => r.drawn);
-            var found = new List<KeyValuePair<Recipe, Answer>>(); double least = 1e9; var gate = new object();
+            Prepare(site); var found = new List<KeyValuePair<Recipe, Answer>>(); double least = 1e9; var gate = new object();
             System.Threading.Tasks.Parallel.ForEach(all, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, r =>
             {
                 var a = Run(site, r, p => { lock (gate) if (p.score < least) { least = p.score; seen?.Invoke(p); } }, stop);
@@ -37,6 +46,8 @@ namespace RampSolver
             });
             return found.OrderBy(f => f.Value.Best == null ? 1e9 : f.Value.Best.score).ThenBy(f => f.Key.name).ToList();
         }
+
+        private static void Prepare(Site site) { if (site.land != null && site.graded == null) site.graded = new Grade(site, 0.6 * Math.Min(site.limits.highwaySlope, site.limits.rampSlope)).At; }
 
         /// <summary>Looks for the best values of one recipe. seen: each better plan as it is found, for a preview.</summary>
         public static Answer Run(Site site, Recipe recipe, Action<Plan> seen = null, Func<bool> stop = null)
@@ -46,6 +57,7 @@ namespace RampSolver
             if (recipe.joins == "end") angle = 360 - angle;
             angle %= 180;
             if (angle < recipe.least - 0.01 || angle > recipe.most + 0.01) { r.refused[FormattableString.Invariant($"{recipe.name} takes angles from {recipe.least:0} to {recipe.most:0} degrees, and this is {angle:0}")] = 1; return r; }
+            Prepare(site);
             var random = new Random(site.seed); double[] best = null; double least = 1e9; var first = new Dictionary<string, string>();
             var knobs = recipe.knobs.Select(k => site.given.TryGetValue(k.name, out var g) ? new Knob(k.name, g[0], g.Length > 1 ? (g[0] + g[1]) / 2 : g[0], g[g.Length - 1], k.about) { whole = k.whole } : k).ToArray();
             for (int n = 0; n < site.tries && !(stop != null && stop()); n++)
@@ -84,7 +96,7 @@ namespace RampSolver
                 foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) if (!Inside(site.inside, t.p[i])) outside += t.step;
             if (site.mustStayInside && outside > 0) return FormattableString.Invariant($"{outside:0} m of ramps lie outside the given area");
             var size = p.Size; double tight = p.Ramps.Min(t => t.radius), high = 0;
-            foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) high += (t.y[i] - p.Ground(t, i)) * t.step;
+            foreach (var t in p.Ramps) for (int i = 0; i < t.Count; i++) high += Math.Abs(t.y[i] - p.Ground(t, i)) * t.step;
             // How much further the ramps turn than from one road to the other: a ramp that swings out and back does not flow.
             double extra = p.Ramps.Sum(t => t.radius < 50 ? 0 : t.turned - Math.Abs(t.heading[t.Count - 1] - t.heading[0]));
             p.score = site.size * (Math.Max(size.x, size.z) / 150 + length / 2500 + outside / 100) + site.flow * (bends * 4e4 + 60 / tight + 0.5 * extra) + site.height * (p.Top / 15 + high / 40000);

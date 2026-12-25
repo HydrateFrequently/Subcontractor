@@ -110,7 +110,7 @@ namespace RampSolver
                 if (t.y == null || t.y.Length != t.Count) t.y = new double[t.Count];
                 for (int i = 0; i < t.Count; i++) t.y[i] = plan.Floor(t, i);
             }
-            string pushed = null; V where = new V();
+            string pushed = null, high = null; double most = 0; V where = new V();
             for (int turn = 0; turn < 500; turn++)
             {
                 double moved = 0;
@@ -144,13 +144,13 @@ namespace RampSolver
                 foreach (var t in plan.tracks) if (t.kind == Kind.Fixed && t.floor != null) { t.floor = null; return $"{t.name} would have to be raised: {pushed} at {where}"; }
                 if (moved < 0.01)
                 {
-                    foreach (var t in plan.tracks) for (int i = 0; i < t.Count; i++) if (t.kind != Kind.Fixed && t.y[i] - plan.Ground(t, i) > plan.highest) return FormattableString.Invariant($"{t.name} is {t.y[i] - plan.Ground(t, i):0} m above the ground at {t.p[i]}, and {plan.highest:0} m is the most");
+                    foreach (var t in plan.tracks) for (int i = 0; i < t.Count; i++) if (t.kind != Kind.Fixed && t.y[i] - plan.Ground(t, i) > plan.highest && plan.Counts(t, i)) return FormattableString.Invariant($"{t.name} is {t.y[i] - plan.Ground(t, i):0} m above the ground at {t.p[i]}, and {plan.highest:0} m is the most");
                     return null;
                 }
-                double most = 0; foreach (var t in plan.tracks) if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) most = Math.Max(most, t.y[i] - plan.Floor(t, i));
-                if (most > plan.highest + 15) break;
+                foreach (var t in plan.tracks) if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) { double d = t.y[i] - plan.Floor(t, i); if (d > most && plan.Counts(t, i)) { most = d; high = $"{t.name} is already {d:0} m above the ground at {t.p[i]}"; } }
+                if (most > plan.highest + 15) break; most = 0;
             }
-            return $"too steep to fit: {pushed} at {where}, and there is no room to climb";
+            return $"too steep to fit: {pushed} at {where}, and there is no room to climb{(high == null ? "" : ": " + high)}";
         }
 
         private static double Lift(Track t, int i, double h)

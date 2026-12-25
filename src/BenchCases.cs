@@ -37,6 +37,9 @@ namespace CityMcp
         private BenchCase Leg_(double heading, double g) { legs.Add(new Leg { heading = heading, gap = g }); name += FormattableString.Invariant($", {g:0} m apart towards {heading:0}"); return this; }
         private BenchCase Built() { build = true; return this; }
 
+        /// <summary>Every type once, for land that is not level.</summary>
+        public static List<BenchCase> Hills() => Solver.Recipes.Where(x => !x.drawn).Select(t => Of("Hills", t)).ToList();
+
         /// <summary>The most telling ones first, for a run that is stopped early.</summary>
         public static List<BenchCase> All()
         {

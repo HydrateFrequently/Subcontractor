@@ -42,6 +42,8 @@ namespace RampSolver
         public Limits limits;
         /// <summary>Height of the land, or null for flat land at 0.</summary>
         public Func<V, double> land;
+        /// <summary>The land as it is shaped for these roads: they lie on it, and only cut so deep into the real one as the limits allow.</summary>
+        public Func<V, double> graded;
         public double highest = 40, score;
         public readonly Dictionary<string, double> used = new Dictionary<string, double>();
 
@@ -71,7 +73,31 @@ namespace RampSolver
         private double[] Land(Track t) { if (!m_Land.TryGetValue(t, out var y) || y.Length != t.Count) m_Land[t] = y = t.p.Select(q => land == null ? 0 : land(q)).ToArray(); return y; }
         private readonly Dictionary<Track, double[]> m_Land = new Dictionary<Track, double[]>();
         public double Ground(Track t, int i) => t.kind == Kind.Fixed ? t.y[i] : Land(t)[i];
-        public double Floor(Track t, int i) => t.floor != null ? t.floor[i] : Land(t)[i] - (t.kind == Kind.Ramp ? limits.dig : 0);
+        public double Floor(Track t, int i) => Floors(t)[i];
+        private readonly Dictionary<Track, double[]> m_Ends = new Dictionary<Track, double[]>();
+        private readonly Dictionary<Track, double[]> m_Floor = new Dictionary<Track, double[]>();
+        /// <summary>The lowest that a road may lie. Far out a new highway is as high as where the interchange ends: that part is cut away later.</summary>
+        private double[] Floors(Track t)
+        {
+            if (t.floor != null) return t.floor;
+            if (m_Floor.TryGetValue(t, out var y) && y.Length == t.Count) return y;
+            var g = Land(t); y = new double[t.Count]; for (int i = 0; i < y.Length; i++) y[i] = graded == null ? g[i] : Math.Max(g[i] - limits.dig, Math.Min(g[i] + kBank, graded(t.p[i])));
+            if (t.kind == Kind.Main || t.kind == Kind.Road && !t.level)
+            {
+                var at = mouths.Where(m => m.host == t || m.ramp == t).Select(m => m.host == t ? m.station : m.leaves ? t.first : t.Last).ToList();
+                if (t.kind == Kind.Main && bent.Count > 0) { double far = bent.Values.Max(); at.Add(-far); at.Add(far); }
+                double legs = kLegs + (this.legs.Any(h => h.ahead > 0 || h.behind > 0) ? 300 : 0);
+                if (at.Count > 0) { int a = t.Index(Math.Min(0, at.Min()) - legs), b = t.Index(Math.Max(0, at.Max()) + legs); m_Ends[t] = new[] { t.Station(a), t.Station(b) }; for (int i = 0; i < a; i++) y[i] = y[a]; for (int i = b + 1; i < y.Length; i++) y[i] = y[b]; }
+            }
+            return m_Floor[t] = y;
+        }
+        private const double kLegs = 500, kDown = 450, kBank = 4; // no bank is higher just to be level
+        /// <summary>Whether this place of a road can be part of what is built, and not of the long rest of a highway.</summary>
+        public bool Counts(Track t, int i)
+        {
+            if (t.kind == Kind.Ramp) return true; double s = t.Station(i);
+            return Math.Abs(s) < 300 || mouths.Any(m => m.host == t && Math.Abs(m.station - s) < limits.extra + 60);
+        }
         /// <summary>From the surface of the lower road to the surface of the upper one.</summary>
         public double Clear(Track low, Track up) => low.kind == Kind.Fixed ? Math.Max(limits.clear, limits.clearFixed) : limits.clear;
         /// <summary>The first of two roads on one surface that the other follows.</summary>
@@ -194,9 +220,10 @@ namespace RampSolver
                 foreach (var m in mouths) if (m.host == t) { need(m.station); if (m.side != Side.On) need(m.station + (m.leaves ? -1 : 1) * limits.extra); }
                 foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
                 foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
-                if (t.kind != Kind.Fixed) for (int i = 0; i < t.Count; i++) if (t.y != null && Math.Abs(t.y[i] - (t.floor != null ? t.floor[i] : Ground(t, i))) > 0.3) need(t.Station(i));
                 if (bent.TryGetValue(t.name, out double far)) { need(-far); need(far); }
                 if (lo > hi) continue;
+                // On until it has come down, or up, to where it would lie by itself.
+                if (t.y != null) { int i = t.Index(lo), k = t.Index(hi); int most = (int)(kDown / t.step), i0 = Math.Max(0, i - most), k0 = Math.Min(t.Count - 1, k + most); while (i > i0 && Math.Abs(t.y[i] - Floor(t, i)) > 0.3) i--; while (k < k0 && Math.Abs(t.y[k] - Floor(t, k)) > 0.3) k++; lo = Math.Min(lo, t.Station(i)); hi = Math.Max(hi, t.Station(k)); }
                 span[t] = new[] { lo - arm, hi + arm };
             }
             foreach (var x in span.ToList())
@@ -205,6 +232,7 @@ namespace RampSolver
                 var t = x.Key; double lo = x.Value[0], hi = x.Value[1]; bool stays = node != null && t.floor != null;
                 if (t.name.EndsWith("+", StringComparison.Ordinal) || t.name.EndsWith("-", StringComparison.Ordinal))
                     foreach (var o in span) if (!stays && o.Key != t && o.Key.name.Length == t.name.Length && o.Key.name.Substring(0, t.name.Length - 1) == t.name.Substring(0, t.name.Length - 1)) { lo = Math.Min(lo, t.Nearest(o.Key.At(o.Value[1], out _))); hi = Math.Max(hi, t.Nearest(o.Key.At(o.Value[0], out _))); }
+                if (m_Ends.TryGetValue(t, out var ends)) { lo = Math.Max(lo, ends[0]); hi = Math.Min(hi, ends[1]); }
                 double from = lo, to = hi, before = 0, after = 0;
                 for (int end = -1; end <= 1; end += 2)
                 {
@@ -241,7 +269,7 @@ namespace RampSolver
         /// <summary>The same interchange in a mirror with all traffic going the other way, which keeps it on the right.</summary>
         public Plan Flipped()
         {
-            var r = new Plan(limits) { type = type, highest = highest, score = score }; if (land != null) r.land = q => land(new V(-q.x, q.z));
+            var r = new Plan(limits) { type = type, highest = highest, score = score }; if (land != null) r.land = q => land(new V(-q.x, q.z)); if (graded != null) r.graded = q => graded(new V(-q.x, q.z));
             var to = new Dictionary<Track, Track>();
             foreach (var t in tracks) { var f = to[t] = t.Flipped(Other(t.name)); r.tracks.Add(f); if (ranks.TryGetValue(t.name, out var k)) { var was = t; r.ranks[f.name] = (x, i) => k(was, was.Count - 1 - i); } }
             foreach (var j in joints) r.joints.Add(new Joint { at = new V(-j.at.x, j.at.z), reach = j.reach, names = j.names.Select(Other).ToArray() });
@@ -254,7 +282,7 @@ namespace RampSolver
         private static string Other(string name) => name;
 
         public IEnumerable<Track> Ramps => tracks.Where(t => t.kind == Kind.Ramp);
-        public double Top => tracks.Where(t => t.kind != Kind.Fixed).Max(t => Enumerable.Range(0, t.Count).Max(i => t.y[i] - Ground(t, i)));
+        public double Top => tracks.Where(t => t.kind != Kind.Fixed).Max(t => Enumerable.Range(0, t.Count).Max(i => Counts(t, i) ? t.y[i] - Ground(t, i) : 0));
         /// <summary>How wide and how deep all ramps together are.</summary>
         public V Size { get { var q = Ramps.SelectMany(t => t.p).ToList(); return new V(q.Max(v => v.x) - q.Min(v => v.x), q.Max(v => v.z) - q.Min(v => v.z)); } }
     }
@@ -262,13 +290,16 @@ namespace RampSolver
     /// <summary>What the game and good taste allow. Everything can be set by whoever asks.</summary>
     public sealed class Limits
     {
+        public Limits Copy() => (Limits)MemberwiseClone();
         public double lane = 4, border = 4;
         /// <summary>The joint of a ramp: a short straight at an angle from the node where the highway loses its extra lane.</summary>
         /// <summary>The bend with which the two directions of a highway go over to another gap at the end of a leg.</summary>
         public double legBend = 700;
         public double stub = 30, stubAngle = 12 * Math.PI / 180, extra = 140;
         public double rampSlope = 0.06, highwaySlope = 0.04, roadSlope = 0.06;
-        public double clear = 10, clearFixed = 10, highest = 40, dig = 0;
+        public double clear = 10, clearFixed = 10, highest = 40;
+        /// <summary>How deep a road may lie below the ground. From about 12 m the game makes a tunnel of it.</summary>
+        public double dig = 9;
         /// <summary>The longest piece of a bridge, and how far beside a road below a pillar has to stand.</summary>
         public double bridge = 80, pillar = 3;
         public double loop = 50, ramp = 65;

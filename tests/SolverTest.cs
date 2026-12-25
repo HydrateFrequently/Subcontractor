@@ -28,6 +28,8 @@ internal static class SolverTest
     /// <summary>The general settings that change the shape, from the least to the most that is of use.</summary>
     private static readonly string[] s_Limits = { "joint_length 15 60", "joint_angle 6 20", "extra_lane 60 200", "ramp_slope 5 10", "highway_slope 3 6", "clearance 8 14", "longest_span 60 150", "pillar_gap 1 6", "least_loop_radius 40 65", "least_ramp_radius 50 100", "compact 0 5", "flow 0 5", "low 0 5" };
 
+    private const string s_Real = "440 442 442 443 443 443 443 443 442 443 442/438 438 441 442 443 443 443 443 443 443 441/440 440 438 442 442 443 443 443 443 443 438/448 447 442 442 442 443 443 443 443 443 440/467 464 458 448 441 442 442 442 442 442 441/497 493 489 465 445 442 442 442 442 442 441/516 517 506 479 455 444 441 442 441 442 442/523 525 517 494 474 453 446 442 441 442 442/519 530 524 518 486 463 456 454 452 445 444/528 528 531 531 501 480 469 474 469 460 462/527 535 542 557 528 499 498 514 507 494 489";
+
     private static void Sound(string what, Plan p)
     {
         var l = p.limits;
@@ -87,7 +89,7 @@ internal static class SolverTest
             foreach (var r in Solver.Recipes.Where(r => type == "" || r.name == type)) { var q = Solver.Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
             return 0;
         }
-        var work = new List<Action>(); var slow = new List<string>(); var none = new List<string>();
+        var work = new List<Action>(); var slow = new List<string>(); var none = new List<string>(); var hills = new List<string>();
         foreach (var r in Solver.Recipes)
         {
             foreach (double angle in new[] { r.least, (r.least + 90) / 2, 90, (r.most + 90) / 2, r.most }) foreach (double radius in r.name == "Pinavia" ? new[] { 0.0, 2500 } : new[] { 0.0, 900, -1500 })
@@ -140,6 +142,30 @@ internal static class SolverTest
                 }
             });
         }
+        int hilly = work.Count;
+        // The place of the first run in the game (2026-12-25), where a hill begins at the crossing and nearly nothing fitted.
+        var real = s_Real.Split('/').Reverse().Select(l => l.Split(' ').Select(double.Parse).ToArray()).ToArray(); // from the south
+        Func<V, double> place = v => { double x = Math.Max(0, Math.Min(9.999, v.x / 200 + 5)), z = Math.Max(0, Math.Min(9.999, v.z / 200 + 5)); int i = (int)x, k = (int)z; x -= i; z -= k; return (real[k][i] * (1 - x) + real[k][i + 1] * x) * (1 - z) + (real[k + 1][i] * (1 - x) + real[k + 1][i + 1] * x) * z; };
+        foreach (var x in Solver.Recipes.Where(x => !x.drawn))
+        {
+            var r = x; work.Add(() => { string what = r.name + " at the place of the first run"; var s = Place(r, 90, 0, 120); s.land = place; var q = Solver.Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return; Sound(what, q.Best); q.Best.Trim(60); Cut(what, r, q.Best); });
+        }
+        // Hilly land: hills of so many metres from top to valley, the slopes far steeper than any road.
+        foreach (var x in Solver.Recipes.Where(x => !x.drawn)) foreach (double high in new[] { 30.0, 70, 130 }) foreach (int at in new[] { 1, 2, 3 })
+        {
+            var r = x; double h = high / 4; int kind = at; work.Add(() =>
+            {
+                string what = $"{r.name}, hills of {h * 4:0} m, {kind}"; var s = Place(r, 90, 0, 60); s.land = v => h * (Math.Sin(v.x / 210 + kind * 1.7) * Math.Cos(v.z / 260 + kind) + Math.Sin((v.x + v.z) / 330 + kind * 2.3));
+                var q = Solver.Run(s, r); if (q.Best == null) { lock (s_Lock) hills.Add($"{what}: {q.Why}"); return; }
+                Sound(what, q.Best); var p = q.Best; p.Trim(60); Cut(what, r, p);
+                double deep = p.tracks.Max(t => Enumerable.Range(0, t.Count).Max(i => p.Ground(t, i) - t.y[i])); Check(deep < 11.9, $"{what}: {deep:0.0} m below the ground");
+            });
+        }
+        // A steep hill far out, past the end of what is built, asks nothing of the interchange.
+        foreach (string name in new[] { "Diamond", "Cloverstack", "Trumpet" })
+        {
+            var r = Solver.Recipes.First(x => x.name == name); work.Add(() => { var s = Place(r, 90, 0, 40); s.land = v => Math.Max(0, v.Length - 1000) * 0.2; var q = Solver.Run(s, r); Check(q.Best != null, $"{name}, a hill 1000 m away: {q.Why}"); if (q.Best != null) Check(q.Best.Top < 32, $"{name}, a hill 1000 m away: {q.Best.Top:0} m high"); });
+        }
         // A railway that passes through beside the crossing: everything has to go over it.
         foreach (string name in new[] { "Cloverstack", "Trumpet", "Diamond", "Partial cloverleaf A", "Semi-directional T" })
         {
@@ -178,9 +204,11 @@ internal static class SolverTest
         });
         // What cannot be built says why.
         work.Add(() => { var r = Solver.Recipes.First(x => x.name == "Cloverleaf"); var s = Place(r, 90, 0, 12); s.inside = new[] { new V(-100, -100), new V(100, -100), new V(100, 100), new V(-100, 100) }; s.mustStayInside = true; var q = Solver.Run(s, r); Check(q.Best == null && q.Why.Contains("outside"), "too little land: " + q.Why); });
+        if (args.Contains("hills")) work = work.Skip(hilly).ToList(); if (args.Contains("place")) work = work.Skip(hilly).Take(Solver.Recipes.Count(x => !x.drawn)).ToList();
         int n = 0; string part = args.FirstOrDefault(a => a.Contains("/")); if (part != null) { var f = part.Split('/'); int of = int.Parse(f[1]), which = int.Parse(f[0]); work = work.Where((x, i) => i % of == which).ToList(); }
         Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, w => { try { w(); } catch (Exception e) { Check(false, e.ToString()); } Interlocked.Increment(ref n); });
         foreach (string x in slow) Console.WriteLine("slow: " + x);
+        foreach (string x in hills) Console.WriteLine("hills, nothing fits: " + x);
         foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;

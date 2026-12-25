@@ -58,7 +58,7 @@ namespace CityMcp
             if (!dry) await Saves.BeforeWrite();
             var watch = Stopwatch.StartNew(); var token = Work.Token;
             Work.Progress("Working out the interchange");
-            List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Mod.Diagnostics ? Case.Write(ask.site, ask.type ?? "") : null;
+            List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Mod.Diagnostics ? Case.Write(ask.site, ask.type ?? "", kCell, kReach) : null;
             try
             {
                 found = await Task.Run(() => Solver.Choose(ask.site, ask.joins, ask.type, p => SolvePreviewSystem.Show(p, ask.origin, ask.left, 60f), () => token.IsCancellationRequested || watch.Elapsed.TotalSeconds > kSeconds));
@@ -94,7 +94,7 @@ namespace CityMcp
                 return new
                 {
                     ok = true, dry_run = dry ? true : (bool?)null, type = recipe.name, recipe.about, size_m = new[] { Math.Round(plan.Size.x), Math.Round(plan.Size.z) }, b.cost, highest_road_m = Math.Round(plan.Top), tightest_ramp_m = Math.Round(plan.Ramps.Min(t => t.radius)),
-                    settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
+                    settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = found.Any(f => f.Key == recipe && f.Value.steeper) ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
                     others = found.Where(f => f.Key != recipe && f.Value.Best != null).Take(4).Select(f => new { type = f.Key.name, size_m = Math.Round(Math.Max(f.Value.Best.Size.x, f.Value.Best.Size.z)), highest_road_m = Math.Round(f.Value.Best.Top) }).ToArray(),
                     ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
                     note = dry ? "Nothing was built. The player sees the plan in blue for a minute. Change it with type and settings; list_settings names them." + (older > 0 ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
