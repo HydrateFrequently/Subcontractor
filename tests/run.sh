@@ -35,7 +35,7 @@ build -out:heirs.exe "$t/HeirsTest.cs" "$s/Heirs.cs" &
 build -out:geo.exe "$t/GeoTest.cs" "$s/Geo.cs" &
 # A stand-in for the Instachange mod, which is only looked up by its name.
 for v in good old; do mkdir -p $v; build -t:library -out:$v/Instachange.dll $([ $v = old ] && echo -d:OLD) "$t/InstachangeStandIn.cs"; done
-build -out:instachange.exe -r:Newtonsoft.Json.dll "$t/InstachangeTest.cs" mod.cs "$s"/{Instachange,Work,BenchCases}.cs &
+build -out:instachange.exe -r:Newtonsoft.Json.dll -r:/usr/lib/mono/4.8-api/Facades/netstandard.dll "$t/InstachangeTest.cs" mod.cs "$s"/{Instachange,Work,BenchCases}.cs &
 build -out:modshape.exe "$t/ModShapeTest.cs" "$s/ModShape.cs" &
 wait; rm -f netstandard.dll
 bad=0; for x in shape split gaps dubins layout routesearch profile fit land gamerules netplan survey trees partway made blueprint canvas ways bench fmt geo heirs instachange; do echo "== $x"; mono $x.exe || bad=1; done
