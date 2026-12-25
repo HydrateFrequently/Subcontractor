@@ -11,16 +11,16 @@ namespace CityMcp
     /// </summary>
     public static class Split
     {
-        // The numbers to tune after the game test (owner: "a suitable number and size of sub areas").
+        // The numbers to tune after the game test (owner: "a suitable number and size of sub areas", and after a city with four helpers "the sub areas need to be able to be larger").
         /// <summary>The side of a normal part, in metres.</summary>
-        public const float PartSize = 300f;
+        public const float PartSize = 400f;
         /// <summary>Parts grow up to this side when there would be too many of them.</summary>
-        public const float MaxPartSize = 400f;
+        public const float MaxPartSize = 800f;
         /// <summary>An area whose long side is shorter than this stays one area.</summary>
-        public const float NoSplitBelow = 450f;
+        public const float NoSplitBelow = 600f;
         public const int MaxParts = 12;
         /// <summary>The largest area the agent may draw itself in a plan (PlanGame's limit), for the notice.</summary>
-        public const float AgentArea = 800f;
+        public const float AgentArea = 1200f;
         /// <summary>A part smaller than this share of a normal part is merged into a neighbour.</summary>
         public const float SliverShare = 1f / 3f;
 

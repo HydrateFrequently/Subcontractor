@@ -29,7 +29,7 @@ namespace CityMcp
         /// junction, road or road end (the game test had neighbours' streets 17 to 44 m past the border). Margin: how far a helper sees past its area.
         /// </summary>
         public const float Edge = 8f, Join = 50f, Margin = 50f;
-        private const float kMinAcross = 60f, kMaxAcross = 800f, kSpare = 40f; // an outline a few metres over the limit is taken: 805 m was refused in the island run, and the whole plan written again
+        private const float kMinAcross = 60f, kMaxAcross = Split.AgentArea, kSpare = 40f; // an outline a few metres over the limit is taken: 805 m was refused in the island run, and the whole plan written again
         private static int s_Loads;
 
         public static void Init()
@@ -126,7 +126,7 @@ namespace CityMcp
                 var p = all[i];
                 Shape.Bounds(p, out var lo, out var hi);
                 float across = math.cmax(hi - lo);
-                if (across < kMinAcross) return $"Area {i + 1} is only {across:0} m across; join it to a neighbour (areas are about 200 to 400 m across).";
+                if (across < kMinAcross) return $"Area {i + 1} is only {across:0} m across; join it to a neighbour (areas are about 300 to 800 m across).";
                 if (across > kMaxAcross + kSpare) return $"Area {i + 1} is {across:0} m across; split it (at most {kMaxAcross:0} m).";
                 if (Shape.Triangles(p) == null) return $"The outline of area {i + 1} crosses itself.";
                 if (sel != null) foreach (var q in p) if (!Shape.Within(sel, q, 1f)) return $"Area {i + 1} reaches outside the player's selected area at {q.x:0},{q.y:0}, and Stay inside is on.";

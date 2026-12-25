@@ -550,6 +550,8 @@ namespace CityMcp
                 float k = math.degrees(math.acos(math.clamp(-math.dot(math.normalizesafe(two[0].away), math.normalizesafe(two[1].away)), -1f, 1f)));
                 // Where a third road ends too it is a joint, and one of the two may be the branch: it turns by the angle of the joint (15 degrees).
                 if (k <= 16f && all != null && all.Count(x => x.from == n.Key || x.to == n.Key) > 2) continue;
+                // Four and more are a crossing with turns, such as the middle of a single point interchange.
+                if (all != null && all.Count(x => x.from == n.Key || x.to == n.Key) > 3) continue;
                 if (k > worst) { worst = k; at = two[0].p; }
             }
             return worst;

@@ -282,7 +282,7 @@ namespace CityMcp
             if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main, tight: what.Contains("Pinavia") ? 80f : (float?)null, all: now);
             // The left turns of a single point interchange end at traffic lights and may be as tight as a street corner (turn_radius from 28 m, slip_radius from 25 m).
             bool spui = what.Contains("SPUI"); if (spui) m_Report.Add(id + ".lights", what + ": its middle has traffic lights", (string)made.data["traffic_lights"] == "set", (string)made.data["traffic_lights"] ?? "nothing said about them");
-            if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, spui ? 23f : 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
+            if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, spui ? 23f : 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f, all: now);
             await Circles(id, what, now);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, await Main(() => Connected(now, before)), ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
