@@ -3,7 +3,7 @@
 Use this when the player leaves the choice open. Where it differs from the city planning guide, this file counts.
 
 New highways with junctions go through build_network in one call, which also chooses the interchanges. On a highway that stands already, use place_interchange and let it choose the type. Name a type only when the player asks for one. The tables are for deciding what should meet where, and for interchanges that you build by hand.
-solve_interchange makes one to measure of any type (cloverstack, stack, turbine, Pinavia, trumpet, T, Y, partial cloverleaf and more), also slanted and on bends: use it when nothing ready-made fits, or the player asks for a certain type, size or look.
+solve_interchange makes one to measure of any type, also slanted and on bends: use it when nothing ready-made fits, or the player asks for a certain type, size or look.
 
 ## Rules
 - Avoid weaving. It happens when traffic joining a road and traffic leaving it must cross lanes over a short stretch, usually an on-ramp followed closely by an off-ramp. Prefer types without it.

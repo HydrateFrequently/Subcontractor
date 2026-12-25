@@ -718,7 +718,7 @@ namespace CityMcp
                     int free = 0; string first = null;
                     foreach (var o in n.options) { string no = Blocked(net, n, o); if (no == null) { free++; break; } else if (first == null) first = no; }
                     if (free > 0) continue;
-                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}"; none = n; break;
+                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}; solve_interchange may make one to measure"; none = n; break;
                 }
                 if (none == null) break;
                 if (!none.existing && !none.accepted) { string _; var far = Lay(net, none, s_Far, out _).FirstOrDefault(o => Blocked(net, none, o) == null); if (far != null) none.offer = FormattableString.Invariant($"{far.design.name} {far.moved:0} m from there, at {far.at.x:0},{far.at.y:0}"); }

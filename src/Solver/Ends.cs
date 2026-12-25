@@ -39,7 +39,7 @@ namespace RampSolver
         private static Highway Flip(Highway h) { var m = h.middle.Flipped(h.middle.name); return new Highway { middle = Turned(m), lanes = h.lanes, gap = h.gap, stays = h.stays }; }
         internal static Highway Turned(Highway h) => new Highway { middle = Turned(h.middle), lanes = h.lanes, gap = h.gap, stays = h.stays };
         /// <summary>The same line driven the other way.</summary>
-        internal static Track Turned(Track t) { var r = t.Beside(t.name, 0, true); r.radius = t.radius; if (t.floor != null) r.floor = t.floor.Reverse().ToArray(); return r; }
+        internal static Track Turned(Track t) { var r = t.Beside(t.name, 0, true); r.radius = t.radius; if (t.floor != null) r.floor = Enumerable.Reverse(t.floor).ToArray(); return r; }
 
         /// <summary>The four one-way roads, and how far the stem turns to the left of A+ (between 0 and half a turn).</summary>
         private static Plan Begin(Site site, string type, double spread, out Track near, out Track far, out Track way, out Track back, out double angle)

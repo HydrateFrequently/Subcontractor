@@ -56,7 +56,7 @@ namespace CityMcp
             if (!dry) await Saves.BeforeWrite();
             var watch = Stopwatch.StartNew(); var token = Work.Token;
             Work.Progress("Working out the interchange");
-            List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Case.Write(ask.site, ask.type ?? "");
+            List<KeyValuePair<Recipe, RampSolver.Answer>> found; string text = Mod.Diagnostics ? Case.Write(ask.site, ask.type ?? "") : null;
             try
             {
                 found = await Task.Run(() => Solver.Choose(ask.site, ask.joins, ask.type, p => SolvePreviewSystem.Show(p, ask.origin, ask.left, 60f), () => token.IsCancellationRequested || watch.Elapsed.TotalSeconds > kSeconds));
@@ -76,6 +76,11 @@ namespace CityMcp
                 Work.Check(); SolvePreviewSystem.Show(plan, ask.origin, ask.left, 60f);
                 List<Course> courses = null; List<Entity> gone = null; string why = await MainThreadSystem.City(() => Roads(ask, plan, out courses, out gone));
                 if (why != null) { refused.Add($"{recipe.name}: {why}"); continue; }
+                // A job of a plan rebuilds only highway that its plan built or lists; a highway from before the agent's work only when the player agreed.
+                var ids = await MainThreadSystem.City(() => gone.Where(e => City.EM.Exists(e)).Select(e => Fmt.Id(e)).ToList());
+                string notOurs = Plans.Replaces(Work.Here, ids, "This interchange"); if (notOurs != null) { if (!refused.Contains(notOurs)) refused.Add(notOurs); continue; }
+                int older = await MainThreadSystem.City(() => Older.Of(City.EM, gone).Count);
+                if (older > 0 && !dry && !Fmt.B(a, "replace_highway")) throw new ToolError($"Nothing was built. {recipe.name} replaces {older} highway segments that were there before your work. Ask the player first; when they agree, call again with replace_highway true. One undo_last gives the old highway back.");
                 var b = await Tools.Build(new BuildOp
                 {
                     kind = OpKind.Courses, courses = courses, dryRun = dry,
@@ -87,10 +92,11 @@ namespace CityMcp
                 return new
                 {
                     ok = true, dry_run = dry ? true : (bool?)null, type = recipe.name, recipe.about, size_m = new[] { Math.Round(plan.Size.x), Math.Round(plan.Size.z) }, b.cost, highest_road_m = Math.Round(plan.Top), tightest_ramp_m = Math.Round(plan.Ramps.Min(t => t.radius)),
-                    settings_used = plan.used, replaced_segments = gone.Count, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
+                    settings_used = plan.used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, weaves = recipe.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null,
                     others = found.Where(f => f.Key != recipe && f.Value.Best != null).Take(4).Select(f => new { type = f.Key.name, size_m = Math.Round(Math.Max(f.Value.Best.Size.x, f.Value.Best.Size.z)), highest_road_m = Math.Round(f.Value.Best.Top) }).ToArray(),
                     ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
-                    note = dry ? "Nothing was built. The player sees the plan in blue for a minute. Change it with type and settings; list_settings names them." : "Ends with roads 1 are open: go on from them with build_highway or build_road, by id."
+                    note = dry ? "Nothing was built. The player sees the plan in blue for a minute. Change it with type and settings; list_settings names them." + (older > 0 ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
+                        : "Ends with roads 1 are open: go on from them with build_highway or build_road, by id. One undo_last takes all of it back and gives the old highway back." + (b.zoned > 0 ? $" It demolished {b.zoned} zoned buildings, which undo_last cannot bring back: tell the player how many." : "")
                 };
             }
             SolvePreviewSystem.Show(null, ask.origin, ask.left, 0f);
@@ -138,6 +144,10 @@ namespace CityMcp
             ask.ring = MadeRoads.One("Medium Road Oneway", k => k.oneway && !k.highway && k.lanes == 2);
             var limits = site.limits; limits.border = math.clamp(ask.highway.width - ask.highway.lanes * (float)limits.lane, 2f, 8f);
             for (int n = ask.most = ask.highway.lanes; n <= 6; n++) if (n == ask.highway.lanes || Highway.Wider(ask.highway, n) != null) ask.most = n; else break;
+            // Pillars and bridge pieces as the game has them for these road types.
+            var lr = GameLimits.Of(ask.ramp.entity); var lh = GameLimits.Of(ask.highway.entity);
+            if (lr.bridge > 0f && lh.bridge > 0f) limits.bridge = Math.Min(limits.bridge, Math.Min(lr.bridge, lh.bridge));
+            limits.pillar = Math.Max(limits.pillar, Math.Max(lr.pillar, lh.pillar) + 1.0);
             limits.clear = math.clamp(math.ceil(math.max(ask.highway.above, ask.second.above) - ask.ramp.below + 0.5f), 10f, 14f);
 
             // The two roads, first as they lie in the world.
@@ -287,6 +297,7 @@ namespace CityMcp
         /// <summary>Keeps the question and what came of it, the newest few.</summary>
         private static string Keep(string text, string what)
         {
+            if (text == null) return ""; // only with diagnostics on
             try
             {
                 string dir = Path.Combine(Config.Dir, "interchange-cases"); Directory.CreateDirectory(dir);
