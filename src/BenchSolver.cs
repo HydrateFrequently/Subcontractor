@@ -140,7 +140,13 @@ namespace CityMcp
             await Task.Delay(ms, m_Stop); await Held();
         }
 
-        private async Task Held() { while (Bench.Hold) await Task.Delay(200, m_Stop); }
+        private async Task Held()
+        {
+            if (!Bench.Hold) return;
+            Bench.Held = true; Chat.Touch();
+            try { while (Bench.Hold) await Task.Delay(200, m_Stop); }
+            finally { Bench.Held = false; Chat.Touch(); }
+        }
 
         private int m_Pictured, m_Pictures;
 
@@ -152,6 +158,7 @@ namespace CityMcp
         {
             m_Pictured = 0; if (said.ok || (said.text ?? "").Contains(kLines)) return "";
             var spot = Faults.Worst(); if (spot == null) return ""; var (at, tried) = spot.Value;
+            await Held(); // before the camera moves
             string file = FormattableString.Invariant($"refused-{number:000}-{FileName(name)}-try{tried}.jpg"); if (group == "Hills") file = "hills-" + file;
             Bench.Status("Picture of " + name + ", refused");
             if (!await Shot(file, at, 230f, 1100)) return "";

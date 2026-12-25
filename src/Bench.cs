@@ -36,13 +36,15 @@ namespace CityMcp
         private static volatile bool s_Loading;
         /// <summary>The player wants to look at what is shown: the interchange batch waits.</summary>
         public static volatile bool Hold;
+        /// <summary>It waits now. Until then it still finishes what it is at.</summary>
+        public static volatile bool Held;
         private static volatile string s_Status = "", s_Last = "";
         private static CancellationTokenSource s_Stop = new CancellationTokenSource();
         private static bool s_Achievements;
 
         private static string Root => Path.Combine(Config.Dir, "bench");
 
-        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, hold = Hold, holds = s_Holds, status = s_Status, last = s_Last, agent = Chat.Connected && Direct.By == "" && !Agents.Codex, in_city = MainThreadSystem.InCity && !TestCity } : null;
+        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, hold = Hold, held = Held, holds = s_Holds, status = s_Status, last = s_Last, agent = Chat.Connected && Direct.By == "" && !Agents.Codex, in_city = MainThreadSystem.InCity && !TestCity } : null;
 
         private static volatile bool s_Holds;
 
@@ -52,7 +54,7 @@ namespace CityMcp
         public static void Button(string what)
         {
             if (!Mod.Diagnostics) return;
-            if (what == "hold") { Hold = Running && s_Holds && !Hold; Chat.Touch(); return; }
+            if (what == "hold" || what == "go") { Hold = what == "hold" && Running && s_Holds; Chat.Touch(); return; }
             if (what == "stop") { Hold = false; if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
             bool agent = what == "agent";
             if (what != "run" && what != "solver" && !agent || Running) return;

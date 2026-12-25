@@ -325,7 +325,7 @@ function Settings({ s, agent, who, turn, redraw, usual }) {
 function benchRow(row, b, sure, setSure) {
   const run = () => { setSure(""); trigger(G, "bench", sure); };
   const city = b.in_city ? "Saves your city under a new name, then leaves it and loads a test city. " : "Loads a new test city. What is open now is not saved. ";
-  if (b.running) return row("Standard test", (b.hold ? "Held. " : "") + (b.status || "Running"), b.holds ? act(b.hold ? "Go on" : "Hold", () => trigger(G, "bench", "hold")) : null, act("Stop", () => trigger(G, "bench", "stop")));
+  if (b.running) return row("Standard test", (b.held ? "Held. " : b.hold ? "Holding after this one. " : "") + (b.status || "Running"), !b.holds ? null : b.held ? act("Go on", () => trigger(G, "bench", "go")) : b.hold ? null : act("Hold", () => trigger(G, "bench", "hold")), act("Stop", () => trigger(G, "bench", "stop")));
   if (sure) return row("Standard test", city + (sure === "agent" ? "Starts a new chat with Sonnet, for about $0.10 of your Claude plan, more if it needs many tries. It stops by itself after 60 tool calls or 15 minutes. " : sure === "solver" ? "Tries several hundred interchanges, the most important first, without AI. Stop it whenever you like: the results so far are kept. " : "") + "Don't build anything yourself while it runs. Start?", act("Start", run), act("Cancel", () => setSure("")));
   return row("Standard test", b.last || "Tries the building tools in a test city, without AI. Takes some minutes.", act("Run", () => setSure("run")), act("Interchanges", () => setSure("solver")), b.agent ? act("With agent", () => setSure("agent")) : null);
 }
