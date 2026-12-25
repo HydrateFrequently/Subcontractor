@@ -14,12 +14,12 @@ Use this when the player leaves a choice open. What the player says, and their o
 A network, or any highway with a junction on it, goes through build_network in one call: name the places, say which joins which, and look at its picture. It chooses the interchanges and works out bends, heights and ramps.
 When you build piece by piece instead, keep this order, because a road between two ends that both stand already often fits nowhere:
 1. The through highway first (build_highway), with interchanges_at for every junction that comes on it.
-2. Then the interchanges on it (place_interchange), which picks a type that fits and avoids weaving where it can.
+2. Then the interchanges on it (place_interchange), which makes one to measure for the highway and the land.
 3. Then the next highway, from an interchange's open ends outward to a place that is still free, and its own interchanges after that.
 - Never join two interchanges that both stand already and are less than about 1.2 km apart: put the second one on the highway after it is built.
 - Highways bend at 350 m or more on open stretches, and down to about 250 m close to an interchange.
 - Leave room between interchanges: about 500 m from an on-ramp to the next off-ramp, never less than 250 m.
-- Ready-made interchanges can be big: the game's stack is about 1250 m across.
+- Interchanges between highways are big: 400 to 700 m across made to measure, and the game's own stack is about 1250 m.
 - Ramps that cross each other do so on a bridge, never at a shared node.
 - A bridge needs its deck 9 to 10 m above the road below, measured where they cross and counted from that road, which may be raised itself. The game refuses about 8 m with NotEnoughClearance. Climbing 10 m at 5% takes 200 m, so start early. After a refusal, raise the crossing point by 2 m or more instead of trying small steps.
 - A ramp that you build by hand gets its own lane: make the highway one lane wider for a segment or two, and let the ramp leave or join where it goes back to one lane less.

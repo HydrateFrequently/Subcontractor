@@ -4,7 +4,7 @@ Change this to change how the agent builds. What the player says counts more.
 
 ## Layouts
 - Highway network, or a highway with junctions: one call of build_network with named places. Do not work out bends, heights or ramps.
-- Interchange on an existing highway: one call of place_interchange. Do not work it out by hand first.
+- Interchange on an existing highway: one call of place_interchange, which makes one to measure. Do not work it out by hand first.
 - Other standard road layouts: use a ready-made one that fits (search_prefabs, category stamp; place_building at x, z and rotation), by hand only when none fits or the player wants that. Line up the open road ends in the answer with the roads they join. InvalidShape means a sharp or folded join with an existing road: turn or move the layout to meet it straighter rather than demolishing roads.
 - Use zones of the city's theme (get_city theme; search_prefabs lists it first) unless the player asks for another.
 

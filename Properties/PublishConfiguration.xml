@@ -10,9 +10,11 @@ Subcontractor adds an AI agent to Cities: Skylines II. It builds roads, street g
 
 It acts only when asked, can be kept inside a selected area, and follows the game's own costs, unlocks and placement checks. It can undo its own latest changes.
 
+**Needs the mod Instachange**, which works out the interchanges. Without it the agent does not start, and the window says so.
+
 ## New in 0.5.0
 - Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan, and helpers build the areas, up to four at once
-- A whole highway network in one call: routes round water and hills, interchanges chosen or made to measure, one preview with picture and price, one undo
+- A whole highway network in one call: routes round water and hills, interchanges made to measure by Instachange, one preview with picture and price, one undo
 - Highways through a few points, a calculator for whether a road fits, ramps that leave or join partway, and traffic checks
 - Shift+click on the map writes Point A, B, C into the prompt, with markers on the map
 - Guides that come with the mod, among them the agent's building style, which you can change
@@ -82,9 +84,10 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
   <ModVersion Value="0.5.0" />
+  <!-- Before publishing 0.5.0: <Dependency Id="number of its page" DisplayName="Instachange" />, once Instachange is on Paradox Mods. -->
   <GameVersion Value="1.7.*" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
-  <ChangeLog Value="0.5.0: Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan with main roads and areas, and helpers build the areas, up to four at once. A whole highway network in one call, with routes round water and hills, interchanges chosen or made to measure, one preview with picture and price, and one undo. Highways through a few points, a road calculator, ramps that leave or join a highway partway, and traffic checks. Interchanges can be saved as blueprints. Shift+click on the map writes lettered points into the prompt, with markers on the map. Guides that come with the mod, among them the building style, which you can change. A Subcontractor page in the game's Options with a switch for the office requirement. New window look with a text size setting and a compass." />
+  <ChangeLog Value="0.5.0: Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan with main roads and areas, and helpers build the areas, up to four at once. A whole highway network in one call, with routes round water and hills, interchanges made to measure, one preview with picture and price, and one undo. Needs the mod Instachange, which makes the interchanges. Highways through a few points, a road calculator, ramps that leave or join a highway partway, and traffic checks. Interchanges can be saved as blueprints. Shift+click on the map writes lettered points into the prompt, with markers on the map. Guides that come with the mod, among them the building style, which you can change. A Subcontractor page in the game's Options with a switch for the office requirement. New window look with a text size setting and a compass." />
   <ExternalLink Type="github" Url="https://github.com/HydrateFrequently/Subcontractor" />
 </Publish>
