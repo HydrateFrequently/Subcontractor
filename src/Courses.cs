@@ -29,6 +29,8 @@ namespace CityMcp
         /// <summary>null: the heights of the curve count exactly. Otherwise metres above the ground at both ends, and the road follows the
         /// ground between them as the player's own do.</summary>
         public float2? elevation;
+        /// <summary>Which road and piece of a plan it is, with a tab between them, for the records of a test.</summary>
+        public string name;
         /// <summary>For a road that undo builds again: the one that it stands for, and whether that was the agent's.</summary>
         internal Heirs.Id? was;
         public bool made;

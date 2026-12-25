@@ -101,7 +101,12 @@ namespace CityMcp
                     kind = OpKind.Courses, courses = courses, dryRun = dry, show = kShow,
                     prepare = op => { if (gone.Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call this again."); op.entities = gone; }
                 });
-                if (!b.ok) { refused.Add($"{recipe.name} ({Math.Max(plan.Size.x, plan.Size.z):0} m): {string.Join(", ", (b.errors ?? new List<string>()).Take(3))}"); continue; }
+                if (!b.ok)
+                {
+                    double size = Math.Max(plan.Size.x, plan.Size.z); refused.Add($"{recipe.name} ({size:0} m): {string.Join(", ", Faults.Few(b.errors, 3))}");
+                    if (Mod.Diagnostics && Bench.TestCity) await MainThreadSystem.City<object>(() => { Faults.Note(recipe.name, size, ask.origin, courses, b); return null; });
+                    continue;
+                }
                 var off = dry ? default : await Courses.Reached(courses);
                 return new
                 {
@@ -405,6 +410,7 @@ namespace CityMcp
                 if (!used.TryGetValue(o, out var at) || at.Count < 2) return "the highway is not free for long enough on both sides of the middle, or its two directions do not run side by side";
                 for (int i = at.Min(); i < at.Max(); i++) gone.Add(o.edges[i]);
             }
+            for (int i = 0; i < road.Count; i++) { string t = cut.bits[i].track; road[i].name = FormattableString.Invariant($"{t}\t{cut.bits.Take(i + 1).Count(x => x.track == t)}/{cut.bits.Count(x => x.track == t)}"); }
             courses = road;
             return null;
         }

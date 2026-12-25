@@ -29,6 +29,7 @@ namespace CityMcp
             await Part("Level ground", default, Level, null, Field);
             var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
+            File.WriteAllText(Path.Combine(m_Dir, "errors.tsv"), Faults.kHead); Faults.Take("", "");
             await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
             await Part("Interchange on a highway", default, Leveled(c => There(c, false)), null, Field);
             await Part("Interchange on a curved highway", default, Leveled(c => There(c, true)), null, Field);
@@ -137,6 +138,17 @@ namespace CityMcp
 
         private async Task Held() { while (Bench.Hold) await Task.Delay(200, m_Stop); }
 
+        private readonly Dictionary<string, int> m_Errors = new Dictionary<string, int>();
+
+        /// <summary>Every error that the game showed for the variants of a case, one line each, with the road it stands on. The report has the sums.</summary>
+        private void Errors(string group, string name)
+        {
+            var l = Faults.Take(group, name); if (l.Count == 0) return;
+            try { File.AppendAllText(Path.Combine(m_Dir, "errors.tsv"), string.Concat(l.Select(x => x.line))); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
+            foreach (var x in l) if (!x.warning) { m_Errors.TryGetValue(x.kind, out int n); m_Errors[x.kind] = n + 1; }
+            m_Report.setup["Road errors, all in errors.tsv"] = string.Join(", ", m_Errors.OrderByDescending(x => x.Value).Take(12).Select(x => FormattableString.Invariant($"{Fmt.Cut(x.Key, 80)} {x.Value}")));
+        }
+
         /// <summary>Writes one result down, and counts it for its group.</summary>
         private void Note(string group, string name, Said said, bool edge)
         {
@@ -150,6 +162,7 @@ namespace CityMcp
                 File.AppendAllText(Path.Combine(m_Dir, "cases.tsv"), string.Join("\t", group, clean(name), result, FormattableString.Invariant($"{said.ms / 1000.0:0.0}"), said.ok ? (string)said.data["type"] : "", size, clean(text)) + "\n");
             }
             catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
+            Errors(group, name);
             // Each interchange counts once: a built one was a preview before.
             if (group == "Built") { if (said.Ok) { m_Built++; m_Shown--; } } else if (said.Ok) m_Shown++; else if (result == "no lines fit") m_None++; else m_No++;
             m_Report.summary = FormattableString.Invariant($"{m_Built + m_Shown + m_No + m_None} interchanges: {m_Built} built and taken away again, {m_Shown} accepted as a preview only, {m_No} refused by the game, {m_None} without a solution");

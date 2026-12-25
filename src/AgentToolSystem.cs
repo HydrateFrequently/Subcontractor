@@ -117,6 +117,8 @@ namespace CityMcp
         public List<string> work_areas;
         public List<string> errors;
         public List<string> warnings;
+        /// <summary>The same one by one with what they stand on, for roads with exact curves while diagnostics is on. Never in an answer.</summary>
+        [Newtonsoft.Json.JsonIgnore] public List<Fault> faults;
         /// <summary>even_slope and ready-made interchanges: the steepest piece after the change, from the heights the nodes really have.</summary>
         public double? slope_percent;
     }
@@ -539,6 +541,7 @@ namespace CityMcp
                             if (kind == ErrorType.NotEnoughClearance && hit != Entity.Null && EntityManager.Exists(hit)) { string lift = Clear.Missing(m_TempQuery, l, hit); if (lift != null) s += ": " + lift; }
                         }
                         (icons[i].m_Priority >= IconPriority.Error ? errors : warnings).Add(s);
+                        if (Mod.Diagnostics && m_Op.kind == OpKind.Courses && !m_Op.brief) (r.faults = r.faults ?? new List<Fault>()).Add(Fault.Of(EntityManager, iconEntities[i], kind.ToString(), l, icons[i].m_Priority < IconPriority.Error));
                     }
             r.ok = GetAllowApply();
             string wrong = m_Op.verify?.Invoke();
