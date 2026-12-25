@@ -161,7 +161,7 @@ namespace CityMcp
             var lr = GameLimits.Of(ask.ramp.entity); var lh = GameLimits.Of(ask.highway.entity);
             if (lr.bridge > 0f && lh.bridge > 0f) limits.bridge = Math.Min(limits.bridge, Math.Min(lr.bridge, lh.bridge));
             limits.pillar = Math.Max(limits.pillar, Math.Max(lr.pillar, lh.pillar) + 1.0);
-            limits.clear = math.clamp(math.ceil(math.max(ask.highway.above, ask.second.above) - ask.ramp.below + 0.5f), 10f, 14f);
+            limits.clear = math.clamp(math.ceil(math.max(ask.highway.above, ask.second.above) - ask.ramp.below + 1.5f), 11f, 14f);
 
             // The two roads, first as they lie in the world.
             var skip = new HashSet<Entity>(); if (one != null && two != null) ask.origin = Cross(one, two);

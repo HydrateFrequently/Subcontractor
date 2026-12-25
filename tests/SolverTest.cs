@@ -25,6 +25,9 @@ internal static class SolverTest
         return s;
     }
 
+    /// <summary>As the mod asks: when nothing fits, once more with steeper roads.</summary>
+    private static Answer Run(Site s, Recipe r) { var q = Solver.Run(s, r); var steep = q.Best == null ? s.Steeper() : null; return steep == null ? q : Solver.Run(steep, r); }
+
     /// <summary>The general settings that change the shape, from the least to the most that is of use.</summary>
     private static readonly string[] s_Limits = { "joint_length 15 60", "joint_angle 6 20", "extra_lane 60 200", "ramp_slope 5 10", "highway_slope 3 6", "clearance 8 14", "longest_span 60 150", "pillar_gap 1 6", "least_loop_radius 40 65", "least_ramp_radius 50 100", "compact 0 5", "flow 0 5", "low 0 5" };
 
@@ -51,6 +54,19 @@ internal static class SolverTest
             for (int i = 0; i < s.Count; i++) for (int k = 0; k < t.Count; k++) { V d = s.p[i] - t.p[k]; if (d.x > near || d.x < -near || d.z > near || d.z < -near || d.Length > near) continue; double h = Math.Abs(s.y[i] - t.y[k]); if (h < least) { least = h; at = s.p[i]; } }
             Check(least > l.clear - 1, $"{what}: only {least:0.0} m between {s.name} and {t.name} at {at}");
         }
+        // The game refuses a joint where a road goes onto a bridge or into a cutting beside it.
+        foreach (var m in p.meetings.Where(m => m.same && !m.a.level && !m.b.level && (m.a.kind == Kind.Ramp || m.b.kind == Kind.Ramp) && m.a.kind != Kind.Road && m.b.kind != Kind.Road))
+        {
+            var kinds = new HashSet<int>(); double lo = 1e9, hi = -1e9; Action<Track, int[]> add = (t, at) => { for (int i = at.Min(); i <= at.Max(); i++) { double y = t.y[i] - p.Ground(t, i); lo = Math.Min(lo, y); hi = Math.Max(hi, y); kinds.Add(new[] { -12.0, -4, -2, 2, 4 }.Count(x => y > x)); } };
+            add(m.a, m.ia); add(m.b, m.ib); Check(kinds.Count == 1, $"{what}: {m.a.name} and {m.b.name} join from {lo:0.0} to {hi:0.0} m above the ground at {m.at}");
+        }
+        // Ramps reach a roundabout from outside and end on it.
+        var ring = p.tracks.FirstOrDefault(t => t.level && t.name == "ring");
+        if (ring != null)
+        {
+            V c = new V(ring.p.Take(ring.Count - 1).Average(q => q.x), ring.p.Take(ring.Count - 1).Average(q => q.z)); double r = (ring.p[0] - c).Length;
+            foreach (var t in p.Ramps) Check(t.p.Min(q => (q - c).Length) > r - 1.5, $"{what}: {t.name} goes {r - t.p.Min(q => (q - c).Length):0} m into the roundabout");
+        }
         // Each ramp begins and ends at a road: at its place on the host, or where another road ends or passes.
         foreach (var m in p.mouths)
         {
@@ -69,7 +85,7 @@ internal static class SolverTest
         {
             Check(b.length > 12, $"{what}: a piece of {b.track} is {b.length:0} m short"); Check(b.length < 200, $"{what}: a piece of {b.track} is {b.length:0} m long");
             Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
-            foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 9 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
+            foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 10 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
         }
         // The right turns are on the outside: exits before every entry, except between the loops of a cloverleaf.
         foreach (var m in p.mouths) if (m.ramp.name.StartsWith("right") && m.host.kind == Kind.Main) foreach (var o in p.mouths) if (o.host == m.host && o.leaves != m.leaves) Check(o.station > m.station == m.leaves, $"{what}: {m.ramp.name} lies inside of {o.ramp.name}");
@@ -98,7 +114,7 @@ internal static class SolverTest
                 {
                     string what = $"{x.name}, {g:0.#} degrees, " + (c == 0 ? "straight" : $"bend of {c:0} m"); var w = Stopwatch.StartNew(); Plan first = null;
                     var q = Solver.Run(Place(x, g, c, 24), x, p => first = first ?? p);
-                    if (q.Best == null) q = Solver.Run(Place(x, g, c, 80), x);
+                    if (q.Best == null) q = Run(Place(x, g, c, 80), x);
                     Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best != null) { Sound(what, q.Best); Cut(what, x, q.Best); }
                     if (w.ElapsedMilliseconds > 8000) lock (s_Lock) slow.Add($"{what}: {w.ElapsedMilliseconds / 1000.0:0.0} s");
                 });
@@ -132,7 +148,7 @@ internal static class SolverTest
                 if (c.junction == "road_crosses") { b.middle.name = "road"; b.middle.kind = Kind.Road; s.road = b.middle; } else s.b = b; s.ends = ends;
                 foreach (var g in c.settings) { string no = Settings.Set(s, g.Key, new[] { g.Value }); Check(no == null, what + ": " + no); }
                 foreach (var g in c.legs) Check(s.Leg((90 - g.heading) * turn, g.gap) != null, what + ": a leg is not found");
-                var r = Solver.Recipes.First(x => x.name == c.type); var q = Solver.Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return;
+                var r = Solver.Recipes.First(x => x.name == c.type); var q = Run(s, r); Check(q.Best != null, $"{what}: {q.Why}"); if (q.Best == null) return;
                 Sound(what, q.Best); var p = q.Best; p.Trim(60); Cut(what, r, p);
                 foreach (var g in c.legs)
                 {

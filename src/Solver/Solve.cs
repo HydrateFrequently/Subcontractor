@@ -120,16 +120,29 @@ namespace RampSolver
             return null;
         }
 
-        /// <summary>For each place of a track whether a pillar can stand there: not on a road below, and not right beside it.</summary>
-        public static bool[] Free(Plan p, Track up)
+        /// <summary>
+        /// For each place of a track whether a pillar can stand there: not on a road below, with its extra lanes, and not right beside it. wide: counted
+        /// as a frame that reaches across most of the road, which matters where the roads cross at a slant; with some room to spare; otherwise as one post in the middle.
+        /// </summary>
+        public static bool[] Free(Plan p, Track up, bool wide)
         {
-            var free = Enumerable.Repeat(true, up.Count).ToArray();
+            var free = Enumerable.Repeat(true, up.Count).ToArray(); double half = wide ? p.limits.Frame(up) / 2 : 0;
             foreach (var m in p.meetings)
             {
                 if (m.same || m.Over != up) continue;
-                var low = m.Under; double near = low.width / 2 + p.limits.pillar; int a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - 1), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + 1);
-                var il = m.aOver ? m.ib : m.ia; int from = Math.Max(0, il.Min() - 4), to = Math.Min(low.Count - 1, il.Max() + 4);
-                for (int i = a; i <= b; i++) for (int j = from; j <= to; j++) if ((up.p[i] - low.p[j]).Length < near) { free[i] = false; break; }
+                var low = m.Under; int more = 1 + (int)Math.Ceiling((2 * p.limits.lane + half + p.limits.pillar) / up.step), a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - more), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + more);
+                var il = m.aOver ? m.ib : m.ia; int beyond = 4 + (int)Math.Ceiling(half / low.step), from = Math.Max(0, il.Min() - beyond), to = Math.Min(low.Count - 1, il.Max() + beyond);
+                for (int j = from; j <= to; j++)
+                {
+                    double right = 0; int lanes = low.kind == Kind.Fixed ? low.lanes : p.Lanes(low, low.Station(j), out right, 5);
+                    double near = low.width / 2 + p.limits.pillar + (wide ? 2 : 0) + Math.Max(0, lanes - low.lanes) * p.limits.lane / 2; var at = right == 0 ? low.p[j] : low.Beside(low.Station(j), right, out _);
+                    for (int i = a; i <= b; i++)
+                    {
+                        if (!free[i]) continue; var d = at - up.p[i];
+                        if (half > 0) { var r = V.Right(up.heading[i]); d = d - r * Math.Max(-half, Math.Min(half, d.Dot(r))); }
+                        if (d.Length < near) free[i] = false;
+                    }
+                }
             }
             return free;
         }
@@ -139,7 +152,7 @@ namespace RampSolver
         {
             foreach (var t in p.meetings.Where(m => !m.same).Select(m => m.Over).Distinct())
             {
-                var free = Free(p, t);
+                var free = Free(p, t, false);
                 for (int i = 0, run = 0; i < free.Length; i++)
                 {
                     run = free[i] ? 0 : run + 1;

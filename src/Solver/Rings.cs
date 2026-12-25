@@ -30,17 +30,19 @@ namespace RampSolver
             else { plan = Roads.Begin(site, "Roundabout, two levels", out var halves); hosts = halves.Select(h => h.host).ToArray(); c = halves[0].road.At(0, out _); var road = crossing = halves[0].road; Roads.Lay(plan, site, road, "road in", road.first, -r); Roads.Lay(plan, site, road, "road out", r, road.Last); plan.Join(road.At(-r, out _), 25, "ring", "road in"); plan.Join(road.At(r, out _), 25, "ring", "road out"); }
             Roads.Ring(plan, "ring", c, r, 12, 1);
             var names = new List<string> { "ring" }; foreach (var h in hosts) { names.Add("off " + h.name); names.Add("on " + h.name); }
-            // Ramps touch the ring as far round as leaves room between them and the next road.
-            double f = 30 * kPi / 180, room = 26 * kPi / 180, lean = 24 * kPi / 180;
+            // As at any roundabout a ramp comes from outside, close to the leg that it belongs to, and reaches the ring at a steep angle. Between two
+            // legs there are two of them, so where the legs are closer together the ramps lie closer to their legs.
+            double lean = 60 * kPi / 180;
             foreach (var h in hosts)
             {
-                h.At(0, out double g); double f0 = f, f1 = f;
-                if (!three) { crossing.At(0, out double way); double x = Track.Wrap(way - g + kPi / 2); if (Math.Abs(x) > kPi / 2) x = Track.Wrap(x + kPi); f0 = Math.Max(f, room - x); f1 = Math.Max(f, room + x); }
-                double a = g - kPi / 2 - f0; var p = c + V.Along(a) * r;
-                if (plan.Reach("off " + h.name, h, -far, true, new[] { new Line(p, a + kPi / 2 - lean) }, new[] { 95.0 }, 38, 0.5, out why) == null) return why;
+                h.At(0, out double g); double way = 0; if (three) hosts.First(o => o.name[0] != h.name[0]).At(0, out way); else crossing.At(0, out way);
+                double x = Track.Wrap(way - g + kPi / 2); if (Math.Abs(x) > kPi / 2) x = Track.Wrap(x + kPi);
+                Func<double, double> apart = between => Math.Min(30 * kPi / 180, between / 2 - 11 * kPi / 180);
+                double a = g - kPi + apart(kPi / 2 + x); var p = c + V.Along(a) * r;
+                if (plan.Reach("off " + h.name, h, -far, true, new[] { new Line(p, a + kPi / 2 + lean) }, new[] { 95.0 }, 38, 0.5, out why) == null) return why;
                 plan.Join(p, 45, names.ToArray());
-                a = g - kPi / 2 + f1; p = c + V.Along(a) * r;
-                if (plan.Reach("on " + h.name, h, far, false, new[] { new Line(p, a + kPi / 2 + lean) }, new[] { 95.0 }, 38, 0.5, out why) == null) return why;
+                a = g - apart(kPi / 2 - x); p = c + V.Along(a) * r;
+                if (plan.Reach("on " + h.name, h, far, false, new[] { new Line(p, a + kPi / 2 - lean) }, new[] { 95.0 }, 38, 0.5, out why) == null) return why;
                 plan.Join(p, 45, names.ToArray());
             }
             return plan;

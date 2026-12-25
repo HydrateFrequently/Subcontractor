@@ -16,7 +16,9 @@ namespace CityMcp
     internal sealed partial class BenchTasks
     {
         private const string kLines = "No type fits";
-        private float2? m_Field;
+        private float2? m_Field, m_Level;
+        private float m_Half;
+        private int m_Fields, m_Clears, m_Built, m_Shown, m_No, m_None;
         private const float kUneven = 25f;
 
         private sealed class Tally { public int n, good, none; public readonly Dictionary<string, List<string>> refused = new Dictionary<string, List<string>>(); }
@@ -27,11 +29,11 @@ namespace CityMcp
             await Part("Level ground", default, Level, null, Field);
             var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
-            await Part("Interchanges, joints", default, c => Cases(c, all, 0, first), null, Field);
-            await Part("Interchange on a highway", default, c => There(c, false), null, Field);
-            await Part("Interchange on a curved highway", default, c => There(c, true), null, Field);
-            await Part("Interchange that meets a highway", default, Stump, null, Field);
-            await Part("Interchanges, types and sizes", default, c => Cases(c, all, first, all.Count), null, Field);
+            await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
+            await Part("Interchange on a highway", default, Leveled(c => There(c, false)), null, Field);
+            await Part("Interchange on a curved highway", default, Leveled(c => There(c, true)), null, Field);
+            await Part("Interchange that meets a highway", default, Leveled(Stump), null, Field);
+            await Part("Interchanges, types and sizes", default, Leveled(c => Cases(c, all, first, all.Count)), null, Field);
             // As the map has it: what the player's own land asks.
             var hills = BenchCase.Hills();
             await Part("Interchanges on hills", new float2(700f, 700f), c => Cases(c, hills, 0, hills.Count));
@@ -40,24 +42,38 @@ namespace CityMcp
         /// <summary>The joints and types are tested on level ground, so that a refusal is about them. The test city is thrown away afterwards.</summary>
         private async Task Level(float2 c)
         {
+            m_Level = c;
             float before = await Main(() => Range(Around(c, 900f, 900f)));
             Bench.Status("Levelling the ground for the interchanges"); await Look(c, 1500f);
             float after = before < 3f ? before : await Land.Flatten(c, 1700f, () => Range(Around(c, 900f, 900f)), m_Stop);
             bool level = after <= kUneven;
             string said = FormattableString.Invariant($"at {c.x:0},{c.y:0}, {before:0} m between the lowest and the highest place before, {(after == float.MaxValue ? "water or roads in it" : FormattableString.Invariant($"{after:0.0} m"))} now");
-            m_Report.setup["Ground of the batch"] = said;
-            m_Report.Add("solver.ground", "The ground for the interchanges is level enough", level, said + (level ? "" : ". Refusals below can come from the ground"), after < float.MaxValue ? after : (double?)null, "m");
+            m_Report.setup["Ground of the batch, " + ++m_Fields] = said;
+            m_Report.Add("solver.ground." + m_Fields, "The ground for the interchanges is level enough", level, said + (level ? "" : ". Refusals below can come from the ground"), after < float.MaxValue ? after : (double?)null, "m");
         }
 
-        /// <summary>One large, empty and level place for all of it: what is built there is undone. When something is left there, another one.</summary>
+        /// <summary>A part on ground that is levelled first, when it is not the same as before.</summary>
+        private Func<float2, Task> Leveled(Func<float2, Task> part) => async c => { if (m_Level == null || !m_Level.Value.Equals(c)) await Level(c); await part(c); };
+
+        /// <summary>Takes away what an undo has left on the field, which was empty when it was chosen. Only in the test city.</summary>
+        private async Task Clear()
+        {
+            if (!Bench.TestCity) return;
+            var left = (await Roads(Around(m_Field.Value, m_Half, m_Half), null)).Select(s => s.id).ToList(); if (left.Count == 0) return;
+            for (int i = 0; i < left.Count; i += 50) await Call("bulldoze", new JObject { ["ids"] = new JArray(left.Skip(i).Take(50).ToArray()), ["player_agreed"] = true });
+            await Settle(); int still = (await Roads(Around(m_Field.Value, m_Half, m_Half), null)).Count;
+            m_Report.setup["Cleared from the field, " + ++m_Clears] = FormattableString.Invariant($"{left.Count} roads that an undo had left, {still} are still there");
+        }
+
+        /// <summary>One large, empty and level place for all of it: what is built there is undone. What is left is cleared, and when that fails there is another place.</summary>
         private async Task<float2?> Field()
         {
-            if (m_Field != null && await Main(() => Range(Around(m_Field.Value, 900f, 900f))) < float.MaxValue) return m_Field;
+            if (m_Field != null) { await Clear(); if (await Main(() => Range(Around(m_Field.Value, 900f, 900f))) < float.MaxValue) return m_Field; }
             foreach (float half in new[] { 1100f, 900f, 700f })
                 try
                 {
                     var c = await Site(new float2(half, half));
-                    return m_Field = c;
+                    m_Half = half; return m_Field = c;
                 }
                 catch (ToolError) { }
             return null;
@@ -88,7 +104,7 @@ namespace CityMcp
                     if (k.build && dry.ok && !await Build(c, FormattableString.Invariant($"solver.{i}"), k.name, a, dry, k.junction == "highway_ends" ? 3 : 4))
                     {
                         var next = await Field(); if (next == null) return;
-                        if (!next.Value.Equals(c)) { c = next.Value; await Look(c, 1100f); }
+                        if (!next.Value.Equals(c)) { c = next.Value; await Level(c); await Look(c, 1100f); }
                     }
                 }
                 // One that goes wrong does not end the batch.
@@ -126,6 +142,9 @@ namespace CityMcp
                 File.AppendAllText(Path.Combine(m_Dir, "cases.tsv"), string.Join("\t", group, clean(name), result, FormattableString.Invariant($"{said.ms / 1000.0:0.0}"), said.ok ? (string)said.data["type"] : "", size, clean(text)) + "\n");
             }
             catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
+            // Each interchange counts once: a built one was a preview before.
+            if (group == "Built") { if (said.Ok) { m_Built++; m_Shown--; } } else if (said.Ok) m_Shown++; else if (result == "no lines fit") m_None++; else m_No++;
+            m_Report.summary = FormattableString.Invariant($"{m_Built + m_Shown + m_No + m_None} interchanges: {m_Built} built and taken away again, {m_Shown} accepted as a preview only, {m_No} refused by the game, {m_None} without a solution");
             if (!m_Tally.TryGetValue(group, out var g)) m_Tally[group] = g = new Tally();
             g.n++; if (said.Ok) g.good++; else if (result == "no lines fit" && edge) g.none++;
             else { string why = Fmt.Cut(System.Text.RegularExpressions.Regex.Replace(text, @"-?\d+(\.\d+)?", "#"), 160); if (!g.refused.TryGetValue(why, out var l)) g.refused[why] = l = new List<string>(); l.Add(name); }
@@ -159,7 +178,7 @@ namespace CityMcp
             var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > 1; }).ToList());
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
             if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
-            if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, 8f);
+            if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, now, ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
         }
@@ -191,10 +210,10 @@ namespace CityMcp
         /// <summary>A leg that has to end as wide as a highway that waits for it, whose two directions are further apart than usual.</summary>
         private async Task Stump(float2 c)
         {
-            var stump = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, 0, -860, 0, -1000), ["gap"] = 44 });
+            var stump = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, 0, -1000, 0, -1140), ["gap"] = 44 });
             if (!stump.Ok) { m_Report.Skip("solver.stump", "A leg that meets a highway", "the highway for it was not built: " + stump.Told); return; }
             await Settle();
-            var near = c + new float2(0f, -860f); string id = (await Roads(Around(c + new float2(0f, -930f), 90f, 120f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, near)).Select(s => s.id).FirstOrDefault();
+            var near = c + new float2(0f, -1000f); string id = (await Roads(Around(c + new float2(0f, -1070f), 90f, 120f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, near)).Select(s => s.id).FirstOrDefault();
             if (id != null)
             {
                 var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["at"] = At(c), ["heading_deg"] = 90, ["second_heading_deg"] = 180, ["prefab"] = kHighway, ["legs"] = new JArray { new JObject { ["highway"] = id } } };

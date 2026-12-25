@@ -541,10 +541,12 @@ namespace CityMcp
         private static float Kink(List<Seg> s, out float2 at)
         {
             float worst = 0f; at = default;
-            foreach (var n in s.SelectMany(x => new[] { (node: x.from, away: Layout.Tangent(x.curve, 0f), p: x.curve.a.xz), (node: x.to, away: -Layout.Tangent(x.curve, 1f), p: x.curve.d.xz) }).GroupBy(x => x.node))
+            foreach (var n in s.SelectMany(x => new[] { (node: x.from, away: Layout.Tangent(x.curve, 0f), p: x.curve.a.xz, start: true), (node: x.to, away: -Layout.Tangent(x.curve, 1f), p: x.curve.d.xz, start: false) }).GroupBy(x => x.node))
             {
                 var two = n.ToList();
                 if (two.Count != 2) continue;
+                // Two one-way roads that both leave here, or both arrive: a fork, not a road that goes on.
+                if (two[0].start == two[1].start && math.dot(two[0].away, two[1].away) > 0f) continue;
                 float k = math.degrees(math.acos(math.clamp(-math.dot(math.normalizesafe(two[0].away), math.normalizesafe(two[1].away)), -1f, 1f)));
                 if (k > worst) { worst = k; at = two[0].p; }
             }

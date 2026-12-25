@@ -38,7 +38,8 @@ namespace RampSolver
     {
         public readonly List<Bit> bits = new List<Bit>();
         public readonly List<P> nodes = new List<P>();
-        private const double kLongest = 140, kShortest = 24, kSame = 13, kFit = 0.35;
+        internal const double kShortest = 24;
+        private const double kLongest = 140, kSame = 13, kFit = 0.35;
 
         private sealed class Stop { public double s; public int node; }
         private readonly Plan m_Plan;
@@ -51,6 +52,7 @@ namespace RampSolver
         {
             m_Plan = plan; m_Most = most; var roads = plan.tracks.Where(t => t.kind != Kind.Fixed).ToList();
             foreach (var t in roads) m_Stops[t] = new List<Stop>();
+            Slide(plan);
             foreach (var m in plan.mouths)
             {
                 int n = Node(); Put(m.ramp, m.leaves ? m.ramp.first : m.ramp.Last, n);
@@ -61,11 +63,33 @@ namespace RampSolver
             foreach (var m in plan.mouths)
             {
                 if (m.side == Side.On || m.host.kind == Kind.Ramp) continue;
-                double s = m.station + (m.leaves ? -1 : 1) * plan.limits.extra;
+                double s = m.station + (m.leaves ? -1 : 1) * m.extra;
                 if (s > m.host.first + kShortest && s < m.host.Last - kShortest && !m_Stops[m.host].Any(x => Math.Abs(x.s - s) < kShortest)) Put(m.host, s, Node());
             }
             foreach (var t in roads) Cut(t);
             Places();
+        }
+
+        /// <summary>The node where an extra lane begins or ends has a pillar too. Where one cannot stand there, the lane is made a little shorter or longer.</summary>
+        private static void Slide(Plan plan)
+        {
+            foreach (var m in plan.mouths) m.extra = plan.limits.extra;
+            foreach (var g in plan.mouths.Where(m => m.side != Side.On && m.host.kind != Kind.Ramp && m.host.kind != Kind.Fixed).GroupBy(m => m.host).OrderBy(g => g.Key.y.Max()))
+            {
+                var t = g.Key; bool[] free = Solver.Free(plan, t, false), wide = Solver.Free(plan, t, true);
+                foreach (var m in g)
+                {
+                    int way = m.leaves ? -1 : 1; double best = m.extra, least = 1e9;
+                    for (double by = 0; by <= Math.Max(30, m.extra * 0.4); by += t.step)
+                        foreach (int side in new[] { 1, -1 })
+                        {
+                            double x = m.extra + side * by; if (x < 40) continue; int i = t.Index(m.station + way * x); if (i <= 0 || i >= t.Count - 1) continue;
+                            x = (t.Station(i) - m.station) * way; bool high = t.y[i] - plan.Ground(t, i) > kHigh;
+                            double bad = by + (!high || wide[i] ? 0 : free[i] ? 100 : 1000); if (bad < least - 0.01) { least = bad; best = by == 0 && bad == 0 ? m.extra : x; }
+                        }
+                    m.extra = best;
+                }
+            }
         }
 
         private int Node() { m_Into.Add(m_Into.Count); return m_Into.Count - 1; }
@@ -74,7 +98,9 @@ namespace RampSolver
         /// <summary>Puts a node on a track, or joins it to the one that is there already.</summary>
         private void Put(Track t, double s, int node)
         {
-            var near = m_Stops[t].FirstOrDefault(x => Math.Abs(x.s - s) < kSame);
+            // The seam of a ring is no real place: it is taken out later, so nothing may be joined to it.
+            if (t.level) s = Math.Max(t.first + 0.01, Math.Min(t.Last - 0.01, s));
+            var near = m_Stops[t].FirstOrDefault(x => Math.Abs(x.s - s) < kSame && !(t.level && (x.s <= t.first || x.s >= t.Last)));
             if (near != null) { m_Into[Root(node)] = Root(near.node); return; }
             m_Stops[t].Add(new Stop { s = s, node = node });
         }
@@ -102,35 +128,19 @@ namespace RampSolver
             }
         }
 
-        /// <summary>Lanes that ramps add at a place of a road, and how far its middle moves to the right for them.</summary>
-        private int Lanes(Track t, double s, out double right, int deep = 0)
-        {
-            int n = t.lanes; right = 0;
-            if (deep < 5)
-                foreach (var m in m_Plan.mouths)
-                {
-                    if (m.host != t || m.side == Side.On) continue;
-                    double far = t.kind == Kind.Ramp ? 1e6 : m_Plan.limits.extra + kShortest / 2;
-                    if (m.leaves ? s > m.station || s < m.station - far : s < m.station || s > m.station + far) continue;
-                    int more = Math.Min(Lanes(m.ramp, m.leaves ? m.ramp.first + 1 : m.ramp.Last - 1, out _, deep + 1), m_Most - n); if (more <= 0) continue;
-                    n += more; right += (m.side == Side.Left ? -1 : 1) * more * m_Plan.limits.lane / 2;
-                }
-            return n;
-        }
-
         private void Cut(Track t)
         {
-            var stops = m_Stops[t].OrderBy(x => x.s).ToList(); var free = Solver.Free(m_Plan, t);
+            var stops = m_Stops[t].OrderBy(x => x.s).ToList(); var free = Solver.Free(m_Plan, t, false); var wide = Solver.Free(m_Plan, t, true);
             if (t.level && stops.Count > 2)
             {
                 // A ring has no beginning: it starts at the first road that meets it.
-                stops.RemoveAt(stops.Count - 1); stops.RemoveAt(0); int at = t.Index(stops[0].s), n = t.Count - 1; double by = stops[0].s; var was = free;
-                t = t.Turned(at); free = Enumerable.Range(0, n + 1).Select(i => was[(at + i) % n]).ToArray();
+                stops.RemoveAt(stops.Count - 1); stops.RemoveAt(0); int at = t.Index(stops[0].s), n = t.Count - 1; double by = stops[0].s; var was = free; var was2 = wide;
+                t = t.Turned(at); free = Enumerable.Range(0, n + 1).Select(i => was[(at + i) % n]).ToArray(); wide = Enumerable.Range(0, n + 1).Select(i => was2[(at + i) % n]).ToArray();
                 foreach (var x in stops) x.s -= by; stops.Add(new Stop { s = t.Last, node = stops[0].node });
             }
             for (int i = 0; i + 1 < stops.Count; i++)
             {
-                double a = stops[i].s, b = stops[i + 1].s; int n = stops[i].node; double right; int lanes = Lanes(t, (a + b) / 2, out right);
+                double a = stops[i].s, b = stops[i + 1].s; int n = stops[i].node; double right; int lanes = m_Plan.Lanes(t, (a + b) / 2, out right, m_Most);
                 while (b - a > 1)
                 {
                     // Beside a ramp, until the two are apart, a road stays one piece: the game makes that stretch one surface.
@@ -142,11 +152,11 @@ namespace RampSolver
                         if (!m.leaves && Math.Abs(from - b) < 2) end = b - 60;
                     }
                     double cut = b;
-                    if (!(b - a < kLongest && Good(t, a, b, right, free, true)))
-                        for (double s = Math.Min(a + kLongest, end - (end == b ? kShortest : 0)); ; s -= t.step)
+                    if (!(b - a < kLongest && Good(t, a, b, right, wide, true)))
+                        for (double s = Grid(t, Math.Min(a + kLongest, end - (end == b ? kShortest : 0))); ; s -= t.step)
                         {
-                            if (s < least) { cut = Best(t, a, b, right, free); break; }
-                            if (Good(t, a, s, right, free, false)) { cut = s; break; }
+                            if (s < least) { cut = Best(t, a, b, right, free, wide); break; }
+                            if (Good(t, a, s, right, wide, false)) { cut = s; break; }
                         }
                     int next = cut == b ? stops[i + 1].node : Node();
                     bits.Add(Make(t, a, cut, right, lanes, n, next)); n = next; a = cut;
@@ -154,14 +164,20 @@ namespace RampSolver
             }
         }
 
+        /// <summary>Below this height above the land a road has no pillars.</summary>
+        private const double kHigh = 3;
+
+        /// <summary>The place of the line before a distance: where a pillar can stand is known for those.</summary>
+        private static double Grid(Track t, double s) => t.first + Math.Floor((s - t.first) / t.step + 1e-6) * t.step;
+
         /// <summary>Where nothing is quite right: the place that is the least wrong.</summary>
-        private double Best(Track t, double a, double b, double right, bool[] free)
+        private double Best(Track t, double a, double b, double right, bool[] free, bool[] wide)
         {
-            double best = b, least = b - a > kLongest * 1.4 ? 1e9 : Make(t, a, b, right, 1, 0, 0).off;
-            for (double s = Math.Min(a + kLongest, b - kShortest); s >= a + kShortest; s -= t.step)
+            double best = b, whole = Make(t, a, b, right, 1, 0, 0).off, least = b - a > kLongest * 1.4 ? 1e9 : whole + (whole > 1.2 ? 4 : 0) + (b - a > kLongest ? 1 : 0);
+            for (double s = Grid(t, Math.Min(a + kLongest, b - kShortest)); s >= a + kShortest; s -= t.step)
             {
                 // A pillar on a road is worse than a line that is a little off.
-                double bad = Make(t, a, s, right, 1, 0, 0).off + (free[t.Index(s)] ? 0 : 3) + (s - a < 45 ? 0.6 : 0) + 0.2; if (bad < least) { least = bad; best = s; }
+                double off = Make(t, a, s, right, 1, 0, 0).off, bad = off + (off > 1.2 ? 4 : 0) + (t.y[t.Index(s)] - m_Plan.Ground(t, t.Index(s)) <= kHigh || wide[t.Index(s)] ? 0 : free[t.Index(s)] ? 1.5 : 6) + (s - a > m_Plan.limits.bridge + 1 && t.y[t.Index(s)] - m_Plan.Ground(t, t.Index(s)) > kHigh ? 3 : 0) + (s - a < 45 ? 0.6 : 0) + 0.2; if (bad < least) { least = bad; best = s; }
             }
             return best;
         }
@@ -170,8 +186,8 @@ namespace RampSolver
         private bool Good(Track t, double a, double b, double right, bool[] free, bool last)
         {
             int i = t.Index(a), k = t.Index(b); double high = 0; for (int x = i; x <= k; x++) high = Math.Max(high, t.y[x] - m_Plan.Ground(t, x));
-            if (high > 3 && b - a > m_Plan.limits.bridge + 1) return false;
-            if (!last && high > 3 && !free[k]) return false;
+            if (high > kHigh && b - a > m_Plan.limits.bridge + 1) return false;
+            if (!last && high > kHigh && !free[k]) return false;
             return Make(t, a, b, right, 1, 0, 0).off < kFit;
         }
 

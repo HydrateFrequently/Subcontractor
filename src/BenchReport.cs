@@ -177,10 +177,13 @@ namespace CityMcp
             return bad.Concat(good).Concat(other).ToList();
         }
 
+        /// <summary>What came of the things that were tried, when the number of checks does not say it: the interchanges of the batch.</summary>
+        public string summary;
+
         /// <summary>One line for the chat.</summary>
         public string Line()
         {
-            string s = FormattableString.Invariant($"{Count(Pass)} passed, {Count(Fail)} failed");
+            string s = (string.IsNullOrEmpty(summary) ? "" : summary + ". Checks: ") + FormattableString.Invariant($"{Count(Pass)} passed, {Count(Fail)} failed");
             if (Count(NotRun) > 0) s += FormattableString.Invariant($", {Count(NotRun)} not run");
             return s + (finished ? "" : ". It did not finish: " + (problem ?? "unknown reason").TrimEnd('.'));
         }

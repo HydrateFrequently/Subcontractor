@@ -134,6 +134,7 @@ namespace RampSolver
                     }
                     if (moved > before) { pushed = m.same ? $"{m.a.name} and {m.b.name} have to be level" : $"{m.Over.name} has to pass over {m.Under.name}"; where = m.at; }
                 }
+                foreach (var m in plan.meetings) if (Joint(m)) { double up = OneKind(plan, m); if (up > 0) { moved = Math.Max(moved, up); pushed = $"{m.a.name} and {m.b.name} have to join on the ground or on a bridge"; where = m.at; } }
                 foreach (var t in plan.tracks)
                 {
                     if (t.kind == Kind.Fixed) continue;
@@ -151,6 +152,32 @@ namespace RampSolver
                 if (most > plan.highest + 15) break; most = 0;
             }
             return $"too steep to fit: {pushed} at {where}, and there is no room to climb{(high == null ? "" : ": " + high)}";
+        }
+
+        /// <summary>A new ramp beside the highway or ramp that it leaves or joins.</summary>
+        private static bool Joint(Meeting m) => m.same && !m.a.level && !m.b.level && m.a.floor == null && m.b.floor == null && (m.a.kind == Kind.Ramp || m.b.kind == Kind.Ramp) && m.a.kind != Kind.Fixed && m.b.kind != Kind.Fixed && m.a.kind != Kind.Road && m.b.kind != Kind.Road;
+
+        /// <summary>
+        /// The game cuts a road where it goes from the ground onto a bridge or into a cutting: 2, 4 and 12 m above or below the land. It refuses a joint
+        /// with such a cut in the stretch where the two are one surface (seen in its test city on 2026-12-25). So that stretch lies on the ground, or is
+        /// lifted until all of it is a bridge.
+        /// </summary>
+        private static double OneKind(Plan plan, Meeting m)
+        {
+            const double kGround = 1.5, kBridge = 4.6, kFar = 10; double lo = 1e9, hi = -1e9;
+            foreach (bool a in new[] { true, false })
+            {
+                Track t = a ? m.a : m.b; var l = a ? m.ia : m.ib; int more = (int)(kFar / t.step);
+                for (int i = Math.Max(0, l.Min() - more), e = Math.Min(t.Count - 1, l.Max() + more); i <= e; i++) { double y = t.y[i] - plan.Ground(t, i); lo = Math.Min(lo, y); hi = Math.Max(hi, y); }
+            }
+            double least = hi <= kGround ? -kGround : kBridge; if (lo >= least || hi <= -kBridge && lo > -11.5) return 0;
+            double moved = 0;
+            foreach (bool a in new[] { true, false })
+            {
+                Track t = a ? m.a : m.b; var l = a ? m.ia : m.ib; int more = (int)(kFar / t.step);
+                for (int i = Math.Max(0, l.Min() - more), e = Math.Min(t.Count - 1, l.Max() + more); i <= e; i++) moved = Math.Max(moved, Lift(t, i, plan.Ground(t, i) + least));
+            }
+            return moved;
         }
 
         private static double Lift(Track t, int i, double h)
