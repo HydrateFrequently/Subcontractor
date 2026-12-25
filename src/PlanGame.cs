@@ -48,12 +48,13 @@ namespace CityMcp
                 var joined = Split.Join(n.Select(x => parts[x - 1]).ToList()) ?? throw new ToolError($"Parts {string.Join(", ", n)} do not make one piece: join only parts that share borders.");
                 return joined.Select(p => new double[] { p.x, p.y }).ToList();
             }).GetAwaiter().GetResult();
-            Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin) : null).GetAwaiter().GetResult();
+            Plans.Contents = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? Tools.AreaContents(Margin, Rows(F(a.points))) : null).GetAwaiter().GetResult();
             Plans.Joins = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? JoinList(F(a.points)) : null).GetAwaiter().GetResult();
             Plans.CheckPieces = CheckPieces;
             Plans.NotYet = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? PlanHighway.NotYet(a) : null).GetAwaiter().GetResult();
             Plans.Highways = a => MainThreadSystem.City(() => MainThreadSystem.InCity ? PlanHighway.Contents(a) : null).GetAwaiter().GetResult();
             Plans.Verify = Verify;
+            Plans.Connected = Connected;
             Plans.BuildRoads = Plans.RoadsByTool;
             Plans.RoadsCheck = (roads, which) => MainThreadSystem.City(() => MainThreadSystem.InCity ? MissingRoads(roads, which) : "no city is loaded");
         }
@@ -117,6 +118,9 @@ namespace CityMcp
             return null;
         }
 
+        /// <summary>How many roads and how many buildings a helper is told at its start: 40, and up to 100 in a large area, so that it need not ask again.</summary>
+        private static int Rows(List<float2> area) => math.clamp((int)(Shape.Area(area) / 4000f), 40, 100);
+
         private static string CheckOutlines(List<Plans.Area> areas)
         {
             var sel = Selection.Stay ? Selection.Current?.points : null;
@@ -163,12 +167,21 @@ namespace CityMcp
                 int zoned = await MainThreadSystem.City(() => Zoned(p));
                 if (zoned == 0) return $"there is no zoning in the area, although the plan asks for {area.zone}.";
             }
+            return await Connected(area, made);
+        }
+
+        /// <summary>Power and water of the plan's buildings in the area. Problem, "" to wait for the game to run, Plans.CityWide and what the whole city lacks, or null.</summary>
+        private static async Task<string> Connected(Plans.Area area, IReadOnlyCollection<string> made)
+        {
+            var p = F(area.points);
             // The game connects new buildings a little later, and only while it runs.
             for (int i = 0; i < 15; i++)
             {
                 var (missing, paused) = await MainThreadSystem.City(() => Utilities(p, made));
                 if (missing == null) return null;
                 if (paused) return "";
+                string lacks = await MainThreadSystem.City(() => (string)Lacks());
+                if (lacks != null && i > 1) return Plans.CityWide + "the city " + lacks;
                 if (i == 14) return missing;
                 await Task.Delay(2000);
             }
@@ -287,7 +300,7 @@ namespace CityMcp
                 if (kind == null) continue;
                 list.Add((inside ? 0f : d, new JObject { ["id"] = Fmt.Id(node), ["at"] = new JArray(Fmt.R(at.x), Fmt.R(at.y)), ["kind"] = kind, ["road"] = road, ["past_edge_m"] = Mathf.Round(inside ? 0f : d) }));
             }
-            return list.Count == 0 ? null : new JArray(list.OrderBy(x => x.d).Take(40).Select(x => x.o));
+            return list.Count == 0 ? null : new JArray(list.OrderBy(x => x.d).Take(80).Select(x => x.o));
         }
 
         private static int Zoned(List<float2> area)
@@ -310,6 +323,20 @@ namespace CityMcp
                 }
             return n;
         }
+
+        /// <summary>
+        /// What the whole city makes too little of, for "the city ...", or null. The game marks a building as connected only when it gets enough, so
+        /// without a power plant every building seems to be cut off. More delivered than made is an import: then a building without is really cut off.
+        /// </summary>
+        internal static object Lacks()
+        {
+            var e = City.Sys<ElectricityStatisticsSystem>();
+            var w = City.Sys<WaterStatisticsSystem>();
+            string power = Short(e.production, e.consumption, e.fulfilledConsumption, "power"), water = Short(w.freshCapacity, w.freshConsumption, w.fulfilledFreshConsumption, "water");
+            return power != null && water != null ? power + " and " + water : power ?? water;
+        }
+
+        private static string Short(int made, int wanted, int got, string what) => got > made ? null : made == 0 ? "makes no " + what : made < wanted ? "makes too little " + what : null;
 
         private static (string missing, bool paused) Utilities(List<float2> area, IReadOnlyCollection<string> made)
         {

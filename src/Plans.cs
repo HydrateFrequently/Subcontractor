@@ -60,6 +60,8 @@ namespace CityMcp
             public bool emptyAgain;
             /// <summary>The problem the mod's check found, when the planner's model is to mend the area next.</summary>
             public string mend;
+            /// <summary>Its power and water still have to be looked at: the game was paused, or the whole city lacks them.</summary>
+            public bool later;
             public int retries, finished;
             public DateTime retryAt;
             public string Tag(int plan) => $"plan {plan} area {n}";
@@ -74,6 +76,8 @@ namespace CityMcp
             public JArray roads;
             public int roadsCost;
             public bool roadsBuilt, planLogged;
+            /// <summary>Later runs for this plan.</summary>
+            public bool looking;
             public readonly List<string> demolish = new List<string>();
             public readonly HashSet<string> made = new HashSet<string>();
             /// <summary>What the main roads made: helpers do not demolish them.</summary>
@@ -173,6 +177,15 @@ namespace CityMcp
         }
         /// <summary>Checks a finished area. Problem text, "" when it has to wait (the game is paused), or null when fine.</summary>
         public static Func<Area, IReadOnlyCollection<string>, Task<string>> Verify;
+        /// <summary>Only power and water of an area, for later. Answers as Verify does.</summary>
+        public static Func<Area, IReadOnlyCollection<string>, Task<string>> Connected;
+        /// <summary>
+        /// Starts a check's answer when the whole city makes too little power or water. No area's fault, and nothing that a mending inside the area can
+        /// solve: ten of them looked around for nothing in the owner's city of 2026-12-25.
+        /// </summary>
+        public const string CityWide = "city: ";
+        /// <summary>Seconds between two looks at the areas whose power and water are still open. Settable for the tests.</summary>
+        public static double LaterWait = 10;
         /// <summary>Builds the main roads (build_road steps). Error text or null.</summary>
         public static Func<JArray, Task<string>> BuildRoads;
         /// <summary>
@@ -331,7 +344,8 @@ namespace CityMcp
 
         // ---- the planner's tool ----
 
-        public static object Propose(JObject a)
+        /// <param name="lacks">What the whole city lacks, such as "makes no power", or null.</param>
+        public static object Propose(JObject a, string lacks = null)
         {
             if (!Available) throw new ToolError(Unavailable);
             lock (s_Lock)
@@ -402,7 +416,8 @@ namespace CityMcp
             {
                 ok = true,
                 stored = (pieces.Count > 0 ? $"{pieces.Count} highway pieces, " : "") + $"{areas.Count} areas, {roads.Count} main roads, about {Total(plan)} in city money",
-                next = "The plan is shown to the player with numbered outlines. End your reply now with a two-line summary. The player builds it with Build all or Build next, or types a change; then call propose_plan again with the whole changed plan. get_plan shows it again, also in a later conversation.",
+                next = (lacks == null ? "" : $"First: the city {lacks}. Unless a brief already gives a spot for it where a dry_run of place_building fitted, find one now, put prefab, spot and road into that area's brief, make the area large enough, and call propose_plan again. Then: ")
+                    + "The plan is shown to the player with numbered outlines. End your reply now with a two-line summary. The player builds it with Build all or Build next, or types a change; then call propose_plan again with the whole changed plan. get_plan shows it again, also in a later conversation.",
             };
         }
 
@@ -770,6 +785,8 @@ namespace CityMcp
             p.state = "done";
             Undo.Keep = null;
             Chat.Note($"The plan is built: {p.areas.Count(x => x.state == "done")} of {p.areas.Count(x => x.state != "removed")} areas, {p.spent} in city money." + Replaced(p), "cost");
+            var lacks = p.areas.Where(x => x.later && x.state == "done" && x.note != null && x.note.StartsWith("the city")).Select(x => x.note).Distinct().ToList();
+            if (lacks.Count > 0) Chat.Note("Still missing: " + string.Join("; ", lacks) + ". Nothing was mended for that. The areas are checked again when it does.", "cost");
             Chat.PlanBusy(false);
             Chat.Touch();
         }
@@ -977,7 +994,7 @@ namespace CityMcp
                 }
                 else
                 {
-                    if (problem == "") { a.note = "power and water are checked when the game runs"; problem = null; }
+                    if (StillOpen(a, problem)) { problem = null; if (!p.looking) { p.looking = true; Task.Run(() => Later(p)); } }
                     if (problem != null && !a.repaired && !p.stopping && Available)
                     {
                         // Once to the planner's model: it waits for a place among the helpers, as any job.
@@ -995,6 +1012,55 @@ namespace CityMcp
                     }
                 }
                 Schedule(p);
+            }
+        }
+
+        /// <summary>Whether power and water of an area are still open after a look, with the note that says why. Under s_Lock.</summary>
+        private static bool StillOpen(Area a, string problem)
+        {
+            a.later = problem != null && (problem == "" || problem.StartsWith(CityWide));
+            if (a.later) a.note = problem == "" ? "power and water are checked when the game runs" : problem.Substring(CityWide.Length);
+            return a.later;
+        }
+
+        /// <summary>Looks again at finished areas whose power and water were still open, until all are known or the plan is gone.</summary>
+        private static async Task Later(Plan p)
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(LaterWait));
+                List<Area> open;
+                List<string> made;
+                lock (s_Lock)
+                {
+                    open = s_Plan != p || p.state == "ended" ? new List<Area>() : p.areas.Where(x => x.later && x.state == "done").ToList();
+                    if (open.Count == 0) { p.looking = false; return; }
+                    made = p.made.ToList();
+                }
+                foreach (var a in open)
+                {
+                    string problem;
+                    try { problem = Connected == null ? null : await Connected(a, made); }
+                    catch (Exception e) { Mod.log.Warn("plan check, later: " + e.Message); continue; }
+                    lock (s_Lock)
+                    {
+                        if (s_Plan != p || p.state == "ended") break;
+                        if (a.state != "done" || !a.later || StillOpen(a, problem)) continue;
+                        if (Mod.Diagnostics) Mod.log.Info($"Plan {p.id}: area {a.n} later check: {problem ?? "passed"}");
+                        a.note = problem == null ? null : Cut(problem, 300);
+                        if (problem != null && p.state == "building" && !a.repaired && !p.stopping && Available)
+                        {
+                            a.repaired = true;
+                            a.retries = 0;
+                            a.state = "waiting";
+                            a.mend = Cut(problem, 600);
+                            a.note = "to be mended";
+                            Schedule(p);
+                        }
+                        else if (problem != null) Chat.Note($"Area {a.n} of the plan: {a.note}", "cost");
+                        Chat.Touch();
+                    }
+                }
             }
         }
 

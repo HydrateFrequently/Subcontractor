@@ -62,7 +62,7 @@ namespace CityMcp
         /// One prompt to the player's own agent with the fixed model and effort, with a limit of calls and minutes. Adds its time, calls and cost to the report
         /// under this id. seen: every tool call that was not refused, on another thread.
         /// </summary>
-        private async Task<Ran> RunAgent(string id, string who, string prompt, Action<string, JObject, JObject> seen)
+        private async Task<Ran> RunAgent(string id, string who, string prompt, Action<string, JObject, JObject> seen, Action<string> refusedCall = null)
         {
             m_Report.setup["Agent and helpers"] = FormattableString.Invariant($"{kModel}, effort {kEffort}, no helpers");
             string rules = Rules.Text();
@@ -75,7 +75,7 @@ namespace CityMcp
             Action<string, JObject, JObject, long, string> count = (tool, args, answer, ms, job) =>
             {
                 Interlocked.Increment(ref calls);
-                if (answer["isError"] != null) { Interlocked.Increment(ref refused); return; }
+                if (answer["isError"] != null) { Interlocked.Increment(ref refused); refusedCall?.Invoke(tool); return; }
                 seen(tool, args, answer);
             };
             for (int i = 0; i < 60 && (Chat.Busy || Chat.Queued); i++) await Task.Delay(500, m_Stop); // the part before may have been stopped just now

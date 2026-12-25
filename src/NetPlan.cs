@@ -938,7 +938,7 @@ namespace CityMcp
                 if (n.chosen != null)
                 {
                     var c = n.chosen; houses += c.gone.Count;
-                    j[c.design.solved ? "made_to_measure" : "prefab"] = c.design.name; j["size_m"] = Math.Round(c.design.size); j["at"] = P(c.at); if (c.moved > 1f) j["moved_m"] = Math.Round(math.distance(c.at, n.at));
+                    j[c.design.solved ? "made_to_measure" : "prefab"] = c.design.name; j["made_by"] = c.design.solved ? "Instachange" : c.design.made ? "the mod" : "ready-made"; if (!c.design.solved && n.problem != null) j["not_instachange"] = n.problem; j["size_m"] = Math.Round(c.design.size); j["at"] = P(c.at); if (c.moved > 1f) j["moved_m"] = Math.Round(math.distance(c.at, n.at));
                     if (c.design.weave != null) j["weaves"] = true;
                     if (c.rest.Count > 0) j["open_ends"] = new JArray(c.rest.Select(m => P(m.At)));
                 }

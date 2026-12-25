@@ -364,7 +364,7 @@ namespace CityMcp
             Func<string, string> named = n => { var p = place(n); return FormattableString.Invariant($"{n} {p.x:0}, {p.y:0}"); }; // as the window writes a point that the player clicked
             string prompt = $"Build a highway network of \"{kHighway}\". There is a highway at {named("Point A")} and {named("Point D")} already. A new through highway goes from it at Point A to {named("Point B")}, where it stays open. "
                 + $"A second new highway ends on the through highway at {named("Point C")} and goes to Point D, where it joins the existing highway. On the second highway, at {named("Point E")}, comes an exit for a city road that crosses it later. Join everything with interchanges, so that traffic gets from every end to every other. Build nothing else.";
-            JObject last = null; int networks = 0;
+            JObject last = null; int networks = 0, networksRefused = 0;
             // Interchanges that the agent places by itself: their own pieces are ramps, and the ends they bring along are expected.
             var placed = new System.Collections.Concurrent.ConcurrentQueue<Junction>();
             var ran = await RunAgent(id, who, prompt, (tool, args, answer) =>
@@ -383,9 +383,9 @@ namespace CityMcp
                 System.Threading.Interlocked.Increment(ref networks);
                 var data = BenchReport.Answer(answer).data;
                 if (data?["junctions"] is JArray j && j.Count > 0) System.Threading.Volatile.Write(ref last, data);
-            });
+            }, tool => { if (tool == "build_network") System.Threading.Interlocked.Increment(ref networksRefused); });
             var used = Usage.Prompt(); var turns = Usage.Turns();
-            m_Report.Add(id + ".targets", who + ": compared with the targets", true, BenchReport.Targets(ran.seconds, used.output, turns.turns ?? 0, ran.refused) + FormattableString.Invariant($"; build_network was called {networks} times"));
+            m_Report.Add(id + ".targets", who + ": compared with the targets", true, BenchReport.Targets(ran.seconds, used.output, turns.turns ?? 0, ran.refused) + FormattableString.Invariant($"; build_network was called {networks + networksRefused} times, {networksRefused} refused"));
             var junctions = last != null ? Junctions(last, place) : new[] { "Point A", "Point C", "Point D", "Point E" }.Select(n => new Junction { name = n, at = place(n), size = 700f, prefab = "not named", text = n }).ToList();
             junctions.AddRange(placed);
             await Measure(id, "The agent's network", before, box, junctions, null, new List<float2> { place("Point B") }, 5, m_Wet ? (float2?)place("Point C") : null, m_Wet ? c + Turned(s_AgentSketch.lines[1][1], m_Turn) : default);

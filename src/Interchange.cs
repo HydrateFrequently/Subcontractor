@@ -463,13 +463,16 @@ namespace CityMcp
             await MainThreadSystem.City(() => Mainline.Find(id, t0)); // a wrong id is said at once
             if (!dry) await Saves.BeforeWrite();
             // One exact ready-made one was named: then only that. A type is for Instachange first too.
+            string instead = ""; // said when Instachange was asked and it is not its own: the agent could not tell the player
             var question = prefab != null ? null : await MainThreadSystem.City(() => Question(id, t0, joins, toward, type, crossing));
             if (question != null)
             {
                 var found = await SolveInterchange.Ask(question, true); found.plans.RemoveAll(p => p.Size > max);
                 var made = await SolveInterchange.Build(found, dry, true, refused); if (made != null) return made;
                 if (refused.Count == 0) refused.AddRange(found.Why.Take(2));
+                instead = "Instachange had none that could be built here" + (refused.Count > 0 ? $" ({refused[0]})" : "") + ", so this one is not from it: tell the player. ";
             }
+            else if (prefab == null) instead = "Instachange has none for this kind of junction, so this one is not from it. ";
             // Each choice at the place that was asked for first, then further along the highway both ways: ready-made without weaving, the same with a
             // compact join, one made to measure, a very large ready-made one, and one that weaves only when nothing else can be built.
             var passes = onlyMade ? new[] { (0, 9, true) } : prefab != null ? new[] { (0, 9, false) } : asked ? new[] { (0, 9, false), (0, 9, true) }
@@ -513,11 +516,11 @@ namespace CityMcp
                         var d = f.design; bool weaves = d.weave != null;
                         return new
                         {
-                            ok = true, dry_run = dry ? true : (bool?)null, prefab = d.name, untrusted_title = d.title == null ? null : Fmt.Untrusted(d.title), size_m = Math.Round(d.size), made_to_measure = d.made ? true : (bool?)null, r.cost,
+                            ok = true, dry_run = dry ? true : (bool?)null, prefab = d.name, made_by = d.made ? "the mod" : "ready-made", untrusted_title = d.title == null ? null : Fmt.Untrusted(d.title), size_m = Math.Round(d.size), made_to_measure = d.made ? true : (bool?)null, r.cost,
                             weaves_over_m = weaves ? Math.Round(d.weave.Value) : (double?)null, roundabout = d.ring ? true : (bool?)null, steepest_ramp_percent = Math.Round(Steepest(f) * 100f, 1),
                             tightest_highway_bend_m = f.Tight ? Math.Round(f.bend) : (double?)null, past_targets = f.past, others = Others(fits, f), missing_directions = d.missing > 0 ? d.missing : (int?)null,
                             moved_along_the_highway_m = by == 0f ? (float?)null : math.abs(by), replaced_segments = f.gone.Count, ends = r.ends, created = r.created, warnings = r.warnings,
-                            note = (dry ? "Nothing was built. To take one of the others, call again with its prefab. " : "") + (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ")
+                            note = (dry ? "Nothing was built. To take one of the others, call again with its prefab. " : "") + instead + (by == 0f ? "" : "It did not fit at the place given, so it stands further along the highway. ")
                                 + (d.made && !asked ? "No ready-made one without weaving could be built here, or only a far larger one, so this one is made to measure. " : "")
                                 + (f.Tight ? $"The highway bends at {f.bend:0} m where it joins, tighter than the usual {kHighway:0} m: nothing with a wider bend fitted. " : "")
                                 + (weaves && !asked ? "Every type without weaving was refused here, so this one weaves: tell the player. " : "") + (f.spare ? "It has one more open arm than was asked for. " : "") + "Ends with roads 1 are open: build the other road from them, by id.",

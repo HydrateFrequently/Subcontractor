@@ -223,10 +223,11 @@ namespace CityMcp
                         prepare = op =>
                         {
                             op.entities = new List<Entity>(); kept = 0;
+                            var ours = new HashSet<Entity>(made.Where(x => x.road).Select(x => x.entity));
                             foreach (var x in made)
                             {
                                 // A piece that was changed since stays, and the answer says so; the rest of a network is still taken back.
-                                if (x.road) { string w; var l = Parts(x, x.prefab, out w); if (w != null) { wrong = w; kept++; if (kept == made.Count) throw new ToolError(wrong); continue; } op.entities.AddRange(l); }
+                                if (x.road) { string w; var l = Parts(x, x.prefab, out w, ours: ours); if (w != null) { wrong = w; kept++; if (kept == made.Count) throw new ToolError(wrong); continue; } op.entities.AddRange(l); }
                                 else if (!Alive(x.entity)) continue;
                                 else if (math.distance(EM.GetComponentData<Transform>(x.entity).m_Position, x.at) > 1f) theirs = true; // the player moved it
                                 else op.entities.Add(x.entity);
@@ -297,8 +298,9 @@ namespace CityMcp
         /// <summary>
         /// What is left of a segment: itself, or the pieces it was split into. An empty list: it is gone.
         /// wrong: it is there, but no longer only the agent's work, so it must not be touched.
+        /// ours: what the same step built, which does not count as built over it: two ramps of one interchange may run into each other for a while.
         /// </summary>
-        private static List<Entity> Parts(Track x, Entity prefab, out string wrong, Entity other = default)
+        private static List<Entity> Parts(Track x, Entity prefab, out string wrong, Entity other = default, HashSet<Entity> ours = null)
         {
             const string kForget = " Nothing was undone here. Take it back by hand, or drop it from the list with forget.";
             wrong = null;
@@ -314,7 +316,7 @@ namespace CityMcp
                     bool on = On(x.curve, c), same = e == x.entity || o != null && x.order != null && o.Value.x <= x.order.Value.y && o.Value.y >= x.order.Value.x || on && Heirs.Of(Id(x.entity, x.order), Id(e, o));
                     if (on && same) { if (Prefab(e) == prefab || Prefab(e) == other) r.Add(e); else wrong = "The type of this road was changed since." + kForget; }
                     else if (e == x.entity) wrong = "This road was joined with another one or reshaped since, so it is not only the agent's road any more." + kForget;
-                    else covered |= EM.HasComponent<RoadData>(Prefab(e)) == road && Over(x.curve, c);
+                    else covered |= ours?.Contains(e) != true && EM.HasComponent<RoadData>(Prefab(e)) == road && Over(x.curve, c);
                 }
             if (wrong == null && covered) wrong = "This road was joined with another one or built again since, so it is not only the agent's road any more." + kForget;
             if (wrong != null) r.Clear();

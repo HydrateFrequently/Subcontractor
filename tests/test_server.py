@@ -596,6 +596,14 @@ try:
     cmd("plan retry 0.3"); tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan next"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="error: 529 Overloaded", retry=True)
     m2 = g.call("/chat/next"); s = cmd("show"); ok("review 6: Build next tries the area again after the wait, and the plan keeps running meanwhile", m2.get("area") == 1 and m2.get("job") != m["job"] and s["plan"]["state"] == "building", (m2, s["plan"]))
     g.event("jobend", job=m2["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "paused"); ok("review 6: then it stops after that one area", [a["state"] for a in s["plan"]["areas"]] == ["done", "waiting"], s["plan"]); cmd("plan end"); cmd("plan retry 30")
+    # The owner's city of 2026-12-25: no power plant at all, ten mendings that could not help, and areas that were never looked at after a pause
+    cmd("plan checkcity"); tool(g, "propose_plan", summary="r", areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); s = until(lambda s: s["plan"]["state"] == "done")
+    ok("a city without power is no area's fault: nothing is mended, and the player is told", s["plan"]["areas"][0]["state"] == "done" and s["plan"]["areas"][0]["note"] == "the city makes no power" and any("Still missing: the city makes no power" in x["text"] for x in s["messages"]), s["plan"])
+    cmd("plan laterok"); s = until(lambda s: not s["plan"]["areas"][0].get("note")); ok("  and the area is looked at again once there is power", not s["plan"]["areas"][0].get("note"), s["plan"]); cmd("plan end")
+    cmd("plan checkpaused"); tool(g, "propose_plan", summary="r", areas=[A(0), A(1)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); m2 = g.call("/chat/next")
+    s = until(lambda s: s["plan"]["areas"][0]["state"] == "done"); note = s["plan"]["areas"][0].get("note") or ""; cmd("plan laterbad"); g.event("jobend", job=m2["job"], how="done") if m2.get("area") == 2 else None
+    s = until(lambda s: any("has no power" in x["text"] for x in s["messages"]) or any(a["state"] in ("waiting", "mending") and a["n"] == 1 for a in s["plan"]["areas"])); ok("an area that ended while the game was paused is checked later, and a real fault is mended or told", "when the game runs" in note and s["plan"]["areas"][0]["state"] != "failed" and "power" in json.dumps(s["plan"]["areas"][0]) + json.dumps(s["messages"][-3:]), (note, s["plan"]))
+    cmd("plan end"); cmd("plan checkok")
     # 7: the demolition list and the tools hold for mending jobs too; helpers keep the main roads
     cmd("plan checkfail"); tool(g, "propose_plan", summary="r", areas=[A(0)]); cmd("plan all"); m = g.call("/chat/next"); g.event("jobend", job=m["job"], how="done"); m = g.call("/chat/next")
     e1, r1 = tool(g, "bulldoze", m["job"], ids=["5:1"]); e2, r2 = tool(g, "paint", m["job"]); e3, r3 = tool(g, "replace_road", m["job"], ids=["5:1"])
