@@ -103,15 +103,22 @@ namespace RampSolver
             {
                 bool a = sides[h.k] == 'A'; var c = h.road.At(-j, out _); double b = h.Beside(j), g = h.Along(b), n = g + (h.angle - kPi / 2) * 0.3, slant = 38 * kPi / 180, far = Math.Max(k("reach"), j * 1.2 + 190);
                 string off = h.Name("off"), on = h.Name("on"), loop = h.Name("loop");
-                if (a || all) if (plan.Reach(off, h.host, b - far, true, new[] { L(c - V.Along(n) * 150, g - slant), L(c, n) }, new[] { 150.0, 110 }, l, 0.5, out why) == null) return why;
-                if (!a || all) if (plan.Reach(on, h.host, b + far, false, new[] { L(c, n), L(c + V.Along(n) * 150, g + slant) }, new[] { 110.0, 150 }, l, 0.5, out why) == null) return why;
+                // On a bent highway the slanted line starts further round, so that it does not run back over the highway.
+                if (a || all) if (plan.Reach(off, h.host, b - far, true, new[] { L(c - V.Along(n) * 150, Math.Min(g - slant, h.Along(b - far) - 0.3)), L(c, n) }, new[] { 150.0, 110 }, l, 0.5, out why) == null) return why;
+                if (!a || all) if (plan.Reach(on, h.host, b + far, false, new[] { L(c, n), L(c + V.Along(n) * 150, Math.Max(g + slant, h.Along(b + far) + 0.3)) }, new[] { 110.0, 150 }, l, 0.5, out why) == null) return why;
                 plan.Join(c, 40, "road", off, on);
                 // The loop: with the road for a bit, then to the right all the way round.
                 // It meets the road at an angle that a junction can have.
-                var p = h.road.At(-start, out double way); double meet = 40 * kPi / 180; way += a ? -meet : meet; double s = h.Beside(start) + (a ? -200 : 200);
-                Track t;
-                if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, 170, false);
-                else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out why, Side.Right, new[] { -1.0 }, -170, false);
+                // On a bent highway that can leave about half a turn, which only fits with a detour of kilometres: then another angle.
+                var p = h.road.At(-start, out double along); double s = h.Beside(start) + (a ? -200 : 200); Track t = null; why = null;
+                foreach (double meet in new[] { 40.0, 55, 25, 70 })
+                {
+                    double way = along + (a ? -meet : meet) * kPi / 180; string no;
+                    if (a) t = plan.Reach(loop, h.host, s, false, new[] { L(p, way + kPi) }, new[] { r }, plan.limits.loop, 0.5, out no, Side.Right, new[] { -1.0 }, 170, false);
+                    else t = plan.Reach(loop, h.host, s, true, new[] { L(p, way) }, new[] { r }, plan.limits.loop, 0.5, out no, Side.Right, new[] { -1.0 }, -170, false);
+                    if (t != null && t.Length > 8 * r + 500) { no = $"{loop}: a detour of {t.Length:0} m"; Crossings.Drop(plan, t); t = null; }
+                    if (t != null) break; why = why ?? no;
+                }
                 if (t == null) return why;
                 plan.Join(p, 38, "road", loop);
             }

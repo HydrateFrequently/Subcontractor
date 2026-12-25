@@ -13,7 +13,7 @@ using RampSolver;
 /// </summary>
 internal static class SolverTest
 {
-    private static int s_Bad, s_Good;
+    private static int s_Bad, s_Good, s_Posts, s_OnRoad; private static readonly List<string> s_Where = new List<string>();
     private static readonly object s_Lock = new object();
     private static void Check(bool ok, string what) { lock (s_Lock) { if (ok) s_Good++; else { s_Bad++; Console.WriteLine("FAIL " + what); } } }
 
@@ -101,6 +101,12 @@ internal static class SolverTest
             Check(b.length > 12, $"{what}: a piece of {b.track} is {b.length:0} m short"); Check(b.length < 200, $"{what}: a piece of {b.track} is {b.length:0} m long");
             Check(b.off < 1.5, $"{what}: a piece of {b.track} of {b.length:0} m is {b.off:0.0} m beside its line at {b.a.Flat}");
             foreach (var e in new[] { Tuple.Create(b.a, b.from), Tuple.Create(b.d, b.to) }) { var n = c.nodes[e.Item2]; double d = (n.Flat - e.Item1.Flat).Length; Check(d < 10 && Math.Abs(n.y - e.Item1.y) < 1, $"{what}: {b.track} ends {d:0.0} m from its node, {Math.Abs(n.y - e.Item1.y):0.0} m in height, at {n.Flat}"); }
+        }
+        // The posts at the nodes: where they stand on a road below, counted for the last line.
+        foreach (var g in p.tracks.Where(t => t.kind == Kind.Ramp || t.kind == Kind.Main || t.kind == Kind.Road))
+        {
+            var free = Solver.Free(p, g, false);
+            foreach (var b in c.bits) if (b.track == g.name) { double s = g.Nearest(b.a.Flat); int i = g.Index(s); if (g.y[i] - p.Ground(g, i) <= 3) continue; Interlocked.Increment(ref s_Posts); if (!free[i]) { Interlocked.Increment(ref s_OnRoad); lock (s_Lock) s_Where.Add($"{what}: {b.track} at {b.a.Flat}"); } }
         }
         // The right turns are on the outside: exits before every entry, except between the loops of a cloverleaf.
         foreach (var m in p.mouths) if (m.ramp.name.StartsWith("right") && m.host.kind == Kind.Main) foreach (var o in p.mouths) if (o.host == m.host && o.leaves != m.leaves) Check(o.station > m.station == m.leaves, $"{what}: {m.ramp.name} lies inside of {o.ramp.name}");
@@ -285,6 +291,7 @@ internal static class SolverTest
         foreach (string x in slow) Console.WriteLine("slow: " + x);
         foreach (string x in hills) Console.WriteLine("hills, nothing fits: " + x);
         foreach (string x in none) Console.WriteLine("nothing fits: " + x); Check(none.Count < 15, none.Count + " settings give nothing");
+        Check(s_OnRoad <= 0.01 * s_Posts, $"{s_OnRoad} of {s_Posts} pillars stand on a road below: " + string.Join("; ", s_Where.Take(8))); Console.WriteLine($"pillars on a road below: {s_OnRoad} of {s_Posts}");
         Console.WriteLine($"{(s_Bad == 0 ? "ok" : "BAD")}: {s_Good} checks passed, {s_Bad} failed, {n} cases, {watch.Elapsed.TotalSeconds:0} s");
         return s_Bad == 0 ? 0 : 1;
     }

@@ -165,7 +165,7 @@ namespace RampSolver
         }
 
         /// <summary>Below this height above the land a road has no pillars.</summary>
-        private const double kHigh = 3;
+        internal const double kHigh = 3;
 
         /// <summary>The place of the line before a distance: where a pillar can stand is known for those.</summary>
         private static double Grid(Track t, double s) => t.first + Math.Floor((s - t.first) / t.step + 1e-6) * t.step;

@@ -346,8 +346,12 @@ namespace RampSolver
         public double dig = 9;
         /// <summary>The longest piece of a bridge, and how far beside a road below a pillar has to stand.</summary>
         public double bridge = 80, pillar = 3;
-        /// <summary>How far the frame of a pillar reaches across its road. The game takes the one that is nearest to the road's width less 1 m.</summary>
-        public double Frame(Track t) => Math.Max(0, t.width - 1);
+        /// <summary>
+        /// How far from the middle of a road its posts stand: one below the middle of a narrow road, two below a wide one (0: one). The game chooses the
+        /// frame that is nearest to the road's width less 1 m, and the frame says where its posts are; it does not look at what lies below. The frame
+        /// itself ends 3 m under the surface, clear of the road below. Read from the game's code and road types on 2026-12-25 (SubObjectSystem).
+        /// </summary>
+        public double Post(Track t, int lanes) => t.kind == Kind.Road || t.level ? t.width < 14 ? 0 : 6 : lanes <= 2 ? 0 : lanes == 3 ? 4 : lanes == 4 ? 5.75 : 7.25;
         public double loop = 50, ramp = 65;
         /// <summary>The least distance between an entry and the next exit on the same side; closer than this traffic weaves.</summary>
         public double weave = 600;

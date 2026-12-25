@@ -125,30 +125,37 @@ namespace RampSolver
         }
 
         /// <summary>
-        /// For each place of a track whether a pillar can stand there: not on a road below, with its extra lanes, and not right beside it. wide: counted
-        /// as a frame that reaches across most of the road, which matters where the roads cross at a slant; with some room to spare; otherwise as one post in the middle.
+        /// For each place of a track whether its posts can stand there: not on a road below, with its extra lanes, and not right beside it.
+        /// wide: with some room to spare.
         /// </summary>
         public static bool[] Free(Plan p, Track up, bool wide)
         {
-            var free = Enumerable.Repeat(true, up.Count).ToArray(); double half = wide ? p.limits.Frame(up) / 2 : 0;
+            var free = Enumerable.Repeat(true, up.Count).ToArray(); var posts = new V[up.Count][];
             foreach (var m in p.meetings)
             {
                 if (m.same || m.Over != up) continue;
-                var low = m.Under; int more = 1 + (int)Math.Ceiling((2 * p.limits.lane + half + p.limits.pillar) / up.step), a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - more), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + more);
-                var il = m.aOver ? m.ib : m.ia; int beyond = 4 + (int)Math.Ceiling(half / low.step), from = Math.Max(0, il.Min() - beyond), to = Math.Min(low.Count - 1, il.Max() + beyond);
+                var low = m.Under; int more = 1 + (int)Math.Ceiling((2 * p.limits.lane + 10 + p.limits.pillar) / up.step), a = Math.Max(0, (m.aOver ? m.ia : m.ib).Min() - more), b = Math.Min(up.Count - 1, (m.aOver ? m.ia : m.ib).Max() + more);
+                var il = m.aOver ? m.ib : m.ia; int beyond = 4 + (int)Math.Ceiling(10 / low.step), from = Math.Max(0, il.Min() - beyond), to = Math.Min(low.Count - 1, il.Max() + beyond);
                 for (int j = from; j <= to; j++)
                 {
                     double right = 0; int lanes = low.kind == Kind.Fixed ? low.lanes : p.Lanes(low, low.Station(j), out right, 5);
                     double near = low.width / 2 + p.limits.pillar + (wide ? 2 : 0) + Math.Max(0, lanes - low.lanes) * p.limits.lane / 2; var at = right == 0 ? low.p[j] : low.Beside(low.Station(j), right, out _);
-                    for (int i = a; i <= b; i++)
-                    {
-                        if (!free[i]) continue; var d = at - up.p[i];
-                        if (half > 0) { var r = V.Right(up.heading[i]); d = d - r * Math.Max(-half, Math.Min(half, d.Dot(r))); }
-                        if (d.Length < near) free[i] = false;
-                    }
+                    for (int i = a; i <= b; i++) if (free[i]) foreach (var q in posts[i] ?? (posts[i] = Posts(p, up, i))) if ((at - q).Length < near) { free[i] = false; break; }
                 }
             }
             return free;
+        }
+
+        /// <summary>Where the posts of a pillar stand at a place. Where a lane begins or ends the game may take those of either side: all of them.</summary>
+        private static V[] Posts(Plan p, Track up, int i)
+        {
+            var r = new List<V>();
+            foreach (int side in new[] { -1, 1 })
+            {
+                double s = up.Station(i), right; int lanes = p.Lanes(up, s + side * 2, out right, 5); double off = p.limits.Post(up, lanes);
+                foreach (double x in off == 0 ? new[] { right } : new[] { right - off, right + off }) { var q = up.p[i] + V.Right(up.heading[i]) * x; if (r.All(z => (z - q).Length > 0.1)) r.Add(q); }
+            }
+            return r.ToArray();
         }
 
         /// <summary>A bridge needs a place for a pillar at least every so many metres, and none may stand on a road below.</summary>
@@ -159,7 +166,7 @@ namespace RampSolver
                 var free = Free(p, t, false);
                 for (int i = 0, run = 0; i < free.Length; i++)
                 {
-                    run = free[i] ? 0 : run + 1;
+                    run = free[i] || t.y[i] - p.Ground(t, i) <= Pieces.kHigh ? 0 : run + 1; // near the ground it stands on that
                     if ((run + 1) * t.step > p.limits.bridge) return $"{t.name} has no place for a pillar over {Math.Round((run + 1) * t.step)} m at {t.p[i]}";
                 }
             }
