@@ -15,6 +15,8 @@ namespace RampSolver
         public double ahead, behind;
         /// <summary>It is there already and keeps its heights.</summary>
         public bool stays;
+        /// <summary>Highways that are there and that its legs run into, at most one for each leg. See Stumps.</summary>
+        public readonly List<Stump> stumps = new List<Stump>();
         public static Highway Bent(string name, V at, double heading, double radius = 0, double half = 1500, int lanes = 3, double gap = 24) => new Highway { middle = Track.Arc(name, at, heading, radius, half), lanes = lanes, gap = gap };
     }
 
@@ -92,7 +94,11 @@ namespace RampSolver
             r.inside = inside?.Select(v => new V(-v.x, v.z)).ToArray();
             return r;
         }
-        private static Highway Mirrored(Highway h) => h == null ? null : new Highway { middle = h.middle.Mirrored(), lanes = h.lanes, gap = h.gap, ahead = h.ahead, behind = h.behind, stays = h.stays };
+        private static Highway Mirrored(Highway h)
+        {
+            if (h == null) return null; var r = new Highway { middle = h.middle.Mirrored(), lanes = h.lanes, gap = h.gap, ahead = h.ahead, behind = h.behind, stays = h.stays };
+            foreach (var s in h.stumps) r.stumps.Add(s.Mirrored()); return r;
+        }
 
         public Plan Begin(string type)
         {

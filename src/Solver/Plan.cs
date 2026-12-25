@@ -78,6 +78,9 @@ namespace RampSolver
         public double Floor(Track t, int i) => Floors(t)[i];
         private readonly Dictionary<Track, double[]> m_Ends = new Dictionary<Track, double[]>();
         private readonly Dictionary<Track, double[]> m_Floor = new Dictionary<Track, double[]>();
+        /// <summary>Whether two carriageways are the two directions of one highway: A+ and A-, also where one goes on as "A+ on" behind the interchange.</summary>
+        private static bool Opposite(Track a, Track b) => a.kind == Kind.Main && b.kind == Kind.Main && a.name.Length > 1 && b.name.Length > 1 && a.name[0] == b.name[0] && (a.name[1] == '+' && b.name[1] == '-' || a.name[1] == '-' && b.name[1] == '+');
+
         /// <summary>The lowest that a road may lie. Far out a new highway is as high as where the interchange ends: that part is cut away later.</summary>
         private double[] Floors(Track t)
         {
@@ -87,9 +90,13 @@ namespace RampSolver
             if (t.kind == Kind.Main || t.kind == Kind.Road && !t.level)
             {
                 var at = mouths.Where(m => m.host == t || m.ramp == t).Select(m => m.host == t ? m.station : m.leaves ? t.first : t.Last).ToList();
+                // The other direction of the same highway counts too, so that both are cut off at the same place.
+                at.AddRange(mouths.Where(m => Opposite(t, m.host)).Select(m => t.Nearest(m.host.At(m.station, out _))));
                 if (t.kind == Kind.Main && bent.Count > 0) { double far = bent.Values.Max(); at.Add(-far); at.Add(far); }
                 double legs = kLegs + (this.legs.Any(h => h.ahead > 0 || h.behind > 0) ? 300 : 0);
-                if (at.Count > 0) { int a = t.Index(Math.Min(0, at.Min()) - legs), b = t.Index(Math.Max(0, at.Max()) + legs); m_Ends[t] = new[] { t.Station(a), t.Station(b) }; for (int i = 0; i < a; i++) y[i] = y[a]; for (int i = b + 1; i < y.Length; i++) y[i] = y[b]; }
+                Meet from = Stumps.At(this, t, -1), to = Stumps.At(this, t, 1);
+                if (at.Count > 0) { int a = from != null ? 0 : t.Index(Math.Min(0, at.Min()) - legs), b = to != null ? t.Count - 1 : t.Index(Math.Max(0, at.Max()) + legs); m_Ends[t] = new[] { t.Station(a), t.Station(b) }; for (int i = 0; i < a; i++) y[i] = y[a]; for (int i = b + 1; i < y.Length; i++) y[i] = y[b]; }
+                foreach (var m in new[] { from, to }) if (m != null) for (int i = 0; i < y.Length; i++) y[i] = m.Floor(t.Station(i), y[i], g[i] - limits.dig, Slope(t));
             }
             return m_Floor[t] = y;
         }
@@ -223,6 +230,17 @@ namespace RampSolver
         public Mouth Out(Track ramp) => mouths.FirstOrDefault(m => m.ramp == ramp && m.leaves);
         public Mouth In(Track ramp) => mouths.FirstOrDefault(m => m.ramp == ramp && !m.leaves);
 
+        /// <summary>From where to where a highway or road is needed: by ramps, extra lanes, and with meetings by roads above and below it. False when nothing needs it.</summary>
+        public bool Needs(Track t, bool above, out double from, out double to)
+        {
+            double lo = 1e9, hi = -1e9; Action<double> need = s => { if (s < lo) lo = s; if (s > hi) hi = s; };
+            foreach (var m in mouths) if (m.host == t) { need(m.station); if (m.side != Side.On) need(m.station + (m.leaves ? -1 : 1) * limits.extra); }
+            foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
+            if (above) foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
+            if (bent.TryGetValue(t.name, out double far)) { need(-far); need(far); }
+            from = lo; to = hi; return lo <= hi;
+        }
+
         /// <summary>
         /// Ends the highways and roads a little after the last thing that needs them: a ramp, an extra lane, or a bridge that has to come down.
         /// After that a carriageway eases over to where its leg wants it. node: where such a road may end, for one that is there already: gets the road, a
@@ -235,12 +253,7 @@ namespace RampSolver
             foreach (var t in tracks.ToList())
             {
                 if (t.kind != Kind.Main && t.kind != Kind.Road || t.level) continue;
-                double lo = 1e9, hi = -1e9; Action<double> need = s => { if (s < lo) lo = s; if (s > hi) hi = s; };
-                foreach (var m in mouths) if (m.host == t) { need(m.station); if (m.side != Side.On) need(m.station + (m.leaves ? -1 : 1) * limits.extra); }
-                foreach (var j in joints) if (Array.IndexOf(j.names, t.name) >= 0) for (int i = 0; i < t.Count; i++) if ((t.p[i] - j.at).Length < Math.Min(20, j.reach)) need(t.Station(i));
-                foreach (var m in meetings) if (m.a == t || m.b == t) { var l = m.a == t ? m.ia : m.ib; need(t.Station(l.Min())); need(t.Station(l.Max())); }
-                if (bent.TryGetValue(t.name, out double far)) { need(-far); need(far); }
-                if (lo > hi) continue;
+                if (!Needs(t, true, out double lo, out double hi)) continue;
                 // On until it has come down, or up, to where it would lie by itself.
                 if (t.y != null) { int i = t.Index(lo), k = t.Index(hi); int most = (int)(kDown / t.step), i0 = Math.Max(0, i - most), k0 = Math.Min(t.Count - 1, k + most); while (i > i0 && Math.Abs(t.y[i] - Floor(t, i)) > 0.3) i--; while (k < k0 && Math.Abs(t.y[k] - Floor(t, k)) > 0.3) k++; lo = Math.Min(lo, t.Station(i)); hi = Math.Max(hi, t.Station(k)); }
                 span[t] = new[] { lo - arm, hi + arm };
@@ -249,12 +262,23 @@ namespace RampSolver
             {
                 // Both directions of a new highway end side by side, so that it can go on from there.
                 var t = x.Key; double lo = x.Value[0], hi = x.Value[1]; bool stays = node != null && t.floor != null;
-                if (t.name.EndsWith("+", StringComparison.Ordinal) || t.name.EndsWith("-", StringComparison.Ordinal))
-                    foreach (var o in span) if (!stays && o.Key != t && o.Key.name.Length == t.name.Length && o.Key.name.Substring(0, t.name.Length - 1) == t.name.Substring(0, t.name.Length - 1)) { lo = Math.Min(lo, t.Nearest(o.Key.At(o.Value[1], out _))); hi = Math.Max(hi, t.Nearest(o.Key.At(o.Value[0], out _))); }
+                if (!stays) foreach (var o in span) if (Opposite(t, o.Key))
+                {
+                    V far = o.Key.At(o.Value[1], out _), near = o.Key.At(o.Value[0], out _); double back = t.Nearest(far), on = t.Nearest(near);
+                    if ((t.At(back, out _) - far).Length < 120) lo = Math.Min(lo, back); if ((t.At(on, out _) - near).Length < 120) hi = Math.Max(hi, on); // not one that ends on the other side of the interchange
+                }
                 if (m_Ends.TryGetValue(t, out var ends)) { lo = Math.Max(lo, ends[0]); hi = Math.Min(hi, ends[1]); }
                 double from = lo, to = hi, before = 0, after = 0;
                 for (int end = -1; end <= 1; end += 2)
                 {
+                    var stump = stays ? null : Stumps.At(this, t, end);
+                    if (stump != null)
+                    {
+                        // Into the highway that is there, over all the way that is left for it.
+                        if (end < 0) { lo = stump.station; before = stump.Aside(t); from = Math.Min(from, x.Value[0]); if (before != 0) from = Math.Max(from, lo + stump.Room(this, t)); }
+                        else { hi = stump.station; after = stump.Aside(t); to = Math.Max(to, x.Value[1]); if (after != 0) to = Math.Min(to, hi - stump.Room(this, t)); }
+                        continue;
+                    }
                     double s = end < 0 ? lo : hi, was = s; if (end < 0 ? s <= t.first : s >= t.Last) continue; // the highway ends in the interchange
                     if (stays) s = node(t, s, end);
                     double off = t.kind != Kind.Main ? 0 : stays ? aside?.Invoke(t, s) ?? 0 : Leg(t, s);
@@ -266,7 +290,7 @@ namespace RampSolver
                     else off = 0;
                     if (end < 0) { lo = Math.Max(t.first, s); before = off; } else { hi = Math.Min(t.Last, s); after = off; }
                 }
-                var c = Cut(t, Math.Max(t.first, lo), Math.Min(t.Last, hi));
+                var c = Cut(t, Math.Max(t.first, t.Station(t.Index(lo))), Math.Min(t.Last, t.Station(t.Index(hi))));
                 if (c != null && (before != 0 || after != 0)) c.Aside(s => s < from ? before * Soft((from - s) / Math.Max(1, from - c.first)) : s > to ? after * Soft((s - to) / Math.Max(1, c.Last - to)) : 0);
             }
         }

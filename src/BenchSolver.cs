@@ -168,7 +168,7 @@ namespace CityMcp
             var before = await Roads(box, null); var old = new HashSet<string>(before.Select(s => s.id));
             var made = await Paid(id, what, "solve_interchange", args, dry.Number("cost"));
             if (!made.ok) { Note("Built", name, made, false); return true; }
-            try { await Measure(c, id, what, name, made, box, old, ends); }
+            try { await Measure(c, id, what, name, made, box, before, old, ends); }
             // Whatever broke while it was looked at, it is taken away again before the next case.
             catch (Exception e) when (!m_Stop.IsCancellationRequested && Bench.TestCity && !(e is ToolError t && t.halt)) { m_Report.Add(id + ".end", what + ": all its checks ran", false, "it broke off: " + Fmt.Cut(e.Message, 300)); }
             var undone = await Call("undo_last", new JObject());
@@ -179,7 +179,7 @@ namespace CityMcp
             return clean;
         }
 
-        private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, HashSet<string> old, int ends)
+        private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, List<Seg> before, HashSet<string> old, int ends)
         {
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
             m_Report.Add(id + ".heights", what + " stands at the heights it planned", made.Number("heights_off_by_at_most_m") <= 0.5 && made.data["nodes_missing"] == null, FormattableString.Invariant($"off by at most {made.Number("heights_off_by_at_most_m")} m, nodes missing: {made.data["nodes_missing"] ?? 0}"));
@@ -187,7 +187,7 @@ namespace CityMcp
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
             if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
-            if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, now, ends);
+            if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, await Main(() => Connected(now, before)), ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
         }
 
@@ -215,20 +215,33 @@ namespace CityMcp
             await Call("undo_last", new JObject()); await Settle();
         }
 
-        /// <summary>A leg that has to end as wide as a highway that waits for it, whose two directions are further apart than usual.</summary>
+        /// <summary>
+        /// Legs that run into highways that are there: one wider than usual, straight ahead; then three, off the line and turned.
+        /// Nothing says the directions, the ends of the highways do.
+        /// </summary>
         private async Task Stump(float2 c)
         {
-            var stump = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, 0, -1000, 0, -1140), ["gap"] = 44 });
-            if (!stump.Ok) { m_Report.Skip("solver.stump", "A leg that meets a highway", "the highway for it was not built: " + stump.Told); return; }
-            await Settle();
-            var near = c + new float2(0f, -1000f); string id = (await Roads(Around(c + new float2(0f, -1070f), 90f, 120f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, near)).Select(s => s.id).FirstOrDefault();
-            if (id != null)
+            foreach (bool all in new[] { false, true })
             {
-                var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["at"] = At(c), ["heading_deg"] = 90, ["second_heading_deg"] = 180, ["prefab"] = kHighway, ["legs"] = new JArray { new JObject { ["highway"] = id } } };
-                var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Gap of each leg", "Trumpet whose leg meets a wider highway", dry, false);
-                if (dry.ok) await Build(c, "solver.stump", "Trumpet whose leg meets a wider highway", a, dry, 3);
+                string key = "solver.stump" + (all ? ".three" : ""), what = all ? "Trumpet between three highways that end there" : "Trumpet whose leg runs into a wider highway"; int built = 0; var ids = new List<string>();
+                // The first one gives the first highway's direction.
+                var ends = new List<(float2 a, float2 b, float gap)>(); if (all) { ends.Add((new float2(950, 80), new float2(1090, 110), 24f)); ends.Add((new float2(-950, 40), new float2(-1090, 90), 36f)); }
+                ends.Add(all ? (new float2(-90, -900), new float2(-130, -1040), 30f) : (new float2(0, -1000), new float2(0, -1140), 44f));
+                foreach (var e in ends)
+                {
+                    var stump = await Call("build_highway", new JObject { ["prefab"] = kHighway, ["points"] = Points(c, e.a.x, e.a.y, e.b.x, e.b.y), ["gap"] = e.gap });
+                    if (!stump.Ok) { m_Report.Skip(key, what, "a highway for it was not built: " + stump.Told); break; }
+                    built++; await Settle(); var near = c + e.a; string id = (await Roads(Around(c + (e.a + e.b) / 2f, 120f, 120f), kHighway)).OrderBy(s => math.distance((s.a.xz + s.b.xz) / 2f, near)).Select(s => s.id).FirstOrDefault(); if (id != null) ids.Add(id);
+                }
+                if (ids.Count == ends.Count)
+                {
+                    var a = new JObject { ["junction"] = "highway_ends", ["type"] = "Trumpet", ["at"] = At(c), ["legs"] = new JArray(ids.Select(i => (object)new JObject { ["highway"] = i }).ToArray()) };
+                    if (!all) a["heading_deg"] = 90;
+                    var dry = await Call("solve_interchange", With(a, "dry_run", true)); Note("Legs into highways that are there", what, dry, false);
+                    if (dry.ok) await Build(c, key, what, a, dry, 3);
+                }
+                for (int i = 0; i < built; i++) { await Call("undo_last", new JObject()); await Settle(); }
             }
-            await Call("undo_last", new JObject()); await Settle();
         }
     }
 }

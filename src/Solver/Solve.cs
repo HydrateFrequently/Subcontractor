@@ -85,10 +85,14 @@ namespace RampSolver
         {
             double bends = 0, length = 0;
             foreach (var t in p.Ramps) { bends += t.rough; length += t.Length; }
-            foreach (var m in p.mouths) if (m.side != Side.On && (m.station < m.host.first - 1 || m.station > m.host.Last + 1)) return $"{m.ramp.name} would need {m.host.name} to be longer";
+            foreach (var m in p.mouths)
+            {
+                if (m.side == Side.On || m.station >= m.host.first - 1 && m.station <= m.host.Last + 1) continue; var to = Stumps.At(p, m.host, m.station < 0 ? -1 : 1);
+                return to == null ? $"{m.ramp.name} would need {m.host.name} to be longer" : FormattableString.Invariant($"{m.host.name} is {Math.Max(m.host.first - m.station, m.station - m.host.Last):0} m too short for {m.ramp.name}: the interchange needs more room before the highway {to.stump.id}");
+            }
             if (!recipe.weaves) { string w = Weaves(p); if (w != null) return w; }
             string why = Levels.Solve(p, flips); if (why != null) return why;
-            why = Spans(p); if (why != null) return why;
+            why = Stumps.Reached(p) ?? Spans(p); if (why != null) return why;
             // Rounding the heights where roads part can make a slope steeper than it was solved.
             foreach (var t in p.tracks) if (t.kind != Kind.Fixed && !t.level) for (int i = 1; i < t.Count; i++) if (Math.Abs(t.y[i] - t.y[i - 1]) > (p.Slope(t) + 0.015) * t.step) return FormattableString.Invariant($"too steep: {t.name} climbs {Math.Abs(t.y[i] - t.y[i - 1]) / t.step * 100:0.0}% at {t.p[i]}");
             double outside = 0;
