@@ -110,6 +110,11 @@ internal static class SolverTest
             Check(Math.Abs(j.angle - p.limits.stubAngle * 180 / Math.PI) < 1.5, $"{what}: {j.ramp} meets {j.host} at {j.angle:0.0} degrees");
             lock (s_Lock) { s_Slopes.Add(j.slopeOff); s_Steps = Math.Max(s_Steps, j.step); }
         }
+        // No ramp or part of a ring just ends: something goes on from it, and something leads into it.
+        foreach (var b in c.bits.Where(b => b.kind == Kind.Ramp && !b.twoWay))
+        {
+            Check(c.bits.Any(x => x != b && (x.from == b.to || x.twoWay && x.to == b.to)), $"{what}: {b.track} leads nowhere at {b.d.Flat}"); Check(c.bits.Any(x => x != b && (x.to == b.from || x.twoWay && x.from == b.from)), $"{what}: nothing leads into {b.track} at {b.a.Flat}");
+        }
         // The posts at the nodes: where they stand on a road below, counted for the last line.
         foreach (var g in p.tracks.Where(t => t.kind == Kind.Ramp || t.kind == Kind.Main || t.kind == Kind.Road))
         {
@@ -120,7 +125,7 @@ internal static class SolverTest
         foreach (var m in p.mouths) if (m.ramp.name.StartsWith("right") && m.host.kind == Kind.Main) foreach (var o in p.mouths) if (o.host == m.host && o.leaves != m.leaves) Check(o.station > m.station == m.leaves, $"{what}: {m.ramp.name} lies inside of {o.ramp.name}");
         foreach (string w in p.ways)
         {
-            int i = w.IndexOf(" to ", StringComparison.Ordinal); if (i < 0) continue; string from = w.Substring(0, i), to = w.Substring(i + 4); if (r.name == "Half diamond" && (from == "road") == (to == "A+")) continue;
+            int i = w.IndexOf(" to ", StringComparison.Ordinal); Check(i > 0, $"{what}: \"{w}\" is no direction to check"); if (i < 0) continue; string from = w.Substring(0, i), to = w.Substring(i + 4); if (r.name == "Half diamond" && (from == "road") == (to == "A+")) continue;
             foreach (string t in to == "road" ? p.tracks.Where(x => x.kind == Kind.Road && (x.name == "road" || x.name == "road out")).Take(1).Select(x => x.name) : new[] { to }) Check(c.Drives(from == "road" ? p.tracks.First(x => x.name == "road" || x.name == "road in").name : from, t), $"{what}: no way from {from} to {to}");
         }
     }
