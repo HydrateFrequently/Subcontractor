@@ -103,17 +103,19 @@ namespace CityMcp
 
         private async Task Cases(float2 c, List<BenchCase> all, int from, int to)
         {
-            await Look(c, 1100f);
+            await Look(c, 1100f); bool left = await Main(() => City.Sys<Game.City.CityConfigurationSystem>().leftHandTraffic);
             for (int i = from; i < to; i++)
             {
                 var k = all[i]; await Held(); Bench.Status(FormattableString.Invariant($"Interchange {i + 1} of {all.Count}: {k.name}"));
                 var set = new JObject { ["tries"] = k.Tries }; foreach (var s in k.settings) set[s.Key] = s.Value;
-                var a = new JObject { ["junction"] = k.junction, ["type"] = string.IsNullOrEmpty(k.type) ? "" : "=" + k.type, ["at"] = At(c), ["heading_deg"] = 0, ["second_heading_deg"] = k.Second, ["prefab"] = FormattableString.Invariant($"Highway Oneway - {k.lanes} lanes"), ["settings"] = set };
+                var a = new JObject { ["junction"] = k.junction, ["type"] = string.IsNullOrEmpty(k.type) ? "" : "=" + k.type, ["at"] = At(c), ["heading_deg"] = 0, ["second_heading_deg"] = k.Second(left), ["prefab"] = FormattableString.Invariant($"Highway Oneway - {k.lanes} lanes"), ["settings"] = set };
                 if (k.bend != 0) a["bend_radius"] = k.bend; if (k.secondBend != 0) a["second_bend_radius"] = k.secondBend; if (k.gap > 0) a["carriageway_gap"] = k.gap;
                 if (k.legs.Count > 0) a["legs"] = new JArray(k.legs.Select(l => (object)new JObject { ["heading_deg"] = l.heading, ["gap"] = l.gap }).ToArray());
                 try
                 {
                     var dry = await Call("solve_interchange", With(a, "dry_run", true));
+                    // Half of the usual tries is enough for most. Where nothing fits it counts only with all of them, as an agent gets it.
+                    if (!dry.ok && k.Tries < BenchCase.kTries && (dry.text ?? "").Contains(kLines)) { Faults.TakeCases(); set["tries"] = BenchCase.kTries; dry = await Call("solve_interchange", With(a, "dry_run", true)); }
                     string picture = await Refusal(k.group, k.name, i + 1, dry);
                     Note(k.group, k.name, dry, k.edge, picture);
                     await Seen(k.name, dry);

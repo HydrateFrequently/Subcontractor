@@ -26,10 +26,12 @@ namespace CityMcp
         public bool build;
         /// <summary>At the end of what the type can do: no answer from the solver is no fault.</summary>
         public bool edge;
-        public int Tries => build ? 120 : 60;
+        /// <summary>What Instachange does when nobody says anything.</summary>
+        public const int kTries = 120;
+        public int Tries => build ? kTries : kTries / 2;
 
-        /// <summary>The compass direction of the second road, seen from the crossing, when the first one runs north.</summary>
-        public double Second => junction == "highway_ends" ? 180 - angle : angle;
+        /// <summary>The compass direction of the second road, seen from the crossing, when the first one runs north. left: traffic keeps left, which Instachange solves in a mirror.</summary>
+        public double Second(bool left) => junction == "highway_ends" != left ? 180 - angle : angle;
 
         private static BenchCase Of(string group, Type r, string name = null) => new BenchCase { group = group, type = r.name, name = name ?? r.name, junction = r.junction };
         private BenchCase With(string setting, double v) { settings[setting] = v; name += FormattableString.Invariant($", {setting} {v:0.##}"); return this; }
