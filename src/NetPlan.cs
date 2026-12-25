@@ -122,6 +122,8 @@ namespace CityMcp
             public List<Standing> further = new List<Standing>();
             /// <summary>An open end on plain highway, away from any interchange: no tighter bends there.</summary>
             public bool open;
+            /// <summary>How many interchanges the game refused here so far.</summary>
+            public int refusals;
             internal readonly List<KeyValuePair<Design, float2>> banned = new List<KeyValuePair<Design, float2>>();
             /// <summary>The types to choose from, and whether the player named the type.</summary>
             public List<Design> designs = new List<Design>(); public bool named;
@@ -169,6 +171,8 @@ namespace CityMcp
             /// <summary>Each a list of Node and float2, from end to end.</summary>
             public List<List<object>> links = new List<List<object>>();
             public List<Stretch> stretches = new List<Stretch>();
+            /// <summary>What was wrong with highways for which no road was found, by name, also when they are gone since with a junction.</summary>
+            public readonly Dictionary<string, string> why = new Dictionary<string, string>();
             public double seconds = 25.0;
             public Action<string> say = s => { };
             public Func<bool> stop = () => false;
@@ -782,7 +786,7 @@ namespace CityMcp
                 }
                 cost += failed * 5000f; net.log += FormattableString.Invariant($"round {round}: {failed} failed, cost {cost:0}, {clock.Elapsed.TotalSeconds:0.0} s; ");
                 if (cost < bestCost) { bestCost = cost; bestOptions = net.nodes.Select(n => n.chosen).ToList(); bestPlans = net.stretches.ToDictionary(s => s, s => s.plan); }
-                if (failed == 0 || last || net.stop() || !net.nodes.Any(n => n.options != null && n.options.Count > 1)) break;
+                if (failed == 0 || last || Hopeless(net) || net.stop() || !net.nodes.Any(n => n.options != null && n.options.Count > 1)) break;
             }
             for (int i = 0; i < net.nodes.Count; i++) net.nodes[i].chosen = bestOptions[i];
             foreach (var s in net.stretches)
@@ -790,6 +794,7 @@ namespace CityMcp
                 s.plan = bestPlans[s]; Tip a, b; Ends(s, s.a.chosen, s.b.chosen, out a, out b);
                 if (s.plan != null) { s.problem = null; Curves(net, s.plan, a, b, out s.out1, out s.back); continue; }
                 s.out1 = s.back = null; if (s.problem == null) s.problem = "no road fits";
+                if (Climb(net, s) is string climb) { s.problem = climb; continue; } // no bend helps there
                 if (s.accepted) continue;
                 // The same with tighter bends all along: that is for the player to accept.
                 s.accepted = true; string _;
@@ -799,7 +804,44 @@ namespace CityMcp
                 var p = Solve(net, s, land, real, 1.5, out _); s.accepted = false;
                 if (p != null) s.offer = FormattableString.Invariant($"a road with bends of {p.route.radius:0} m, tighter than the usual {kFloor:0}");
             }
+            foreach (var s in net.stretches) if (s.plan != null) net.why.Remove(s.Name); else net.why[s.Name] = s.problem;
         }
+
+        /// <summary>How far round a highway goes at most to win length (Fit.Others), and how far a junction moves (s_Along).</summary>
+        private const float kRound = 600f;
+
+        /// <summary>
+        /// The land between two places rises more than any way that is tried here can climb, wherever their interchanges stand: why, or null.
+        /// It says so only when it is sure: the longest way round, the highest bridge at the low end and the deepest cutting at the high one count.
+        /// </summary>
+        public static string Climb(Net net, Stretch s)
+        {
+            float slope = math.max(net.road.slope, math.max(net.road.steepest, net.road.lastSlope)), length = 0f; var at = s.a.at;
+            foreach (var p in s.via.Concat(new[] { s.b.at })) { length += math.distance(at, p); at = p; }
+            if (length < 1f || slope <= 0f) return null;
+            Func<Node, float2> heights = n =>
+            {
+                if (n.given != null) { float y = (n.given.leave.y + n.given.enter.y) / 2f; return new float2(y, y); }
+                float2 r = net.land.ground(n.at);
+                if (n.Junction) for (int i = 0; i < 24; i++) { float turn = i * math.PI / 6f; float g = net.land.ground(n.at + new float2(math.cos(turn), math.sin(turn)) * (i < 12 ? kRound / 2f : kRound)); r = new float2(math.min(r.x, g), math.max(r.y, g)); }
+                return r + new float2(-Fit.kDeep, net.road.tall);
+            };
+            float2 a = heights(s.a), b = heights(s.b); float least = math.max(a.x - b.y, b.x - a.y);
+            if (least <= 2f * math.length(new float2(length / 2f, kRound)) * slope) return null;
+            float ga = net.land.ground(s.a.at), gb = net.land.ground(s.b.at), rise = math.abs(gb - ga);
+            return FormattableString.Invariant($"{(gb > ga ? s.b : s.a).name} lies {rise:0} m higher than {(gb > ga ? s.a : s.b).name}: that is {rise / length * 100f:0} % on this way of {length / 1000f:0.0} km, and at {slope * 100f:0.#} % the road takes at least {rise / slope / 1000f:0.0} km. Give places to pass on a longer way that winds up the slope, or other places");
+        }
+
+        /// <summary>No highway of the network fits, and at least one never can, for its climb: other interchanges do not help.</summary>
+        public static bool Hopeless(Net net) => net.stretches.Count > 0 && net.stretches.All(s => s.plan == null) && net.stretches.Any(s => Climb(net, s) != null);
+
+        /// <summary>
+        /// Why nothing fits, the highways first. A junction that is left out takes its highways along, so what was wrong with them is kept in
+        /// Net.why: otherwise only the junctions would be named.
+        /// </summary>
+        public static string Problems(Net net) => string.Join("; ", net.why.Select(w => w.Key + ": " + w.Value)
+            .Concat(net.stretches.Where(s => s.plan == null && s.problem != null && !net.why.ContainsKey(s.Name)).Select(s => s.Name + ": " + s.problem))
+            .Concat(net.nodes.Where(n => n.problem != null && n.chosen == null).Select(n => n.name + ": " + n.problem)).Take(8));
 
         private static bool Refused(Stretch s) { for (int i = 0; i < s.refused.Count; i++) if (Fit.Same(s.refused[i], s.plan, s.refusedAt[i])) return true; return false; }
 
@@ -840,11 +882,17 @@ namespace CityMcp
             if (n != null)
             {
                 var o = n.chosen; if (o == null) return;
-                n.banned.Add(new KeyValuePair<Design, float2>(o.design, o.at)); if (n.options != null) n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null;
+                n.refusals++; n.banned.Add(new KeyValuePair<Design, float2>(o.design, o.at)); if (n.options != null) n.options.RemoveAll(x => x == o || x.design == o.design && math.distance(x.at, o.at) < 100f); n.chosen = null;
                 if (n.options != null && n.options.Count == 0) n.problem = "the game refuses every interchange tried there";
             }
             else if (s != null && s.plan != null) foreach (var at in places) { s.refused.Add(s.plan); s.refusedAt.Add(at); }
         }
+
+        /// <summary>So many refused interchanges at one junction before it is left out.</summary>
+        private const int kRefusals = 3;
+
+        /// <summary>The game refused what a piece has now: is there still another interchange to try before it is left out?</summary>
+        public static bool More(object piece) => piece is Node n && n.refusals < kRefusals && n.options != null && n.options.Count > 1;
 
         /// <summary>Leaves out the piece nearest to a place, and what hangs on it. Returns its name, or null.</summary>
         public static string Drop(Net net, float2 at, string why) { var piece = Piece(net, at); if (piece == null) return null; Drop(net, piece, new[] { at }, why); return Name(piece); }

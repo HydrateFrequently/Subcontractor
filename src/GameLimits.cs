@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Colossal.Mathematics;
@@ -87,7 +88,8 @@ namespace CityMcp
         }
 
         /// <summary>What the game would refuse about these roads, as far as the mod can tell without asking it. gone: roads that the same step removes.</summary>
-        public static List<GameRules.Broken> Check(IEnumerable<Course> courses, Fit.Land land, ICollection<string> gone = null, int most = 8) =>
-            GameRules.All(courses.Select(c => new GameRules.New { curve = c.curve, a = c.A, b = c.B, fixedA = c.from != Entity.Null, fixedB = c.to != Entity.Null, limits = Of(c.prefab) }).ToList(), land, gone, most);
+        /// <param name="of">The numbers of the road types, read before: then it can run beside the game.</param>
+        public static List<GameRules.Broken> Check(IEnumerable<Course> courses, Fit.Land land, ICollection<string> gone = null, int most = 8, Func<Entity, GameRules.Limits> of = null) =>
+            GameRules.All(courses.Select(c => new GameRules.New { curve = c.curve, a = c.A, b = c.B, fixedA = c.from != Entity.Null, fixedB = c.to != Entity.Null, limits = (of ?? Of)(c.prefab) }).ToList(), land, gone, most);
     }
 }

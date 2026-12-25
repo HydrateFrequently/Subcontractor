@@ -26,6 +26,8 @@ namespace CityMcp
         private const float kAround = 1000f, kMap = 7168f, kEnd = 150f, kHighway = 300f;
         /// <summary>How often the game is asked before what it refuses is left out, and how often after that.</summary>
         private const int kAsk = 4, kDrop = 3;
+        /// <summary>So long a junction gets other interchanges before it is left out, in seconds from the first question.</summary>
+        private const double kOthers = 90;
         private static readonly float[] s_Near = { 0f, 150f, -150f, 300f, -300f, 450f, -450f, 600f, -600f }, s_Far = { 800f, -800f, 1000f, -1000f, 1250f, -1250f, 1500f, -1500f };
 
         private sealed class Kept { public int n; public NetPlan.Net net; public RoadKind kind; public BuildResult said; public int asked; }
@@ -168,28 +170,7 @@ namespace CityMcp
             float2 lo = net.nodes[0].at, hi = lo;
             foreach (var p in net.nodes.Select(n => n.at).Concat(net.links.SelectMany(c => c).OfType<float2>())) { lo = math.min(lo, p); hi = math.max(hi, p); }
             lo = math.max(lo - kAround, -kMap); hi = math.min(hi + kAround, kMap);
-            float cell = math.max(8f, math.cmax(hi - lo) / 900f); int w = (int)math.ceil((hi.x - lo.x) / cell) + 1, h = (int)math.ceil((hi.y - lo.y) / cell) + 1;
-            var ground = new float[w * h]; var surface = new float[w * h];
-            for (int row = 0; row < h;)
-                row = await MainThreadSystem.City(() =>
-                {
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    var heights = City.Sys<TerrainSystem>().GetHeightData(); var water = City.Sys<WaterSystem>().GetSurfaceData(out var deps); deps.Complete();
-                    int y = row;
-                    for (; y < h && clock.ElapsedMilliseconds < 12; y++)
-                        for (int x = 0; x < w; x++)
-                        {
-                            var p = new float3(lo.x + x * cell, 0f, lo.y + y * cell); float g = TerrainUtils.SampleHeight(ref heights, p), d = WaterUtils.SampleDepth(ref water, p);
-                            ground[y * w + x] = g; surface[y * w + x] = d > 0.3f ? g + d : float.MinValue;
-                        }
-                    return y;
-                });
-            Func<float2, int4> corners = p => { var q = math.clamp((int2)math.floor((p - lo) / cell), 0, new int2(w - 2, h - 2)); int i = q.y * w + q.x; return new int4(i, i + 1, i + w, i + w + 1); };
-            net.land = new Fit.Land
-            {
-                ground = p => { var i = corners(p); var f = math.saturate((p - lo) / cell - math.clamp(math.floor((p - lo) / cell), 0f, new float2(w - 2, h - 2))); return math.lerp(math.lerp(ground[i.x], ground[i.y], f.x), math.lerp(ground[i.z], ground[i.w], f.x), f.y); },
-                water = p => { var i = corners(p); float s = math.max(math.max(surface[i.x], surface[i.y]), math.max(surface[i.z], surface[i.w])); return s == float.MinValue ? (float?)null : s; }
-            };
+            net.land = await Site.Copy(lo, hi, 8f);
             await MainThreadSystem.City(() =>
             {
                 var box = new Bounds2(lo, hi); var ends = new HashSet<Entity>();
@@ -250,8 +231,7 @@ namespace CityMcp
                     if (plan.Size > max) { n.problem = $"{plan.type} is {plan.Size:0} m large"; continue; }
                     var f = SolveInterchange.Stand(plan, out string why); if (f == null) { n.problem = $"{plan.type}: {why}"; continue; }
                     // Its order is Instachange's own, so the later ones cost a little more.
-                    var x = Standing(f, 20f * n.standing.Count, 0f); n.standing.Add(x);
-                    if (n.standing.Count == 1) for (int i = 0; i < x.curves.Count; i++) { var c = x.curves[i]; decided.Add(new JObject { ["curve"] = new JArray(new[] { c.a, c.b, c.c, c.d }.Select(p => new JArray(p.x, p.y, p.z))), ["width"] = x.widths[i] }); }
+                    n.standing.Add(Standing(f, 20f * n.standing.Count, 0f));
                 }
                 return true;
             });
@@ -282,6 +262,8 @@ namespace CityMcp
                 if (n.joins == null || n.given != null || n.designs != null) continue;
                 Work.Progress("Working out the interchange for " + n.name);
                 await Measure(k, n, decided, seconds);
+                await Tried(n);
+                if (n.standing.Count > 0) for (int i = 0; i < n.standing[0].curves.Count; i++) { var c = n.standing[0].curves[i]; decided.Add(new JObject { ["curve"] = new JArray(new[] { c.a, c.b, c.c, c.d }.Select(p => new JArray(p.x, p.y, p.z))), ["width"] = n.standing[0].widths[i] }); }
                 Work.Progress("Reading the interchanges for " + n.name);
                 var o = Wish(net, n); string type = Text(o, "type"), prefab = Text(o, "prefab"), crossing = Text(o, "crossing_road"); float max = Fmt.In(o, "max_size", 50f, 3000f, 3000f);
                 n.designs = await MainThreadSystem.City(() =>
@@ -304,6 +286,28 @@ namespace CityMcp
             var limits = new Dictionary<Design, GameRules.Limits[]>();
             await MainThreadSystem.City(() => { foreach (var d in net.nodes.Where(n => n.designs != null).SelectMany(n => n.designs).Distinct()) limits[d] = Interchange.Roads(d).Select(r => GameLimits.Of(r.prefab)).ToArray(); return true; });
             net.limits = (d, i) => limits[d][i];
+        }
+
+        /// <summary>
+        /// Asks the game about Instachange's interchanges for a junction by themselves, as solve_interchange does, and leaves out those that it
+        /// refuses before the first that it takes. That takes a moment, and within the network every refusal costs a whole new plan.
+        /// </summary>
+        private static async Task Tried(NetPlan.Node n)
+        {
+            foreach (var x in n.standing.Where(x => x.design.solved).ToList())
+            {
+                Work.Check(); Work.Progress("Asking the game about the interchange for " + n.name);
+                var f = (Interchange.Placed)x.game;
+                var r = await Tools.Build(new BuildOp { kind = OpKind.Courses, courses = f.courses, dryRun = true, prepare = op =>
+                {
+                    if (f.gone.Concat(f.keep).Any(e => !Courses.Alive(e))) throw new ToolError("The highway changed meanwhile. Call build_network again with the sketch.");
+                    op.entities = f.gone.ToList();
+                } });
+                string at = r.ok ? null : r.errors?.FirstOrDefault(e => s_At.IsMatch(e) && !e.StartsWith("Outside", StringComparison.Ordinal));
+                if (at == null) return; // it stands, or what is wrong is not about this interchange
+                n.standing.Remove(x); n.problem = $"{x.design.name}: the game refuses it: {at}";
+                if (Mod.Diagnostics) Mod.log.Info($"build_network: {n.name}, {n.problem}");
+            }
         }
 
         private static async Task Stand(NetPlan.Node n, float[] shifts, float2? toward, float max, string crossing, string prefab, List<NetPlan.Standing> to)
@@ -350,7 +354,7 @@ namespace CityMcp
         private static async Task<(BuildResult said, List<Course> courses)> Send(Kept k, bool dry)
         {
             var courses = await MainThreadSystem.City(() => Roads(k));
-            if (courses.Count == 0) throw new ToolError("Nothing was built: no part of this network fits. " + Problems(k.net));
+            if (courses.Count == 0) throw new ToolError("Nothing was built: no part of this network fits. " + NetPlan.Problems(k.net));
             var placed = k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().ToList();
             var houses = k.net.nodes.Where(n => n.chosen != null).SelectMany(n => n.chosen.gone).Concat(k.net.stretches.Where(s => s.plan != null).SelectMany(s => s.plan.gone)).Select(h => (Entity)h.key).Distinct().ToList();
             var r = await Tools.Build(new BuildOp
@@ -366,8 +370,6 @@ namespace CityMcp
             return (r, courses);
         }
 
-        private static string Problems(NetPlan.Net net) => string.Join("; ", net.nodes.Where(n => n.problem != null && n.chosen == null).Select(n => n.name + ": " + n.problem).Concat(net.stretches.Where(s => s.plan == null && s.problem != null).Select(s => s.Name + ": " + s.problem)).Take(6));
-
         private static readonly Regex s_At = new Regex(@"^(\w+) at (-?\d+),(-?\d+)", RegexOptions.CultureInvariant);
 
         /// <summary>
@@ -377,16 +379,19 @@ namespace CityMcp
         private static async Task Solve(Kept k)
         {
             var net = k.net; net.say = Work.Progress; var token = Work.Token; net.stop = () => token.IsCancellationRequested;
+            int drops = 0; var clock = System.Diagnostics.Stopwatch.StartNew();
             bool again = false; // an interchange was left out: the highway goes on without it, which is a new plan
             for (int go = 0; ; go++)
             {
                 bool drop = go >= kAsk - 1;
                 if (go < kAsk || again) { await Task.Run(() => NetPlan.Run(net)); if (Mod.Diagnostics) Mod.log.Info("build_network: " + net.log); net.log = ""; Work.Check(); }
+                // The land is too steep for it: the game is not asked about its interchanges, which would take minutes and hide the reason.
+                if (NetPlan.Hopeless(net)) throw new ToolError($"Nothing was built: the land is too steep for this network. {NetPlan.Problems(net)}.");
                 if (net.stretches.All(s => s.plan == null) && net.nodes.All(n => n.chosen == null))
                 {
-                    var offers = NetPlan.Offers(net); if (offers.Count == 0) throw new ToolError("Nothing was built: no part of this network fits. " + Problems(net));
+                    var offers = NetPlan.Offers(net); if (offers.Count == 0) throw new ToolError("Nothing was built: no part of this network fits. " + NetPlan.Problems(net));
                     Remember(k);
-                    throw new ToolError($"Nothing was built: no part of this network fits as it was asked for. {Problems(net)}. Offers: {string.Join("; ", net.nodes.Where(n => n.chosen == null && n.offer != null).Select(n => n.name + ": " + n.offer).Concat(net.stretches.Where(s => s.offer != null).Select(s => s.Name + ": " + s.offer)))}. To take them, call build_network with number {k.n} and accept {JsonConvert.SerializeObject(offers)}.");
+                    throw new ToolError($"Nothing was built: no part of this network fits as it was asked for. {NetPlan.Problems(net)}. Offers: {string.Join("; ", net.nodes.Where(n => n.chosen == null && n.offer != null).Select(n => n.name + ": " + n.offer).Concat(net.stretches.Where(s => s.offer != null).Select(s => s.Name + ": " + s.offer)))}. To take them, call build_network with number {k.n} and accept {JsonConvert.SerializeObject(offers)}.");
                 }
                 Work.Progress(go == 0 ? "Asking the game about the whole network" : $"Asking the game again, {go + 1}");
                 var r = (await Send(k, true)).said; k.asked++;
@@ -400,16 +405,18 @@ namespace CityMcp
                 string outside = errors.FirstOrDefault(e => e.StartsWith("Outside", StringComparison.Ordinal));
                 if (outside != null) throw new ToolError("Nothing was built. The network leaves the area that changes are allowed in: " + outside + ". Tell the player: they can select a larger area or turn Stay inside off. Or call build_network with a sketch that stays inside.");
                 // Every piece once for each answer, whatever number of icons the game puts on it: they are matched while the plan is still whole.
-                var hit = NetPlan.Pieces(net, at.Select(x => x.at)); again = false;
+                var hit = NetPlan.Pieces(net, at.Select(x => x.at)); again = false; bool dropped = false;
                 foreach (var x in hit)
                 {
                     if (!drop) { await Task.Run(() => NetPlan.Refuse(net, x.Key, x.Value)); continue; }
-                    string kind = at.First(y => math.all(y.at == x.Value[0])).kind;
+                    if (clock.Elapsed.TotalSeconds < kOthers && NetPlan.More(x.Key)) { await Task.Run(() => NetPlan.Refuse(net, x.Key, x.Value)); again = true; continue; }
+                    dropped = true; string kind = at.First(y => math.all(y.at == x.Value[0])).kind;
                     NetPlan.Drop(net, x.Key, x.Value, $"the game refuses it: {kind} at {x.Value[0].x:0},{x.Value[0].y:0}");
                     // Without its interchange the highway goes on through the place, which is a new plan.
                     if (x.Key is NetPlan.Node) again = true;
                 }
-                if (hit.Count == 0 || go >= kAsk + kDrop - 1) throw new ToolError("Nothing was built. The game refuses the network: " + string.Join("; ", errors.Take(6)));
+                if (dropped) drops++;
+                if (hit.Count == 0 || drops > kDrop) throw new ToolError("Nothing was built. The game refuses the network: " + string.Join("; ", errors.Take(6)));
             }
         }
 

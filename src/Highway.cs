@@ -291,6 +291,20 @@ namespace CityMcp
             Houses(land, box);
         }
 
+        /// <summary>Copies the ground and the water, so that the roads can be worked out beside the game: on its own thread one line takes it up to a second.</summary>
+        private static async Task Copy(Job j)
+        {
+            float2 lo = j.ask.points[0], hi = lo;
+            foreach (var p in j.ask.points) { lo = math.min(lo, p); hi = math.max(hi, p); }
+            var land = await Site.Copy(lo - 900f, hi + 900f, 4f); j.land.ground = land.ground; j.land.water = land.water;
+        }
+
+        /// <summary>The road as it was asked for, worked out beside the game, or null and why not.</summary>
+        private static async Task<(Fit.Plan plan, Fit.Miss miss)> First(Job j)
+        {
+            await Copy(j); Fit.Miss miss = null; var plan = await Task.Run(() => Fit.Try(j.land, j.ask, out miss)); Work.Check(); return (plan, miss);
+        }
+
         /// <summary>The buildings in a rectangle, for the calculator.</summary>
         internal static void Houses(Fit.Land land, Bounds2 box)
         {
@@ -358,7 +372,7 @@ namespace CityMcp
 
         /// <summary>
         /// The road that fits and differs least from what was asked: checked by the game too when it can be built at once. Null when nothing
-        /// realistic fits. In small portions, so that the game does not stand still.
+        /// realistic fits. It is worked out beside the game, so that the game does not stand still.
         /// </summary>
         private static async Task<(Kept road, Fit.Plan moved, BuildResult said)> Solve(Job j, bool build)
         {
@@ -370,50 +384,47 @@ namespace CityMcp
                     foreach (bool from in new[] { true, false })
                     {
                         if ((from ? j.leave == null : j.join == null) || sent >= Partway.kAsk || clock.Elapsed.TotalSeconds > kSeconds / 2.0) continue;
-                        var moved = await MainThreadSystem.City(() =>
-                        {
-                            Job o; try { o = Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; }
-                            // First the places where the highway stays at one kind of height, then the others.
-                            if (o.Sides.Any(x => x.joint.cut != null) != (pass == 1)) return null;
-                            var p = Fit.Try(o.land, o.ask, out Fit.Miss _);
-                            if (p == null) return null;
-                            p.ask.change = $"the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}";
-                            return Keep(o, p);
-                        });
-                        if (moved == null) continue;
+                        var o = await MainThreadSystem.City(() => { try { return Read(j.asked, from ? by : 0f, from ? 0f : by); } catch (ToolError) { return null; } });
+                        // First the places where the highway stays at one kind of height, then the others.
+                        if (o == null || o.Sides.Any(x => x.joint.cut != null) != (pass == 1)) continue;
+                        o.land.ground = j.land.ground; o.land.water = j.land.water; // it lies within what was copied
+                        var p = await Task.Run(() => Fit.Try(o.land, o.ask, out Fit.Miss _)); Work.Check();
+                        if (p == null) continue;
+                        p.ask.change = $"the ramp {(from ? "leaves" : "joins")} the highway {math.abs(by):0} m {(by > 0f ? "further along" : "earlier")}";
+                        var moved = await MainThreadSystem.City(() => Keep(o, p));
                         sent++;
                         clock.Stop(); var said = await Send(moved, true); clock.Start();
                         if (said.ok) return (moved, null, said);
                         Differ(moved.plan, "a ramp partway, not checked by the rules, the game says " + string.Join("; ", said.errors ?? new List<string>()));
                         lock (s_Kept) s_Kept.Remove(moved);
                     }
-            var others = await MainThreadSystem.City(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
+            var others = await Task.Run(() => Fit.Others(j.land, j.ask, j.steepest, j.mayMoveFrom, j.mayMoveTo));
             // To build something, a road between the ends as they are comes before any with another end: that one could only be offered.
             if (build) others = others.OrderBy(x => x.Moved).ToList();
             var gone = j.Sides.SelectMany(s => s.gone).Select(Fmt.Id).ToList();
+            var sides = j.Sides.SelectMany(s => s.courses).ToList(); var token = Work.Token;
+            var limits = await MainThreadSystem.City(() => sides.Select(c => c.prefab).Concat(new[] { j.kind.entity }).Distinct().ToDictionary(e => e, GameLimits.Of));
             var refused = new List<(Fit.Plan plan, float2 at)>(); var doubted = new List<Fit.Plan>();
             int next = 0, asked = 0, ruled = 0, alike = 0, nowhere = 0;
             // Only the time of the calculation counts: the game's check also waits while the player is drawing something.
             Func<Kept, Task<BuildResult>> check = async x => { clock.Stop(); try { return await Send(x, true); } finally { clock.Start(); } };
             while (next < others.Count && asked < kAsked && clock.Elapsed.TotalSeconds < kSeconds)
             {
-                var found = await MainThreadSystem.City(() =>
+                var found = await Task.Run(() =>
                 {
-                    var part = System.Diagnostics.Stopwatch.StartNew();
-                    while (next < others.Count && part.ElapsedMilliseconds < 12)
+                    while (next < others.Count && clock.Elapsed.TotalSeconds < kSeconds && !token.IsCancellationRequested)
                     {
                         var p = Fit.Try(j.land, others[next++], out Fit.Miss _);
                         if (p == null) continue;
                         if (refused.Any(x => Fit.Same(x.plan, p, x.at))) { alike++; continue; }
                         // An end that moves takes its interchange along, so only the line itself can be checked now.
-                        var limits = GameLimits.Of(j.kind.entity);
-                        var broken = p.ask.Moved ? Fit.Curves(p).SelectMany(c => GameRules.Edge(c, limits, j.land)).ToList() : GameLimits.Check(j.Sides.SelectMany(s => s.courses).Concat(Lay(j, p)), j.land, gone);
+                        var broken = p.ask.Moved ? Fit.Curves(p).SelectMany(c => GameRules.Edge(c, limits[j.kind.entity], j.land)).ToList() : GameLimits.Check(sides.Concat(Lay(j, p)), j.land, gone, of: e => limits[e]);
                         if (broken.Count == 0) return p;
                         ruled++; if (!p.ask.Moved && doubted.Count < kDoubts) doubted.Add(p);
                     }
                     return null;
                 });
-                if (found == null) continue;
+                Work.Check(); if (found == null) break;
                 if (found.ask.Moved) return (null, found, null);
                 var k = await MainThreadSystem.City(() => Keep(j, found));
                 var r = await check(k); asked++;
@@ -467,7 +478,7 @@ namespace CityMcp
             number = k?.n, change = p.ask.change, compact_bend = Compact(k?.job, p), cost = said?.cost, length_m = Math.Round(p.route.Length), steepest_percent = Math.Round(p.steepest * 100f, 1), tightest_radius_m = Math.Round(math.min(p.route.radius, 9999f)),
             highest_above_ground_m = Math.Round(p.highest), deepest_below_ground_m = Math.Round(p.deepest), tunnel_m = p.tunnel > 0f ? Math.Round(p.tunnel) : (double?)null,
             crossings = p.crossings.Count == 0 ? null : p.crossings.OrderBy(c => c.spare).Take(12).Select(c => new { road = c.road.name, c.road.id, at = new[] { Math.Round(c.at.x), Math.Round(c.at.y) }, passes = c.over ? "over" : "under", spare_m = Math.Round(c.spare, 1) }).ToArray(),
-            past_targets = Fit.Past(p, k?.job != null && k.job.single ? "ramp" : "highway"),
+            not_level_for_an_interchange_at = Fit.NotLevel(p), past_targets = Fit.Past(p, k?.job != null && k.job.single ? "ramp" : "highway"),
             zoned_buildings_demolished = Zoned(p, said) == 0 ? (int?)null : Zoned(p, said),
             changes_highway = k == null || !k.job.Sides.Any() ? null : k.job.Sides.Select(s => new { replaced_segments = s.gone.Select(Fmt.Id).ToArray(), how = s.wide != null ? $"built again with {s.wide} over {s.joint.extra:0} m, and the extra lane runs straight on as the ramp" : "built again; no road type with a lane more fits here, so the ramp parts from the outer lane at a small angle", ask_first = "If this highway was there before your work, ask the player before you build: undo builds the old segments again, with new ids." }).ToArray(),
             do_this = k == null ? "First move that interchange or end by this much, then calculate again with its new ends. Not checked: whether the interchange itself fits there." : null
@@ -530,8 +541,7 @@ namespace CityMcp
         public static async Task<object> Calculate(JObject a)
         {
             var job = await MainThreadSystem.City(() => ReadNear(a));
-            Fit.Miss miss = null;
-            var plan = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
+            var (plan, miss) = await First(job);
             if (plan == null)
             {
                 var other = await Solution(job);
@@ -566,8 +576,7 @@ namespace CityMcp
             else
             {
                 job = await MainThreadSystem.City(() => ReadNear(a));
-                Fit.Miss miss = null;
-                var found = await MainThreadSystem.City(() => Fit.Try(job.land, job.ask, out miss));
+                var (found, miss) = await First(job);
                 if (found == null)
                 {
                     wrong = miss.text;
@@ -614,6 +623,7 @@ namespace CityMcp
                 past_targets = Fit.Past(plan, kept.job.single ? "ramp" : "highway"),
                 note = !r.ok ? null : "Its heights are one steady line already: do not use even_slope on it.",
                 no_straight_part_for_an_interchange_near = plan.route.cramped.Count == 0 ? null : plan.route.cramped.Select(q => new[] { Math.Round(q.x), Math.Round(q.y) }).ToArray(),
+                not_level_for_an_interchange_at = Fit.NotLevel(plan),
                 passes_your_points_within_m = Math.Round(plan.route.off),
                 planned_heights = Enumerable.Range(0, plan.along.Length).Where(i => i % step == 0 || i == plan.along.Length - 1).Select(i => { var q = plan.route.At(plan.along[i], out _); return new[] { Math.Round(q.x), Math.Round(q.y), Math.Round(plan.y[i], 1) }; }).ToArray(),
                 heights_off_by_at_most_m = off == null ? (double?)null : Math.Round(off.Value, 2),

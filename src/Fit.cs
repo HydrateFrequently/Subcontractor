@@ -402,6 +402,26 @@ namespace CityMcp
             return r;
         }
 
+        /// <summary>
+        /// The places of later interchanges where the road could not be kept nearly level, with its slope and height there: none fits on it. Null when
+        /// all are level.
+        /// </summary>
+        public static List<string> NotLevel(Plan p)
+        {
+            if (!p.notLevel) return null;
+            var r = new List<string>();
+            foreach (var q in p.ask.later)
+                foreach (var l in Levels(p.route, null, new[] { q }))
+                {
+                    float from = math.max(0f, l.from), to = math.min(p.route.Length, l.to), steep = 0f;
+                    for (int i = 0; i + 1 < p.along.Length; i++) if (p.along[i + 1] > from && p.along[i] < to) steep = math.max(steep, math.abs(p.y[i + 1] - p.y[i]) / (p.along[i + 1] - p.along[i]));
+                    if (steep <= Profile.kLevel + 0.002f) continue;
+                    float s = (from + to) / 2f, up = p.At(s) - p.land[Enumerable.Range(0, p.along.Length).OrderBy(i => math.abs(p.along[i] - s)).First()];
+                    r.Add(FormattableString.Invariant($"{q.x:0},{q.y:0}: up to {steep * 100f:0.#}% steep there and {math.abs(up):0} m {(up < 0f ? "below" : "above")} the ground. It could not be kept level, so an interchange will hardly fit: choose another place for it"));
+                }
+            return r.Count == 0 ? null : r;
+        }
+
         /// <summary>Does a planned road begin or end where this one does?</summary>
         private static bool Joined(Ask a, Road r, float2 end, float? y)
         {

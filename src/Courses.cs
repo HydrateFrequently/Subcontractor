@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
 using Game.Prefabs;
+using Game.Simulation;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
@@ -334,6 +336,36 @@ namespace CityMcp
 
         /// <summary>The surface of the water there, or null on land.</summary>
         public static float? Water(float2 p) { float d = City.WaterDepth(p); return d > 0.3f ? City.Ground(p) + d : (float?)null; }
+
+        /// <summary>
+        /// The ground and the water of a rectangle, copied in small portions: then a plan can be worked out beside the game, which goes on
+        /// meanwhile. cell: metres from one height to the next, more where the rectangle is large. Its roads and houses are still to be added.
+        /// </summary>
+        public static async Task<Fit.Land> Copy(float2 lo, float2 hi, float cell)
+        {
+            cell = math.max(cell, math.cmax(hi - lo) / 900f); int w = (int)math.ceil((hi.x - lo.x) / cell) + 1, h = (int)math.ceil((hi.y - lo.y) / cell) + 1;
+            var ground = new float[w * h]; var surface = new float[w * h];
+            for (int row = 0; row < h;)
+                row = await MainThreadSystem.City(() =>
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var heights = City.Sys<TerrainSystem>().GetHeightData(); var water = City.Sys<WaterSystem>().GetSurfaceData(out var deps); deps.Complete();
+                    int y = row;
+                    for (; y < h && clock.ElapsedMilliseconds < 12; y++)
+                        for (int x = 0; x < w; x++)
+                        {
+                            var p = new float3(lo.x + x * cell, 0f, lo.y + y * cell); float g = TerrainUtils.SampleHeight(ref heights, p), d = WaterUtils.SampleDepth(ref water, p);
+                            ground[y * w + x] = g; surface[y * w + x] = d > 0.3f ? g + d : float.MinValue;
+                        }
+                    return y;
+                });
+            Func<float2, int4> corners = p => { var q = math.clamp((int2)math.floor((p - lo) / cell), 0, new int2(w - 2, h - 2)); int i = q.y * w + q.x; return new int4(i, i + 1, i + w, i + w + 1); };
+            return new Fit.Land
+            {
+                ground = p => { var i = corners(p); var f = math.saturate((p - lo) / cell - math.clamp(math.floor((p - lo) / cell), 0f, new float2(w - 2, h - 2))); return math.lerp(math.lerp(ground[i.x], ground[i.y], f.x), math.lerp(ground[i.z], ground[i.w], f.x), f.y); },
+                water = p => { var i = corners(p); float s = math.max(math.max(surface[i.x], surface[i.y]), math.max(surface[i.z], surface[i.w])); return s == float.MinValue ? (float?)null : s; }
+            };
+        }
 
         /// <summary>Existing roads and tracks in a rectangle that are not among those left out.</summary>
         public static List<(Entity e, Bezier4x3 curve, Bounds1 body, float width)> Roads(Bounds2 b, ICollection<Entity> without)
