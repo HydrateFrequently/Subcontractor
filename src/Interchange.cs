@@ -405,7 +405,7 @@ namespace CityMcp
                 var all = On(m, joins, toward, from, asked && !made, false);
                 var fits = all.Where(f => f.why == null).ToList();
                 if (fits.Count > 0 || made && !onlyMade) return fits;
-                if (all.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", all.Select(f => $"{f.design.name} ({f.design.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. Tell the player rather than squeezing one in.");
+                if (all.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", all.Select(f => $"{f.design.name} ({f.design.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. solve_interchange may make one to measure; otherwise tell the player rather than squeezing one in.");
                 if (made) throw new ToolError(whyNoMade ?? kNone + ".");
                 throw new ToolError((locked > 0 ? $"The {locked} ready-made interchanges for this are not unlocked yet in this city." : "The game and the player's downloads have no ready-made interchange for this" + (type != null ? $" with \"{type}\" in its name" : "") + $" and a highway {(m.twin != null ? "with two carriageways" : "of one two-way road")}.") + " Build it by hand, or use a bridge without ramps.");
             };
@@ -468,7 +468,7 @@ namespace CityMcp
                     }
                 }
             }
-            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps. Otherwise tell the player why and ask: do not piece one together by hand.");
+            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps. solve_interchange may make one to measure. Otherwise tell the player why and ask: do not piece one together by hand.");
         }
     }
 }
