@@ -332,11 +332,14 @@ namespace CityMcp
         {
             var e = City.Sys<ElectricityStatisticsSystem>();
             var w = City.Sys<WaterStatisticsSystem>();
-            string power = Short(e.production, e.consumption, e.fulfilledConsumption, "power"), water = Short(w.freshCapacity, w.freshConsumption, w.fulfilledFreshConsumption, "water");
+            string power = Short(e.production, e.consumption, e.fulfilledConsumption, "power", Any<ElectricityProducer>()), water = Short(w.freshCapacity, w.freshConsumption, w.fulfilledFreshConsumption, "water", Any<WaterPumpingStation>());
             return power != null && water != null ? power + " and " + water : power ?? water;
         }
 
-        private static string Short(int made, int wanted, int got, string what) => got > made ? null : made == 0 ? "makes no " + what : made < wanted ? "makes too little " + what : null;
+        /// <summary>The game counts only while it runs: in a city that was just loaded a plant that stands still makes 0.</summary>
+        private static bool Any<T>() where T : unmanaged, IComponentData { using (var q = City.EM.CreateEntityQuery(ComponentType.ReadOnly<T>(), ComponentType.ReadOnly<Building>(), ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>())) return !q.IsEmptyIgnoreFilter; }
+
+        private static string Short(int made, int wanted, int got, string what, bool any) => got > made || made == 0 && any ? null : made == 0 ? "makes no " + what : made < wanted ? "makes too little " + what : null;
 
         private static (string missing, bool paused) Utilities(List<float2> area, IReadOnlyCollection<string> made)
         {

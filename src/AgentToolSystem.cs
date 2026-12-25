@@ -373,7 +373,7 @@ namespace CityMcp
         }
 
         /// <summary>Other work, a click, a tool that the player opens, Stop, the end of a test, or its time: whatever comes first.</summary>
-        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowStops != Pairing.Stops || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor && !(m_ShowBench && Bench.Hold);
+        private bool ShownLongEnough() => m_Queue.Count > 0 || m_Player != m_DefaultToolSystem || m_ShowStops != Pairing.Stops || m_ShowBench && !Bench.Running || !m_ShowBench && Turns.LeftDown || m_Wait.Elapsed.TotalSeconds >= m_ShowFor;
 
         private JobHandle StepAside(JobHandle deps)
         {
