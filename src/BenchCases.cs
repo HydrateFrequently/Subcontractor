@@ -1,17 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using RampSolver;
 
 namespace CityMcp
 {
     /// <summary>
-    /// What the interchange batch tries in the test city, one question to solve_interchange each. No game types, so tests/SolverTest.cs answers the same
-    /// ones outside the game first: what is refused in the game is then refused by the game, and not because no lines fit.
+    /// What the interchange batch tries in the test city, one question to solve_interchange each, made from the types that Instachange lists.
     /// </summary>
     internal sealed class BenchCase
     {
         public sealed class Leg { public double heading, gap; }
+        /// <summary>A type as Instachange describes it. least and most: the angles that it can have.</summary>
+        public sealed class Type { public string name, junction; public double least, most; public List<Size> settings = new List<Size>(); }
+        /// <summary>from: where the search begins, which can be above the least that may be asked for.</summary>
+        public sealed class Size { public string name; public double from, most; }
 
         /// <summary>group: what it is about, cases of one group are told together. type: "" for the solver's choice.</summary>
         public string group, name, junction, type;
@@ -29,7 +31,7 @@ namespace CityMcp
         /// <summary>The compass direction of the second road, seen from the crossing, when the first one runs north.</summary>
         public double Second => junction == "highway_ends" ? 180 - angle : angle;
 
-        private static BenchCase Of(string group, Recipe r, string name = null) => new BenchCase { group = group, type = r.name, name = name ?? r.name, junction = r.joins == "cross" ? "highway_crosses" : r.joins == "end" ? "highway_ends" : "road_crosses" };
+        private static BenchCase Of(string group, Type r, string name = null) => new BenchCase { group = group, type = r.name, name = name ?? r.name, junction = r.junction };
         private BenchCase With(string setting, double v) { settings[setting] = v; name += FormattableString.Invariant($", {setting} {v:0.##}"); return this; }
         private BenchCase At(double a) { angle = a; name += FormattableString.Invariant($", {a:0.#} degrees"); return this; }
         private BenchCase Bent(double r) { bend = r; name += FormattableString.Invariant($", bend of {r:0} m"); return this; }
@@ -38,13 +40,13 @@ namespace CityMcp
         private BenchCase Built() { build = true; return this; }
 
         /// <summary>Every type once, for land that is not level.</summary>
-        public static List<BenchCase> Hills() => Solver.Recipes.Where(x => !x.drawn).Select(t => Of("Hills", t)).ToList();
+        public static List<BenchCase> Hills(List<Type> all) => all.Select(t => Of("Hills", t)).ToList();
 
         /// <summary>The most telling ones first, for a run that is stopped early.</summary>
-        public static List<BenchCase> All()
+        public static List<BenchCase> All(List<Type> all)
         {
-            var r = new List<BenchCase>(); Func<string, Recipe> T = n => Solver.Recipes.First(x => x.name == n);
-            Recipe diamond = T("Diamond"), clover = T("Cloverstack"), trumpet = T("Trumpet");
+            var r = new List<BenchCase>(); Func<string, Type> T = n => all.First(x => x.name == n);
+            Type diamond = T("Diamond"), clover = T("Cloverstack"), trumpet = T("Trumpet");
             // The joints, built: one ramp each, two lanes that split and ramps that merge, askew, and on a bend.
             r.Add(Of("Joints", diamond).Built());
             r.Add(Of("Joints", clover).Built());
@@ -65,12 +67,11 @@ namespace CityMcp
             // Askew, the pillars in the middle of its bridge come close to the highway: with the usual gap (under Angles) and with a wider one.
             foreach (double a in new[] { 70.0, 80 }) { var c = Of("Gap", T("Single point (SPUI)")).At(a); c.gap = 32; c.name += ", 32 m apart"; r.Add(c); }
             // Every type: built once, then over its angles and on bends.
-            var all = Solver.Recipes.Where(x => !x.drawn).ToList();
             foreach (var t in all) if (t != diamond && t != clover && t.name != "Stack") r.Add(Of("Types", t).Built());
             foreach (var t in all) foreach (double a in new[] { t.least, (t.least + 90) / 2, (t.most + 90) / 2, t.most }) r.Add(Of("Angles", t).At(a));
             foreach (var t in all) foreach (double b in t.name == "Pinavia" ? new[] { 2500.0, -2500 } : new[] { 900.0, -900 }) r.Add(Of("Bends", t).Bent(b));
             // Each size of each type at its least and its most.
-            foreach (var t in all) foreach (var k in t.knobs) if (k.to > k.from) foreach (double v in new[] { k.from, k.to }) { var c = Of("Sizes", t).With(k.name, v); c.edge = true; r.Add(c); }
+            foreach (var t in all) foreach (var k in t.settings) if (k.most > k.from) foreach (double v in new[] { k.from, k.most }) { var c = Of("Sizes", t).With(k.name, v); c.edge = true; r.Add(c); }
             return r;
         }
     }

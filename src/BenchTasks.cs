@@ -120,7 +120,7 @@ namespace CityMcp
             var dry = await Call("place_interchange", With(ask, "dry_run", true));
             var placed = await Paid("interchange", "The interchange", "place_interchange", ask, dry.ok ? dry.Number("cost") : null);
             if (!placed.ok) return;
-            m_Report.Add("interchange.weave", "The interchange has every direction and does not weave", placed.data["weaves_over_m"] == null && placed.data["missing_directions"] == null, FormattableString.Invariant($"{placed.data["prefab"]}, weaves over: {placed.data["weaves_over_m"] ?? "nothing"}, missing directions: {placed.data["missing_directions"] ?? "none"}"));
+            m_Report.Add("interchange.weave", "The interchange has every direction and does not weave", placed.data["weaves_over_m"] == null && placed.data["weaves"] == null && placed.data["missing_directions"] == null, FormattableString.Invariant($"{placed.data["prefab"] ?? placed.data["type"]}, weaves over: {placed.data["weaves_over_m"] ?? placed.data["weaves"] ?? "nothing"}, missing directions: {placed.data["missing_directions"] ?? "none"}"));
             var open = (placed.data["ends"] as JArray ?? new JArray()).Where(e => (int?)e["roads"] == 1).Select(e => (string)e["id"]).ToList();
             m_Report.Add("interchange.ends", "The interchange names its two open ends", open.Count == 2, FormattableString.Invariant($"{open.Count} open ends"));
             await Picture("interchange", middle, 700f, "Interchange: do the ramps look right, and does each get its own lane?");

@@ -16,12 +16,14 @@ namespace CityMcp
         public static volatile bool Required;
         /// <summary>ok, none, building, unpowered, off, destroyed, or locked: the city cannot build one yet (the owner's choice: no AI until then).</summary>
         public static volatile string Office = "none";
+        /// <summary>A mod that this one cannot work without and that is not there, for the player, or null. Nothing works until then (R, 2026-12-25).</summary>
+        public static volatile string Missing;
         /// <summary>When the office unlocks, for the player. Set when it is made.</summary>
         public static volatile string Unlocks = "the Administration tab";
         /// <summary>Prompts sent in this city, also in earlier sessions (Crowd keeps the count per city): how big the protest is.</summary>
         public static int Signed;
 
-        public static bool Open => !Required || Office == "ok";
+        public static bool Open => Missing == null && (!Required || Office == "ok");
 
         /// <summary>Why no new contract can start, for the player. Null when one can.</summary>
         public static string Why
@@ -29,6 +31,7 @@ namespace CityMcp
             get
             {
                 if (Open) return null;
+                if (Missing != null) return Missing;
                 switch (Office)
                 {
                     case "locked": return $"No AI contracts yet: the {OfficeName} unlocks with {Unlocks}. Reads still work.";
@@ -77,6 +80,7 @@ namespace CityMcp
         /// </summary>
         public static string Refuse(string tool, bool writes, JObject args, bool busy)
         {
+            if (Missing != null) return Missing + " Nothing was done.";
             if (!writes || busy || Open) return null;
             if (args?["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"]) return null; // changes nothing
             if (tool == "undo_last" && args?["list"]?.Type == JTokenType.Boolean && (bool)args["list"]) return null;

@@ -27,7 +27,7 @@ namespace CityMcp
         public async Task Interchanges()
         {
             await Part("Level ground", default, Level, null, Field);
-            var all = BenchCase.All(); int first = all.FindIndex(c => c.group == "Types");
+            var types = Instachange.Describe(null)["types"].ToObject<List<BenchCase.Type>>(); var all = BenchCase.All(types); int first = all.FindIndex(c => c.group == "Types");
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
             File.WriteAllText(Path.Combine(m_Dir, "errors.tsv"), Faults.kHead); Faults.Take("", "");
             File.WriteAllText(Path.Combine(m_Dir, "joints.tsv"), Faults.kJointHead); Faults.TakeJoints("", "");
@@ -42,7 +42,7 @@ namespace CityMcp
             await Part("Interchange that meets a highway", default, Leveled(Stump), null, Field);
             await Part("Interchanges, types and sizes", default, Leveled(c => Cases(c, all, first, all.Count)), null, Field);
             // As the map has it: what the player's own land asks.
-            var hills = BenchCase.Hills();
+            var hills = BenchCase.Hills(types);
             await Part("Interchanges on hills", new float2(700f, 700f), c => Cases(c, hills, 0, hills.Count));
         }
 

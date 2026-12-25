@@ -30,6 +30,8 @@ namespace CityMcp
         public bool ring;
         /// <summary>Made to measure by the mod, not a ready-made one.</summary>
         public bool made;
+        /// <summary>From Instachange, for one place only: it does not stand anywhere else.</summary>
+        public bool solved;
         /// <summary>The road type and upgrades of each piece, in the order of layout.pieces. The game side knows the type of this.</summary>
         public object roads;
     }

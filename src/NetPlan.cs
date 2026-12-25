@@ -116,6 +116,7 @@ namespace CityMcp
             public Mouth given; public float? grade;
             /// <summary>It stands on a highway that is there: options come from the game side.</summary>
             public bool existing;
+            /// <summary>Ways to stand that the game side worked out: on a highway that is there, and those from Instachange also for a new junction.</summary>
             public List<Standing> standing = new List<Standing>();
             /// <summary>The same for places that are further off: they are only offered.</summary>
             public List<Standing> further = new List<Standing>();
@@ -262,6 +263,25 @@ namespace CityMcp
             net.chains = chains.Where(c => c.stretches.Count > 0).ToList();
         }
 
+        /// <summary>
+        /// For the question to Instachange about a new junction: the way of the highway that goes through, and that of the road which crosses it or comes
+        /// from one side. False when the links do not say enough.
+        /// </summary>
+        public static bool Directions(Node n, out float2 first, out float2 second)
+        {
+            first = second = default(float2); if (n.legs.Count == 0) return false;
+            var pair = Pairs(n)[0]; first = math.normalizesafe(pair.q == null ? pair.p.dir : pair.p.dir - pair.q.dir, pair.p.dir);
+            return Side(n, n.legs.Where(l => l != pair.p && l != pair.q).ToList(), first, out second);
+        }
+
+        /// <summary>The same for the other road alone. rest: its legs. first: the way of the highway.</summary>
+        public static bool Side(Node n, List<Arm> rest, float2 first, out float2 second)
+        {
+            var right = Layout.Right(first);
+            second = rest.Count > 1 ? math.normalizesafe(rest[0].dir - rest[1].dir, rest[0].dir) : rest.Count == 1 ? rest[0].dir : n.toward != null ? math.normalizesafe(n.toward.Value - n.at, right) : right;
+            return rest.Count > 0 || n.toward != null || n.joins.EndsWith("crosses", StringComparison.Ordinal);
+        }
+
         /// <summary>From the direction of the highway to the road that crosses it at a node, clockwise in degrees, 0 to 180: which interchange made to measure would fit.</summary>
         public static float Angle(Node n)
         {
@@ -326,7 +346,7 @@ namespace CityMcp
                         d.layout.Bends(t, out bend, out ramp, out steep);
                         if (bend == 0f || !n.named && (bend < kFloor || ramp < kRamp)) { why = $"the ready-made ones are too compact to be realistic ({d.name})"; continue; }
                         float rank = n.named ? d.made ? 70f : 0f : d.made ? 70f : d.weave != null ? 400f : d.size > kLarge && d.size > least * kFarLarger ? 90f : d.ring ? 15f : 0f;
-                        float own = pair.fine + rank + d.missing * 30f + math.abs(t.a.lanes - net.road.lanes) * 8f + math.abs(t.b.lanes - net.road.lanes) * 8f + d.size / 20f + math.max(0f, kEasy - ramp) / 3f + math.max(0f, steep - 0.06f) * 1000f + d.cost / 2000f
+                        float own = Behind(n) + pair.fine + rank + d.missing * 30f + math.abs(t.a.lanes - net.road.lanes) * 8f + math.abs(t.b.lanes - net.road.lanes) * 8f + d.size / 20f + math.max(0f, kEasy - ramp) / 3f + math.max(0f, steep - 0.06f) * 1000f + d.cost / 2000f
                             + (t.others.Count > (both ? 2 : 1) ? 25f : 0f);
                         foreach (bool ahead in new[] { true, false })
                             foreach (float by in shifts)
@@ -360,22 +380,34 @@ namespace CityMcp
             return r.OrderBy(o => o.score).ToList();
         }
 
-        /// <summary>The same for an interchange on a highway that is there: every leg gets one of the ends beside the highway.</summary>
+        /// <summary>
+        /// What a ready-made interchange costs more at a junction that Instachange has one for (R, 2026-12-25: that is preferred): more than for weaving,
+        /// and less than a highway that then does not fit.
+        /// </summary>
+        private static float Behind(Node n) => n.standing.Any(x => x.design.solved) ? 500f : 0f;
+
+        /// <summary>Which open end goes to which leg, so that the pair that points furthest apart does so as little as can be. Null when one would leave on the wrong side.</summary>
+        private static int[] Fitting(List<Mouth> ends, int first, List<Arm> legs, out float best)
+        {
+            int[] found = null; float most = 0.3f; var now = new int[legs.Count]; Action<int, float> next = null;
+            next = (i, least) =>
+            {
+                if (i == legs.Count) { if (least > most) { most = least; found = (int[])now.Clone(); } return; }
+                for (int k = first; k < ends.Count; k++) { if (Array.IndexOf(now, k, 0, i) >= 0) continue; now[i] = k; next(i + 1, math.min(least, math.dot(ends[k].dir, legs[i].dir))); }
+            };
+            next(0, 1f); best = most; return found;
+        }
+
+        /// <summary>The same for the ways that the game side worked out. On a highway that is there every leg gets one of the ends beside it.</summary>
         private static List<Option> Settle(Net net, Node n, out string why)
         {
             why = null; var r = new List<Option>(); 
             foreach (var x in n.accepted ? n.standing.Concat(n.further) : n.standing)
             {
                 var ends = Layout.Mouths(x.through, x.pose); var arms = new List<Layout.Arm> { x.through.a, x.through.b }; arms.AddRange(x.through.others);
-                int[] match = null; float best = 0.3f;
-                if (n.legs.Count == 0) match = new int[0];
-                for (int i = 2; i < ends.Count; i++)
-                {
-                    if (n.legs.Count == 1) { float d = math.dot(ends[i].dir, n.legs[0].dir); if (d > best) { best = d; match = new[] { i }; } }
-                    if (n.legs.Count == 2) for (int k = 2; k < ends.Count; k++) if (k != i) { float d = math.min(math.dot(ends[i].dir, n.legs[0].dir), math.dot(ends[k].dir, n.legs[1].dir)); if (d > best) { best = d; match = new[] { i, k }; } }
-                }
+                float best; var match = Fitting(ends, n.existing ? 2 : 0, n.legs, out best);
                 if (match == null) { why = "the new highway would leave on the wrong side"; continue; }
-                var o = new Option { design = x.design, through = x.through, pose = x.pose, at = x.at, moved = x.moved, game = x.game, replaces = x.replaces, score = x.score + 0.12f * x.moved + (1f - best) * 60f };
+                var o = new Option { design = x.design, through = x.through, pose = x.pose, at = x.at, moved = x.moved, game = x.game, replaces = x.replaces, score = x.score + (x.design.solved ? 0f : Behind(n)) + 0.12f * x.moved + (1f - best) * 60f };
                 o.mouths = match.Select(i => ends[i]).ToArray(); o.arms = match.Select(i => arms[i]).ToArray();
                 o.grades = o.arms.Select(y => (Slope(x.design.layout, y.leave, x.pose) + Slope(x.design.layout, y.enter, x.pose)) / 2f).ToArray();
                 for (int i = 0; i < ends.Count; i++) if (!match.Contains(i)) { o.rest.Add(ends[i]); o.restArms.Add(arms[i]); }
@@ -457,7 +489,7 @@ namespace CityMcp
         {
             if (o.looked) return o.blocked;
             o.looked = true;
-            if (o.game != null) return null; // the game side has looked
+            if (o.game != null && (n.existing || !o.design.solved)) return null; // the game side has looked
             o.blocked = InTheWay(net, o);
             if (o.blocked != null || net.road.limits == null || o.rough == null) return o.blocked;
             GameRules.Broken b = Broken(net, o); if (b == null) return null;
@@ -712,13 +744,14 @@ namespace CityMcp
                     string why = n.problem;
                     if (n.options == null)
                     {
-                        n.options = n.existing ? Settle(net, n, out why) : Lay(net, n, n.accepted ? s_Along.Concat(s_Far).ToArray() : s_Along, out why);
+                        n.options = Settle(net, n, out why);
+                        if (!n.existing) { string no; n.options.AddRange(Lay(net, n, n.accepted ? s_Along.Concat(s_Far).ToArray() : s_Along, out no)); if (why == null) why = no; }
                         n.options.RemoveAll(o => n.banned.Any(b => b.Key == o.design && math.distance(b.Value, o.at) < 100f)); if (why == null) why = n.problem;
                     }
                     int free = 0; string first = null;
                     foreach (var o in n.options) { string no = Blocked(net, n, o); if (no == null) { free++; break; } else if (first == null) first = no; }
                     if (free > 0) continue;
-                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}; {Measured(net, n)}"; none = n; break;
+                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}"; none = n; break;
                 }
                 if (none == null) break;
                 if (!none.existing && !none.accepted) { string _; var far = Lay(net, none, s_Far, out _).FirstOrDefault(o => Blocked(net, none, o) == null); if (far != null) none.offer = FormattableString.Invariant($"{far.design.name} {far.moved:0} m from there, at {far.at.x:0},{far.at.y:0}"); }
@@ -905,7 +938,7 @@ namespace CityMcp
                 if (n.chosen != null)
                 {
                     var c = n.chosen; houses += c.gone.Count;
-                    j["prefab"] = c.design.name; j["size_m"] = Math.Round(c.design.size); j["at"] = P(c.at); if (c.moved > 1f) j["moved_m"] = Math.Round(math.distance(c.at, n.at));
+                    j[c.design.solved ? "made_to_measure" : "prefab"] = c.design.name; j["size_m"] = Math.Round(c.design.size); j["at"] = P(c.at); if (c.moved > 1f) j["moved_m"] = Math.Round(math.distance(c.at, n.at));
                     if (c.design.weave != null) j["weaves"] = true;
                     if (c.rest.Count > 0) j["open_ends"] = new JArray(c.rest.Select(m => P(m.At)));
                 }
@@ -931,22 +964,8 @@ namespace CityMcp
             return o;
         }
 
-        /// <summary>What to do where no interchange fits: the call that makes one to measure there, ready to use, when the links say enough for it.</summary>
-        internal static string Measured(Net net, Node n)
-        {
-            const string may = "solve_interchange may make one to measure";
-            if (n.existing || n.joins != "highway_crosses" && n.joins != "highway_ends") return may;
-            var through = new List<float2>(); var ends = new List<float2>(); // ways past it, and ways out of it
-            foreach (var l in net.links) for (int i = 0; i < l.Count; i++) if (ReferenceEquals(l[i], n))
-            {
-                if (i > 0 && i < l.Count - 1) through.Add(Place(l[i + 1]) - Place(l[i - 1])); else if (l.Count > 1) ends.Add(Place(l[i == 0 ? 1 : i - 1]) - n.at);
-            }
-            bool cross = n.joins == "highway_crosses"; if (cross ? through.Count != 2 || ends.Count != 0 : through.Count != 1 || ends.Count != 1) return may;
-            float2 a = through[0], b = cross ? through[1] : ends[0]; if (math.length(a) < 1f || math.length(b) < 1f) return may;
-            return FormattableString.Invariant($"solve_interchange makes one to measure: call it first with junction {n.joins}, at [{n.at.x:0},{n.at.y:0}], heading_deg {Compass(a):0}, second_heading_deg {Compass(b):0}, then join its open ends with build_network");
-        }
-
-        private static double Compass(float2 d) => (Math.Atan2(d.x, d.y) * 180 / Math.PI + 360) % 360;
+        /// <summary>A direction as the player reads it: 0 is north, 90 east.</summary>
+        internal static double Compass(float2 d) => (Math.Atan2(d.x, d.y) * 180 / Math.PI + 360) % 360;
 
         /// <summary>The names whose offers can be taken.</summary>
         public static List<string> Offers(Net net) => net.nodes.Where(n => n.chosen == null && n.offer != null).Select(n => n.name).Concat(net.stretches.Where(s => s.plan == null && s.offer != null).Select(s => s.Name)).ToList();

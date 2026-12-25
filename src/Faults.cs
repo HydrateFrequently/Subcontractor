@@ -7,7 +7,6 @@ using Game.Common;
 using Game.Net;
 using Game.Objects;
 using Game.Tools;
-using RampSolver;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -132,8 +131,23 @@ namespace CityMcp
         private static readonly List<(string line, string kind, bool warning)> s_Lines = new List<(string, string, bool)>();
         private static int s_Tries;
 
-        /// <summary>Notes what the game said about one variant. Errors without a place, such as a limit of the mod, count too. On the main thread.</summary>
-        public static void Note(string type, double size, float2 middle, List<Course> roads, BuildResult said, List<Looks> joints, List<Post> posts)
+        /// <summary>A place where a ramp leaves or joins, as Instachange measured it on its roads: the names of the two roads, and what makes such a place look good or bad.</summary>
+        private sealed class Joint { public string ramp, road; public bool leaves; public double[] at; public double angle_deg, angle_after_30_m_deg, ramp_slope_pct, road_slope_pct, slopes_apart_pct, heights_apart_m, ramp_piece_m; }
+
+        /// <summary>Where Instachange expects a post of a bridge. room_m: to the nearest road below, under 0 it stands on it.</summary>
+        private sealed class Post { public string road; public double[] at; public bool between_nodes; public double room_m; }
+
+        /// <summary>Notes what the game said about a plan of Instachange. from: places are told from there, otherwise from the middle of its nodes. On the main thread.</summary>
+        public static void Tried(Instachange.Plan plan, float2? from, List<Course> roads, BuildResult said)
+        {
+            var joints = plan.joints?.ToObject<List<Joint>>() ?? new List<Joint>(); var posts = plan.posts?.ToObject<List<Post>>() ?? new List<Post>();
+            var at = plan.nodes.Select(n => new float2((float)n.at[0], (float)n.at[2])).ToList(); float2 middle = from ?? at.Aggregate((a, b) => a + b) / at.Count;
+            if (!said.ok) { Note(plan.type, plan.Size, middle, roads, said, joints, posts); return; }
+            Taken(plan.type, middle, joints); Joints(plan.type, plan.Size, middle, roads, said);
+        }
+
+        /// <summary>Errors without a place, such as a limit of the mod, count too.</summary>
+        private static void Note(string type, double size, float2 middle, List<Course> roads, BuildResult said, List<Joint> joints, List<Post> posts)
         {
             lock (s_Lines)
             {
@@ -144,7 +158,7 @@ namespace CityMcp
                 {
                     Course on = On(roads, f.on), hit = On(roads, f.hit); string blank = "\t";
                     Add(type, size, f.kind, f.warning, string.Join("\t", N(f.at.x - middle.x), N(f.at.z - middle.y), N(f.at.y), N(f.at.y - City.Ground(f.at.xz)), f.on?.what ?? "",
-                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? "", f.on?.shape ?? Borders.kBlank, Nearest(joints, f.at, middle), Expected(posts, f, on, hit, middle)));
+                        on == null ? blank + blank + blank : string.Join("\t", on.name, N(on.A.y - City.Ground(on.A.xz)), N(on.B.y - City.Ground(on.B.xz))), f.hit?.what ?? "", hit?.name ?? blank, f.hit?.id ?? "", f.on?.shape ?? Borders.kBlank, Nearest(joints, f.at), Expected(posts, f, on, hit)));
                 }
                 foreach (string e in said.errors ?? new List<string>()) if (!Placed(e)) Add(type, size, e, false, new string('\t', 29));
             }
@@ -155,39 +169,40 @@ namespace CityMcp
         private static List<(string name, float3 at, double angle)> s_Built = new List<(string, float3, double)>();
 
         /// <summary>Notes the joints of a variant that the game took.</summary>
-        public static void Taken(string type, float2 middle, List<Looks> joints)
+        private static void Taken(string type, float2 middle, List<Joint> joints)
         {
             lock (s_Lines)
             {
                 s_Tries++; Angles(type, "taken", middle, joints); s_Spots.Clear();
-                s_Built = joints.Select(j => ($"{j.ramp} {(j.leaves ? "leaves" : "joins")} {j.host}", new float3((float)j.at.x + middle.x, (float)j.at.y, (float)j.at.z + middle.y), j.angle)).ToList();
+                s_Built = joints.Select(j => (Name(j), new float3((float)j.at[0], (float)j.at[1], (float)j.at[2]), j.angle_deg)).ToList();
             }
         }
 
-        private static void Angles(string type, string game, float2 middle, List<Looks> joints)
+        private static void Angles(string type, string game, float2 middle, List<Joint> joints)
         {
             if (s_Angles.Count > 5000) return;
             foreach (var j in joints)
-                s_Angles.Add(string.Join("\t", s_Tries.ToString(CultureInfo.InvariantCulture), Clean(type), game, N(j.at.x), N(j.at.z), N(j.at.y), N(j.at.y - City.Ground(new float2((float)j.at.x, (float)j.at.z) + middle)), j.ramp, j.host, j.leaves ? "leaves" : "joins", Look(j), N(j.length)));
+                s_Angles.Add(string.Join("\t", s_Tries.ToString(CultureInfo.InvariantCulture), Clean(type), game, N(j.at[0] - middle.x), N(j.at[2] - middle.y), N(j.at[1]), N(j.at[1] - City.Ground(new float2((float)j.at[0], (float)j.at[2]))), j.ramp, j.road, j.leaves ? "leaves" : "joins", Look(j), N(j.ramp_piece_m)));
         }
 
-        private static string Look(Looks j) => string.Join("\t", N(j.angle), N(j.later), N(j.rampSlope), N(j.hostSlope), N(j.slopeOff), N(j.step));
+        private static string Name(Joint j) => $"{j.ramp} {(j.leaves ? "leaves" : "joins")} {j.road}";
+        private static string Look(Joint j) => string.Join("\t", N(j.angle_deg), N(j.angle_after_30_m_deg), N(j.ramp_slope_pct), N(j.road_slope_pct), N(j.slopes_apart_pct), N(j.heights_apart_m));
 
-        private static string Nearest(List<Looks> joints, float3 at, float2 middle)
+        private static string Nearest(List<Joint> joints, float3 at)
         {
-            Looks best = null; double near = 1e9;
-            foreach (var j in joints) { double x = j.at.x + middle.x - at.x, z = j.at.z + middle.y - at.z, d = Math.Sqrt(x * x + z * z); if (d < near) { near = d; best = j; } }
-            return best == null ? new string('\t', 7) : string.Join("\t", $"{best.ramp} {(best.leaves ? "leaves" : "joins")} {best.host}", N(near), Look(best));
+            Joint best = null; double near = 1e9;
+            foreach (var j in joints) { double x = j.at[0] - at.x, z = j.at[2] - at.z, d = Math.Sqrt(x * x + z * z); if (d < near) { near = d; best = j; } }
+            return best == null ? new string('\t', 7) : string.Join("\t", Name(best), N(near), Look(best));
         }
 
-        private static string Expected(List<Post> posts, Fault f, Course on, Course hit, float2 middle)
+        private static string Expected(List<Post> posts, Fault f, Course on, Course hit)
         {
             if (!(f.on?.what ?? "").Contains("Pillar")) return new string('\t', 3);
             string track = on?.name?.Split('\t')[0]; Post best = null; double near = 1e9;
-            foreach (var p in posts ?? new List<Post>()) if (track == null || p.track == track) { double x = p.at.x + middle.x - f.at.x, z = p.at.z + middle.y - f.at.z, d = Math.Sqrt(x * x + z * z); if (d < near) { near = d; best = p; } }
+            foreach (var p in posts ?? new List<Post>()) if (track == null || p.road == track) { double x = p.at[0] - f.at.x, z = p.at[2] - f.at.z, d = Math.Sqrt(x * x + z * z); if (d < near) { near = d; best = p; } }
             float3? low = hit == null ? f.hit?.at : null; float least = 1e9f;
             if (hit != null) for (int i = 0; i <= 32; i++) { var q = MathUtils.Position(hit.curve, i / 32f); float d = math.distance(q.xz, f.at.xz); if (d < least) { least = d; low = q; } }
-            return string.Join("\t", best == null ? "none" : N(near), best == null ? "" : best.between ? "yes" : "no", best == null ? "" : N(best.room), low == null ? "" : N(low.Value.y - City.Ground(low.Value.xz)));
+            return string.Join("\t", best == null ? "none" : N(near), best == null ? "" : best.between_nodes ? "yes" : "no", best == null ? "" : N(best.room_m), low == null ? "" : N(low.Value.y - City.Ground(low.Value.xz)));
         }
 
         /// <summary>Lines for the file with every joint that was planned, its angle and slopes.</summary>
@@ -215,7 +230,7 @@ namespace CityMcp
         private static int s_JointBytes;
 
         /// <summary>The roads where ramps leave and join in a preview that the game accepted, to compare with the refused ones. A few hundred KB at most. Main thread.</summary>
-        public static void Joints(string type, double size, float2 middle, List<Course> roads, BuildResult said)
+        private static void Joints(string type, double size, float2 middle, List<Course> roads, BuildResult said)
         {
             lock (s_Lines)
                 foreach (var j in said.joints ?? new List<(float3, bool, Fault.Thing)>())
@@ -240,14 +255,6 @@ namespace CityMcp
             lock (s_Lines) { var r = s_Lines.Select(l => (group + "\t" + Clean(name) + "\t" + l.line + "\t" + (picture != "" && l.line.StartsWith(last, StringComparison.Ordinal) ? picture : "") + "\n", l.kind, l.warning)).ToList(); s_Lines.Clear(); s_Tries = 0; return r; }
         }
 
-        /// <summary>A few errors that stand for all: one of each kind before a second one of any.</summary>
-        public static List<string> Few(List<string> errors, int most)
-        {
-            var seen = new Dictionary<string, int>();
-            return (errors ?? new List<string>()).Select((e, i) => { string k = Kind(e); seen.TryGetValue(k, out int n); seen[k] = n + 1; return (e, n, i); }).OrderBy(x => x.n).ThenBy(x => x.i).Take(most).Select(x => x.e).ToList();
-        }
-
-        private static string Kind(string error) { int i = error.IndexOf(" at ", StringComparison.Ordinal); return i < 0 ? error : error.Substring(0, i); }
         private static bool Placed(string error) => System.Text.RegularExpressions.Regex.IsMatch(error, @"^\w+ at -?\d+,-?\d+");
 
         private static void Add(string type, double size, string kind, bool warning, string rest) =>

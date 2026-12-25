@@ -268,6 +268,18 @@ namespace CityMcp
         }
 
         /// <summary>
+        /// The way through an interchange that is laid at its place already: over the arms that end at these places, or without places over the two
+        /// highway arms that lie across from each other best. Null when it has no two such arms.
+        /// </summary>
+        public Through Across(List<float3> places)
+        {
+            var hw = arms.Where(a => a.Fast && (places.Count == 0 || places.Any(p => math.distance(p.xz, a.leave.at.xz) < 1f || math.distance(p.xz, a.enter.at.xz) < 1f))).ToList();
+            Arm one = null, two = null; float best = 2f;
+            for (int i = 0; i < hw.Count; i++) for (int k = i + 1; k < hw.Count; k++) { float dot = math.dot(hw[i].Dir, hw[k].Dir); if (dot < best) { best = dot; one = hw[i]; two = hw[k]; } }
+            return one == null ? null : new Through { a = one, b = two, others = arms.Where(x => x != one && x != two).ToList(), centre = (one.At + two.At) / 2f };
+        }
+
+        /// <summary>
         /// The shortest stretch of highway where joining and leaving traffic must cross: from a node where two roads join to a node
         /// further on where it splits. Null when there is none under WeaveLength.
         /// </summary>

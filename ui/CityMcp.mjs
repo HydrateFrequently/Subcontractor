@@ -506,7 +506,7 @@ function Window({ onClose }) {
     cards(
     status ? h("div", { className: "citymcp-status" }, h("div", { className: "citymcp-dot citymcp-dot-busy" }), say(status)) : null,
     plan ? h(Plan, { plan, busy: s.busy, most, beside: high > space ? 1.6 : 0 }) : null,
-    s.office ? h("div", { className: "citymcp-note citymcp-note-warn citymcp-office" }, say(s.office + (s.busy ? " The running prompt goes on; new ones wait." : " New prompts wait until it works."))) : null,
+    s.office ? h("div", { className: "citymcp-note citymcp-note-warn citymcp-office" }, say(s.office + (s.missing ? "" : s.busy ? " The running prompt goes on; new ones wait." : " New prompts wait until it works."))) : null,
     s.connected && agent.codex && agent.note ? note(agent.note, null, "warn") : null,
     s.connected && api.on && api.full ? note("Spending limit reached: " + api.spent, s.busy ? null : act("Allow " + api.more + " more", () => trigger(G, "more"), "main"), "warn") : null,
     s.history ? note("Last chat: " + s.history, act("Load", () => trigger(G, "history"))) : null,

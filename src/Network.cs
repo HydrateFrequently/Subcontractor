@@ -211,13 +211,77 @@ namespace CityMcp
             });
         }
 
+        /// <summary>How long Instachange may look for all junctions together, and at least and at most for one, in seconds.</summary>
+        private const double kSolve = 120, kSolveLeast = 10, kSolveMost = 40;
+
+        /// <summary>
+        /// Instachange's interchanges for a junction, made to measure for its place and its roads: they come before the ready-made ones (NetPlan.Behind). decided: the
+        /// roads of those at the junctions before, which it passes over or under. When there is none, the ready-made ones are left, and the reason is kept.
+        /// </summary>
+        private static async Task Measure(Kept k, NetPlan.Node n, JArray decided, double seconds)
+        {
+            var net = k.net; var o = Wish(net, n); if (Text(o, "prefab") != null) return;
+            var question = await MainThreadSystem.City(() =>
+            {
+                string type = Text(o, "type"), crossing = Text(o, "crossing_road"); float2 first, second;
+                if (n.existing)
+                {
+                    if (!Nearest(n, out string id, out float t)) return null;
+                    var m = Mainline.Find(id, t); return NetPlan.Side(n, n.legs, m.dir, out second) ? Interchange.Question(m, id, t, n.joins, second, type, crossing) : null;
+                }
+                if (n.joins == "road_ends" || !NetPlan.Directions(n, out first, out second)) return null;
+                var q = new JObject { ["junction"] = n.joins, ["at"] = new JArray(n.at.x, n.at.y), ["heading_deg"] = NetPlan.Compass(first), ["second_heading_deg"] = NetPlan.Compass(second), ["prefab"] = k.kind.name, ["carriageway_gap"] = math.min(net.road.gap, 80f) };
+                if (type != null) q["type"] = type;
+                if (n.joins == "road_crosses" && crossing != null) q["crossing_road"] = crossing;
+                if (Selection.Limit != null) q["inside"] = SolveInterchange.Outline(Selection.Limit);
+                return q;
+            });
+            if (question == null) return;
+            question["seconds"] = seconds; if (decided.Count > 0) question["planned"] = decided;
+            float max = Fmt.In(o, "max_size", 50f, 3000f, 3000f); Instachange.Answer found;
+            try { found = await SolveInterchange.Ask(question, false); }
+            catch (ToolError e) when (!e.halt) { n.problem = e.Message; return; }
+            if (found.plans.Count == 0) n.problem = found.Why.FirstOrDefault();
+            if (Mod.Diagnostics) Mod.log.Info($"build_network: Instachange has {found.plans.Count} for {n.name}. {string.Join("; ", found.Why.Take(4))}");
+            await MainThreadSystem.City(() =>
+            {
+                foreach (var plan in found.plans)
+                {
+                    if (plan.Size > max) { n.problem = $"{plan.type} is {plan.Size:0} m large"; continue; }
+                    var f = SolveInterchange.Stand(plan, out string why); if (f == null) { n.problem = $"{plan.type}: {why}"; continue; }
+                    // Its order is Instachange's own, so the later ones cost a little more.
+                    var x = Standing(f, 20f * n.standing.Count, 0f); n.standing.Add(x);
+                    if (n.standing.Count == 1) for (int i = 0; i < x.curves.Count; i++) { var c = x.curves[i]; decided.Add(new JObject { ["curve"] = new JArray(new[] { c.a, c.b, c.c, c.d }.Select(p => new JArray(p.x, p.y, p.z))), ["width"] = x.widths[i] }); }
+                }
+                return true;
+            });
+        }
+
+        private static NetPlan.Standing Standing(Interchange.Placed f, float score, float moved)
+        {
+            var x = new NetPlan.Standing { design = f.design, through = f.through, pose = f.pose, at = f.at, score = score, moved = moved, game = f, replaces = f.gone.Select(Fmt.Id).ToList() };
+            foreach (var c in f.courses) { x.curves.Add(c.curve); x.widths.Add(RoadKind.Of(c.prefab).width); }
+            return x;
+        }
+
+        /// <summary>The highway that is there and lies nearest to a node, ramps left out. Main thread.</summary>
+        private static bool Nearest(NetPlan.Node n, out string id, out float t)
+        {
+            id = null; t = 0f; float near = kHighway;
+            foreach (var e in OpenEnds.Highways(new Bounds2(n.at - near, n.at + near))) { var r = RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab); if (r.oneway && r.lanes == 1) continue; float d = MathUtils.Distance(EM.GetComponentData<Curve>(e).m_Bezier.xz, n.at, out float x); if (d < near) { near = d; id = Fmt.Id(e); t = x; } }
+            return id != null;
+        }
+
         /// <summary>The interchanges to choose from at each junction, and where they can stand on highways that are there.</summary>
         private static async Task Types(Kept k)
         {
             var net = k.net; await MainThreadSystem.City(() => { NetPlan.Make(net); return true; });
+            var decided = new JArray(); double seconds = math.clamp(kSolve / math.max(1, net.nodes.Count(n => n.joins != null && n.given == null && n.designs == null)), kSolveLeast, kSolveMost);
             foreach (var n in net.nodes)
             {
                 if (n.joins == null || n.given != null || n.designs != null) continue;
+                Work.Progress("Working out the interchange for " + n.name);
+                await Measure(k, n, decided, seconds);
                 Work.Progress("Reading the interchanges for " + n.name);
                 var o = Wish(net, n); string type = Text(o, "type"), prefab = Text(o, "prefab"), crossing = Text(o, "crossing_road"); float max = Fmt.In(o, "max_size", 50f, 3000f, 3000f);
                 n.designs = await MainThreadSystem.City(() =>
@@ -248,21 +312,14 @@ namespace CityMcp
             foreach (float by in shifts)
                 await MainThreadSystem.City(() =>
                 {
-                    if (id == null)
-                    {
-                        float near = kHighway;
-                        foreach (var e in OpenEnds.Highways(new Bounds2(n.at - near, n.at + near))) { var r = RoadKind.Of(EM.GetComponentData<PrefabRef>(e).m_Prefab); if (r.oneway && r.lanes == 1) continue; float d = MathUtils.Distance(EM.GetComponentData<Curve>(e).m_Bezier.xz, n.at, out float x); if (d < near) { near = d; id = Fmt.Id(e); t = x; } }
-                        if (id == null) return false;
-                    }
+                    if (id == null && !Nearest(n, out id, out t)) return false;
                     var m = Mainline.Find(id, t); if (by != 0f) m = m.Shifted(by); if (m == null) return false;
                     foreach (var f in Interchange.On(m, n.joins, toward, n.designs, n.named, true, max, crossing))
                     {
                         if (MadeRoads.Is(prefab) && !MadeRoads.Any(prefab) && !f.design.name.Equals(prefab, StringComparison.OrdinalIgnoreCase)) continue;
                         if (f.why != null) { if (n.problem == null) n.problem = $"{f.design.name}: {f.why}"; continue; }
                         string stop = Interchange.Blocked(f); if (stop != null) { n.problem = $"{f.design.name}: {stop}"; continue; }
-                        var x = new NetPlan.Standing { design = f.design, through = f.through, pose = f.pose, at = f.at, score = NetPlan.Rank(f.rank) + f.score, moved = math.abs(by), game = f, replaces = f.gone.Select(Fmt.Id).ToList() };
-                        foreach (var c in f.courses) { x.curves.Add(c.curve); x.widths.Add(RoadKind.Of(c.prefab).width); }
-                        to.Add(x);
+                        to.Add(Standing(f, NetPlan.Rank(f.rank) + f.score, math.abs(by)));
                     }
                     return true;
                 });
@@ -428,6 +485,8 @@ namespace CityMcp
                 var o = Answer(k, true);
                 var got = await Courses.Reached(courses); o["heights_off_by_at_most_m"] = Math.Round(got.off, 2);
                 var warnings = r.warnings ?? new List<string>();
+                string dark = await SolveInterchange.Lights(k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().SelectMany(f => f.lights).ToList());
+                if (dark != null) warnings.Add("Traffic lights " + dark + ".");
                 if (got.off > 0.5f) warnings.Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
                 if (got.lost > 0) warnings.Add($"{got.lost} ends of its pieces are not where they were planned. Look at the network with map_image.");
                 if (r.zoned > 0) warnings.Add($"It demolished {r.zoned} zoned buildings, and undo_last cannot bring those back: tell the player how many.");

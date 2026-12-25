@@ -66,8 +66,8 @@ namespace CityMcp
                 var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
                 // Its highway stays straight and its ramps are ramps. The crossing road may be steeper.
                 await Shape(id + ".highway", what + ": its highway", await Main(() => now.Where(s => s.e != Entity.Null && Highway(s.e)).ToList()), kMeasuredNear);
-                await Shape(id + ".ramps", what + ": its ramps", await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList()), kRampRadius, kRampSlope, (float?)built.Number("steepest_ramp_percent"));
-                m_Report.Add(id + ".weave", what + " has every direction and does not weave", built.data["weaves_over_m"] == null && built.data["missing_directions"] == null, FormattableString.Invariant($"{built.data["prefab"]}, weaves over: {built.data["weaves_over_m"] ?? "nothing"}, missing directions: {built.data["missing_directions"] ?? "none"}"));
+                await Shape(id + ".ramps", what + ": its ramps", await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList()), built.data["type"] != null ? 23f : kRampRadius, kRampSlope, (float?)built.Number("steepest_ramp_percent"));
+                m_Report.Add(id + ".weave", what + " has every direction and does not weave", built.data["weaves_over_m"] == null && built.data["weaves"] == null && built.data["missing_directions"] == null, FormattableString.Invariant($"{built.data["prefab"] ?? built.data["type"]}, weaves over: {built.data["weaves_over_m"] ?? built.data["weaves"] ?? "nothing"}, missing directions: {built.data["missing_directions"] ?? "none"}"));
                 await Reached(id, what, now, 4);
                 await Picture(id, at, 500f, what + ": do the ramps look right?");
                 var undone = await Call("undo_last", new JObject());
@@ -376,7 +376,7 @@ namespace CityMcp
                     var mid = pe.OfType<JObject>().Select(e => e["pos"] as JArray).Where(q => q != null && q.Count == 2).Select(q => new float2((float)q[0], (float)q[1])).ToList();
                     if (mid.Count == 0) return;
                     var at = mid.Aggregate((x, y) => x + y) / mid.Count;
-                    placed.Enqueue(new Junction { name = "placed", prefab = (string)d["prefab"], at = at, size = (float?)d["size_m"] ?? 700f, ids = new HashSet<string>(BenchReport.Made(answer)), text = FormattableString.Invariant($"placed: {(string)d["prefab"]} at {at.x:0},{at.y:0}") });
+                    placed.Enqueue(new Junction { name = "placed", prefab = (string)(d["prefab"] ?? d["type"]), at = at, size = d["size_m"] is JArray xz ? math.max((float)xz[0], (float)xz[1]) : (float?)d["size_m"] ?? 700f, ids = new HashSet<string>(BenchReport.Made(answer)), text = FormattableString.Invariant($"placed: {(string)d["prefab"]} at {at.x:0},{at.y:0}") });
                     return;
                 }
                 if (tool != "build_network") return;
@@ -412,7 +412,7 @@ namespace CityMcp
             foreach (var o in (data["junctions"] as JArray ?? new JArray()).OfType<JObject>())
             {
                 string n = (string)o["node"];
-                var j = new Junction { name = n, prefab = (string)o["prefab"], problem = (string)o["problem"], offer = (string)o["offer"], size = (float?)o["size_m"] ?? 700f, moved = math.abs((float?)o["moved_m"] ?? 0f) };
+                var j = new Junction { name = n, prefab = (string)(o["prefab"] ?? o["made_to_measure"]), problem = (string)o["problem"], offer = (string)o["offer"], size = (float?)o["size_m"] ?? 700f, moved = math.abs((float?)o["moved_m"] ?? 0f) };
                 if (o["at"] is JArray at && at.Count == 2) { j.at = new float2((float)at[0], (float)at[1]); j.moved = 0f; }
                 else try { j.at = place(n ?? ""); } catch (KeyNotFoundException) { continue; }
                 j.text = FormattableString.Invariant($"{n}: {j.prefab ?? "nothing"}, {j.size:0} m") + (j.moved > 0f ? FormattableString.Invariant($", moved {j.moved:0} m") : "") + ((bool?)o["weaves"] == true ? ", weaves" : "") + (j.problem == null ? "" : ", " + j.problem) + (j.offer == null ? "" : ", offer: " + j.offer);

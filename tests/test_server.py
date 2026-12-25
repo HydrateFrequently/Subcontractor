@@ -345,6 +345,11 @@ try:
     s = cmd("office broken"); ok("a technical failure never locks anyone out", s["office"] is None and g.call("/chat/next").get("text") == "locked" and tool(g, "paint") == (False, "painted"), s); g.event("done"); cmd("office free")
     cmd("office none"); cmd("send no office needed"); s = cmd("office optional none"); ok("with the requirement switched off, a prompt starts without an office", s["office"] is None and g.call("/chat/next").get("text") == "no office needed" and tool(g, "paint") == (False, "painted"), s); g.event("done"); time.sleep(0.2)
     signed0 = cmd("show")["signed"]; s = cmd("office optional ok"); cmd("send with an office anyway"); m = g.call("/chat/next"); ok("and with an office standing it still counts the contract", m.get("text") == "with an office anyway" and cmd("show")["signed"] == signed0 + 1 and cmd("show")["office"] is None, [signed0, cmd("show")["signed"]]); g.event("done"); time.sleep(0.2); cmd("office free")
+    # Instachange is not there: nothing works, and it is said why
+    cmd("missing Needs the Instachange mod."); s = cmd("send without it")
+    ok("without a mod that it needs a prompt neither starts nor waits", not s["busy"] and not s["queue"] and s["missing"] and s["office"] == "Needs the Instachange mod." and s["messages"][-1]["text"] == "Needs the Instachange mod." and s["messages"][-1]["role"] == "error", s)
+    ok("and no tool works, not even one that only looks", all(e and "Instachange" in str(r) for e, r in (tool(g, "paint"), tool(g, "get_city"), tool(g, "paint", dry_run=True))))
+    s = cmd("missing"); ok("with it everything works again", s["office"] is None and not s["missing"] and tool(g, "paint") == (False, "painted"), s); cmd("clear")
     # ---- split build: the planner proposes, the mod builds the main roads, helpers fill in the areas, several at once
     g = link(); z = link(); AUTH["Authorization"] = "Bearer " + g.token; cmd("drop"); g.event("who", "app"); cmd("plan city one"); cmd("plan roadsok"); signed0 = cmd("show")["signed"]
     sq = lambda x, y, w=300: [[x, y], [x + w, y], [x + w, y + w], [x, y + w]]

@@ -379,6 +379,7 @@ namespace CityMcp
         /// <summary>Main thread, a few times per second: is there an office that works? Tells the window when that changed.</summary>
         public static void Tick()
         {
+            string missing = Instachange.Problem; if (missing != Contract.Missing) { Contract.Missing = missing; Chat.Touch(); }
             bool usable = s_Prefab != null && s_Gate && MainThreadSystem.InCity && PrefabEntity != Entity.Null;
             bool required = usable && Mod.config.officeRequired; // when switched off, a standing office still gets its state and its protest
             string state = "none";

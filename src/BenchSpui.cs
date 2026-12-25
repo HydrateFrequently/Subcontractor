@@ -90,12 +90,12 @@ namespace CityMcp
                 var said = await build(true);
                 if (!said.ok)
                 {
-                    result = "refused"; errors = string.Join("; ", Faults.Few(said.errors, 6)); await Task.Delay(1500, m_Stop); await Held();
+                    result = "refused"; errors = string.Join("; ", SolveInterchange.Few(said.errors, 6)); await Task.Delay(1500, m_Stop); await Held();
                     await SpuiShot(name, c);
                 }
                 else
                 {
-                    said = await build(false); built = said.ok; await Settle(); result = built ? "built" : "refused when built"; errors = string.Join("; ", Faults.Few(said.errors, 6));
+                    said = await build(false); built = said.ok; await Settle(); result = built ? "built" : "refused when built"; errors = string.Join("; ", SolveInterchange.Few(said.errors, 6));
                 }
                 if (built)
                 {

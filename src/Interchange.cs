@@ -13,7 +13,8 @@ using Unity.Mathematics;
 namespace CityMcp
 {
     /// <summary>
-    /// place_interchange: the agent says where on an existing highway and what for, and the mod does the rest. It reads every ready-made
+    /// place_interchange: the agent says where on an existing highway and what for, and the mod does the rest. Instachange is asked first, for one made
+    /// to measure for this place (R, 2026-12-25: the preferred method for all models). When it has none, this reads every ready-made
     /// interchange that the player has (the game's, downloads and saved blueprints), picks one that fits, turns it onto the highway, and in one
     /// step takes the old stretch away and builds the interchange with smooth joins to what is left. The other roads stay open ends. Where no
     /// ready-made one fits, it makes one to measure (MadeRoads). Designs and On do the choosing and fitting without building, for other tools.
@@ -79,6 +80,8 @@ namespace CityMcp
             public bool spare;
             public Layout.Through through;
             public Layout.Pose pose;
+            /// <summary>Junctions that get traffic lights once it is built. Only those from Instachange have some.</summary>
+            public List<float3> lights = new List<float3>();
             internal List<(Course course, float2 skip, float width)> check = new List<(Course, float2, float)>();
             public bool Tight => bend < kHighway;
         }
@@ -399,6 +402,28 @@ namespace CityMcp
             return null;
         }
 
+        /// <summary>
+        /// What Instachange is asked for an interchange on a highway that is there, or null when that is nothing for it. side: where the other road
+        /// comes from, or its direction where it crosses. Main thread.
+        /// </summary>
+        internal static JObject Question(Mainline m, string id, float t, string joins, float2 side, string type, string crossing)
+        {
+            if (joins == "road_ends" || m.twin == null) return null;
+            var q = new JObject { ["junction"] = joins, ["highway"] = id, ["t"] = t, ["second_heading_deg"] = NetPlan.Compass(side) };
+            if (type != null) q["type"] = type;
+            if (joins == "road_crosses" && crossing != null) q["crossing_road"] = crossing;
+            if (Selection.Limit != null) q["inside"] = SolveInterchange.Outline(Selection.Limit);
+            return q;
+        }
+
+        /// <summary>The same for place_interchange: toward only says the side, so the other road comes from there at 60 degrees to the highway or more.</summary>
+        private static JObject Question(string id, float t, string joins, float2? toward, string type, string crossing)
+        {
+            var m = Mainline.Find(id, t); float2 right = Layout.Right(m.dir), side = toward == null ? right : math.normalizesafe(toward.Value - m.centre, right);
+            float across = math.dot(side, right), along = math.clamp(math.dot(side, m.dir), -0.5f, 0.5f);
+            return Question(m, id, t, joins, m.dir * along + right * ((across < 0f ? -1f : 1f) * math.sqrt(1f - along * along)), type, crossing);
+        }
+
         public static async Task<object> Place(JObject a)
         {
             bool dry = Fmt.B(a, "dry_run");
@@ -430,13 +455,21 @@ namespace CityMcp
                 var all = On(m, joins, toward, from, asked && !made, false);
                 var fits = all.Where(f => f.why == null).ToList();
                 if (fits.Count > 0 || made && !onlyMade) return fits;
-                if (all.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", all.Select(f => $"{f.design.name} ({f.design.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. solve_interchange may make one to measure; otherwise tell the player rather than squeezing one in.");
+                if (all.Count > 0) throw new ToolError(kNone + (exact ? "" : ", nor up to 600 m along the highway") + ". " + string.Join("; ", all.Select(f => $"{f.design.name} ({f.design.size:0} m): {f.why}").Take(4)) + ". Try another highway, a simpler type (road_crosses instead of a highway), or a plain bridge without ramps. Otherwise tell the player rather than squeezing one in.");
                 if (made) throw new ToolError(whyNoMade ?? kNone + ".");
                 throw new ToolError((locked > 0 ? $"The {locked} ready-made interchanges for this are not unlocked yet in this city." : "The game and the player's downloads have no ready-made interchange for this" + (type != null ? $" with \"{type}\" in its name" : "") + $" and a highway {(m.twin != null ? "with two carriageways" : "of one two-way road")}.") + " Build it by hand, or use a bridge without ramps.");
             };
 
             await MainThreadSystem.City(() => Mainline.Find(id, t0)); // a wrong id is said at once
             if (!dry) await Saves.BeforeWrite();
+            // One exact ready-made one was named: then only that. A type is for Instachange first too.
+            var question = prefab != null ? null : await MainThreadSystem.City(() => Question(id, t0, joins, toward, type, crossing));
+            if (question != null)
+            {
+                var found = await SolveInterchange.Ask(question, true); found.plans.RemoveAll(p => p.Size > max);
+                var made = await SolveInterchange.Build(found, dry, true, refused); if (made != null) return made;
+                if (refused.Count == 0) refused.AddRange(found.Why.Take(2));
+            }
             // Each choice at the place that was asked for first, then further along the highway both ways: ready-made without weaving, the same with a
             // compact join, one made to measure, a very large ready-made one, and one that weaves only when nothing else can be built.
             var passes = onlyMade ? new[] { (0, 9, true) } : prefab != null ? new[] { (0, 9, false) } : asked ? new[] { (0, 9, false), (0, 9, true) }
@@ -493,7 +526,7 @@ namespace CityMcp
                     }
                 }
             }
-            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps. solve_interchange may make one to measure. Otherwise tell the player why and ask: do not piece one together by hand.");
+            throw new ToolError(refused.Count == 0 && first != null ? first : refused.Count == 0 && whyNoMade != null ? whyNoMade : kNone + ", nothing was built. " + string.Join("; ", refused.Take(5)) + ". Clear what is in the way, try another place on the highway, or use a plain bridge without ramps. Otherwise tell the player why and ask: do not piece one together by hand.");
         }
     }
 }

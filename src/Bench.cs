@@ -59,7 +59,7 @@ namespace CityMcp
             bool agent = what == "agent";
             if (what != "run" && what != "solver" && !agent || Running) return;
             var gm = GameManager.instance;
-            string no = Chat.Busy ? "the agent is working" : Plans.Open ? "a plan is open; loading the test city would end it. End the plan first" : Work.Any ? "a tool call is still running" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
+            string no = Contract.Missing != null ? "the Instachange mod is missing" : Chat.Busy ? "the agent is working" : Plans.Open ? "a plan is open; loading the test city would end it. End the plan first" : Work.Any ? "a tool call is still running" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
             if (no == null && agent) no = !Chat.Connected || Direct.By != "" || Agents.Codex ? "the test with an agent needs the Subcontractor app with Claude Code" : Chat.Queued ? "a prompt of yours is still waiting" : null;
             if (no != null) { Chat.Note("The standard test did not start: " + no + "."); return; }
             Running = true; Hold = false; s_Holds = what == "solver";
