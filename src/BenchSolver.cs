@@ -234,6 +234,27 @@ namespace CityMcp
             return clean;
         }
 
+        /// <summary>The rings of roundabouts: one-way roads, all the same way round as traffic goes in this city.</summary>
+        private async Task Circles(string id, string what, List<Seg> now)
+        {
+            if (what.IndexOf("oundabout", StringComparison.Ordinal) < 0) return;
+            var (ring, kinds, left) = await Main(() =>
+            {
+                var l = now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.oneway && !k.highway; }).ToList();
+                return (l, string.Join(", ", l.Select(s => City.PrefabOf(s.e)).Distinct()), City.Sys<Game.City.CityConfigurationSystem>().leftHandTraffic);
+            });
+            // Pieces that hang together are one ring, and its middle is that of its nodes.
+            var rest = new List<Seg>(ring); int rings = 0, wrong = 0;
+            while (rest.Count > 0)
+            {
+                var one = new List<Seg> { rest[0] }; rest.RemoveAt(0); rings++;
+                for (int i = 0; i < one.Count; i++) { var near = rest.Where(s => s.from == one[i].to || s.to == one[i].from || s.from == one[i].from || s.to == one[i].to).ToList(); foreach (var s in near) { one.Add(s); rest.Remove(s); } }
+                float2 middle = default; foreach (var s in one) middle += (s.a.xz + s.b.xz) / (2f * one.Count);
+                foreach (var s in one) { float2 a = s.a.xz - middle, b = s.b.xz - middle; if (a.x * b.y - a.y * b.x > 0f == left) wrong++; }
+            }
+            m_Report.Add(id + ".ring", what + ": the ring is a one-way road that runs the right way round", ring.Count > 0 && wrong == 0, ring.Count == 0 ? "no one-way street in it" : FormattableString.Invariant($"{ring.Count} pieces of {kinds} in {rings} rings, {wrong} run the wrong way"));
+        }
+
         private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, List<Seg> before, HashSet<string> old, int ends, List<(string name, float3 at, double angle)> joints)
         {
             var now = (await Roads(box, null)).Where(s => !old.Contains(s.id)).ToList();
@@ -242,6 +263,7 @@ namespace CityMcp
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
             if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
+            await Circles(id, what, now);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, await Main(() => Connected(now, before)), ends);
             await Picture(id.Replace('.', '-'), c, 1000f, what + ": do the joints, bends and pillars look right?");
             // Joints from close by, one where a ramp leaves and one where it joins: whether an angle looks good only a person can say.
