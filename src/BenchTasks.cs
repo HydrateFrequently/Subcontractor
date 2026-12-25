@@ -327,12 +327,12 @@ namespace CityMcp
         }
 
         /// <summary>Bends, slopes and joints as they stand in the city, not as the tool reports them.</summary>
-        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f, float? own = null, float? tight = null)
+        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f, float? own = null, float? tight = null, List<Seg> all = null)
         {
             float askedBend = bend == kMeasured ? kRadius : bend, askedSlope = steep - 0.5f; // what was asked; a little more may be measured
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
             var bent = s.OrderBy(x => x.radius).First(); float2 bentAt = (bent.a.xz + bent.b.xz) / 2f; float radius = bent.radius, slope = s.Max(x => x.slope) * 100f;
-            float2 kinkAt = default; float kink = await Main(() => Kink(s, out kinkAt));
+            float2 kinkAt = default; float kink = await Main(() => Kink(s, out kinkAt, all));
             // Past the target is for the player to judge; it fails only past the last resort that the mod may use by itself (R, 2026-12-24).
             bool highway = bend == kMeasured;
             float lastBend = tight ?? (highway ? kLastMeasured : bend), lastSlope = highway ? kLastSlope : steep;
@@ -538,7 +538,7 @@ namespace CityMcp
         }
 
         /// <summary>The largest turn, in degrees, where two of these pieces meet.</summary>
-        private static float Kink(List<Seg> s, out float2 at)
+        private static float Kink(List<Seg> s, out float2 at, List<Seg> all = null)
         {
             float worst = 0f; at = default;
             foreach (var n in s.SelectMany(x => new[] { (node: x.from, away: Layout.Tangent(x.curve, 0f), p: x.curve.a.xz, start: true), (node: x.to, away: -Layout.Tangent(x.curve, 1f), p: x.curve.d.xz, start: false) }).GroupBy(x => x.node))
@@ -548,6 +548,8 @@ namespace CityMcp
                 // Two one-way roads that both leave here, or both arrive: a fork, not a road that goes on.
                 if (two[0].start == two[1].start && math.dot(two[0].away, two[1].away) > 0f) continue;
                 float k = math.degrees(math.acos(math.clamp(-math.dot(math.normalizesafe(two[0].away), math.normalizesafe(two[1].away)), -1f, 1f)));
+                // Where a third road ends too it is a joint, and one of the two may be the branch: it turns by the angle of the joint (15 degrees).
+                if (k <= 16f && all != null && all.Count(x => x.from == n.Key || x.to == n.Key) > 2) continue;
                 if (k > worst) { worst = k; at = two[0].p; }
             }
             return worst;

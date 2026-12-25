@@ -62,6 +62,7 @@ namespace RampSolver
             if (t > kPi) { road = Ends.Turned(road); t -= kPi; }
             halves = new[] { new Half { plan = plan, host = H[0], road = road, angle = t, k = 0 }, new Half { plan = plan, host = H[1], road = Ends.Turned(road), angle = t, k = 1 } };
             foreach (string w in new[] { H[0].name, H[1].name }) { plan.ways.Add(w + " to road"); plan.ways.Add("road to " + w); }
+            plan.low = true;
             return plan;
         }
 

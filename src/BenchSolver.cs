@@ -275,7 +275,7 @@ namespace CityMcp
             var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > (ring ? 2 : 1); }).ToList());
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
             // The ring of a Pinavia and the roads to it are tight by design (ring_radius from 100 m).
-            if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main, tight: what.Contains("Pinavia") ? 80f : (float?)null);
+            if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main, tight: what.Contains("Pinavia") ? 80f : (float?)null, all: now);
             // The left turns of a single point interchange end at traffic lights and may be as tight as a street corner (turn_radius from 28 m, slip_radius from 25 m).
             bool spui = what.Contains("SPUI"); if (spui) m_Report.Add(id + ".lights", what + ": its middle has traffic lights", (string)made.data["traffic_lights"] == "set", (string)made.data["traffic_lights"] ?? "nothing said about them");
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, spui ? 23f : 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);

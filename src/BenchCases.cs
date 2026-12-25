@@ -62,6 +62,8 @@ namespace CityMcp
             var legs = Of("Gap of each leg", trumpet).Leg_(0, 60).Leg_(180, 18).Leg_(90, 40).Built(); r.Add(legs);
             r.Add(Of("Gap of each leg", clover).Leg_(0, 50).Leg_(180, 18).Leg_(90, 18).Leg_(270, 70));
             foreach (double g in new[] { 18.0, 32, 45 }) foreach (var t in new[] { diamond, trumpet, clover }) { var c = Of("Gap", t); c.gap = g; c.name += FormattableString.Invariant($", {g:0} m apart"); r.Add(c); }
+            // Askew, the pillars in the middle of its bridge come close to the highway: with the usual gap (under Angles) and with a wider one.
+            foreach (double a in new[] { 70.0, 80 }) { var c = Of("Gap", T("Single point (SPUI)")).At(a); c.gap = 32; c.name += ", 32 m apart"; r.Add(c); }
             // Every type: built once, then over its angles and on bends.
             var all = Solver.Recipes.Where(x => !x.drawn).ToList();
             foreach (var t in all) if (t != diamond && t != clover && t.name != "Stack") r.Add(Of("Types", t).Built());

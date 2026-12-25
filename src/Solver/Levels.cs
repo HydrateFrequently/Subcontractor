@@ -171,7 +171,8 @@ namespace RampSolver
         /// </summary>
         private static double OneKind(Plan plan, Meeting m)
         {
-            const double kGround = 1.2, kBridge = 4.6; double lo = 1e9, hi = -1e9; int[] ra = Stretch(plan, m, m.a, m.b, m.ia), rb = Stretch(plan, m, m.b, m.a, m.ib);
+            // The land is known every 40 m only, so where it is uneven the real one can lie higher or lower than this by about a metre.
+            double kGround = plan.Uneven ? 0.8 : 1.2, kBridge = plan.Uneven ? 5.5 : 5, lo = 1e9, hi = -1e9; int[] ra = Stretch(plan, m, m.a, m.b, m.ia), rb = Stretch(plan, m, m.b, m.a, m.ib);
             foreach (bool a in new[] { true, false })
             {
                 Track t = a ? m.a : m.b; var r = a ? ra : rb;
