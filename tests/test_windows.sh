@@ -2,7 +2,7 @@
 # The app with Python for Windows in Wine, on an invisible screen and with its own Wine folder.    tests/test_windows.sh stub.exe [folder for pictures]
 # Needs wine, kwin_wayland, xdotool, and the "amd64.zip" of Python from python.org, unpacked in $WINTEST/py.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"; W="${WINTEST:-$here/../../.tools/wintest}"; stub="$(realpath "$1")"
+here="$(cd "$(dirname "$0")" && pwd)"; W="${WINTEST:-$here/../local/tools/wintest}"; stub="$(realpath "$1")"
 mkdir -p "$W/prefix"
 case "$(realpath "$W/prefix")" in *compatdata/949230*|*"Cities Skylines II"*) echo "refused: $W/prefix is the game's own Wine folder"; exit 1;; esac
 touch "$W/prefix/.subcontractor-test-prefix" # test_windows.py empties ModsData only in a Wine folder with this mark
