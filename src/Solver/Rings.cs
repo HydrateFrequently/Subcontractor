@@ -28,7 +28,7 @@ namespace RampSolver
                 foreach (var h in hosts) { plan.ways.Add(h.name + " to ring"); plan.ways.Add("ring to " + h.name); }
             }
             else { plan = Roads.Begin(site, "Roundabout, two levels", out var halves); hosts = halves.Select(h => h.host).ToArray(); c = halves[0].road.At(0, out _); var road = crossing = halves[0].road; Roads.Lay(plan, site, road, "road in", road.first, -r); Roads.Lay(plan, site, road, "road out", r, road.Last); plan.Join(road.At(-r, out _), 25, "ring", "road in"); plan.Join(road.At(r, out _), 25, "ring", "road out"); }
-            Roads.Ring(plan, "ring", c, r, 12, 1);
+            Roads.Ring(plan, "ring", c, r, 1);
             var names = new List<string> { "ring" }; foreach (var h in hosts) { names.Add("off " + h.name); names.Add("on " + h.name); }
             // As at any roundabout a ramp comes from outside, close to the leg that it belongs to, and reaches the ring at a steep angle. Between two
             // legs there are two of them, so where the legs are closer together the ramps lie closer to their legs.

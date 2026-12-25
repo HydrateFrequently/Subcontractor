@@ -238,9 +238,10 @@ namespace CityMcp
         private async Task Circles(string id, string what, List<Seg> now)
         {
             if (what.IndexOf("oundabout", StringComparison.Ordinal) < 0) return;
+            bool between = what.Contains("three levels"); // of two highways: a highway road, otherwise a street
             var (ring, kinds, left) = await Main(() =>
             {
-                var l = now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.oneway && !k.highway; }).ToList();
+                var l = now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.oneway && (between ? k.highway && k.lanes == 2 : !k.highway); }).ToList();
                 return (l, string.Join(", ", l.Select(s => City.PrefabOf(s.e)).Distinct()), City.Sys<Game.City.CityConfigurationSystem>().leftHandTraffic);
             });
             // Pieces that hang together are one ring, and its middle is that of its nodes.
@@ -252,7 +253,7 @@ namespace CityMcp
                 float2 middle = default; foreach (var s in one) middle += (s.a.xz + s.b.xz) / (2f * one.Count);
                 foreach (var s in one) { float2 a = s.a.xz - middle, b = s.b.xz - middle; if (a.x * b.y - a.y * b.x > 0f == left) wrong++; }
             }
-            m_Report.Add(id + ".ring", what + ": the ring is a one-way road that runs the right way round", ring.Count > 0 && wrong == 0, ring.Count == 0 ? "no one-way street in it" : FormattableString.Invariant($"{ring.Count} pieces of {kinds} in {rings} rings, {wrong} run the wrong way"));
+            m_Report.Add(id + ".ring", what + ": the ring is a one-way road that runs the right way round", ring.Count > 0 && wrong == 0, ring.Count == 0 ? "no such road in it" : FormattableString.Invariant($"{ring.Count} pieces of {kinds} in {rings} rings, {wrong} run the wrong way"));
         }
 
         private async Task Measure(float2 c, string id, string what, string name, Said made, Bounds2 box, List<Seg> before, HashSet<string> old, int ends, List<(string name, float3 at, double angle)> joints)

@@ -355,6 +355,8 @@ namespace RampSolver
         /// itself ends 3 m under the surface, clear of the road below. Read from the game's code and road types on 2026-12-25 (SubObjectSystem).
         /// </summary>
         public double Post(Track t, int lanes) => t.kind == Kind.Road || t.level ? t.width < 14 ? 0 : 6 : lanes <= 2 ? 0 : lanes == 3 ? 4 : lanes == 4 ? 5.75 : 7.25;
+        /// <summary>How wide the road of a roundabout is.</summary>
+        public double ringWidth = 12;
         public double loop = 50, ramp = 65;
         /// <summary>The least distance between an entry and the next exit on the same side; closer than this traffic weaves.</summary>
         public double weave = 600;

@@ -170,9 +170,11 @@ namespace CityMcp
                 if (ask.road == null || ask.road.oneway || ask.road.highway) throw new ToolError("crossing_road has to be a normal two-way road that is unlocked.");
                 site.roadWidth = ask.road.width;
             }
-            string round = Fmt.S(a, "ring_road"); ask.ring = round != null ? RoadKind.Of(City.Find(round, "road").entity) : MadeRoads.One("Medium Road Oneway", k => k.oneway && !k.highway && k.lanes == 2);
+            string round = Fmt.S(a, "ring_road"); ask.ring = round != null ? RoadKind.Of(City.Find(round, "road").entity) : ask.joins == "road" ? null : Highway.Wider(ask.ramp, 2);
+            // Where a road meets a highway the ring is a street, and between two highways it is a highway itself.
+            ask.ring = ask.ring ?? MadeRoads.One("Medium Road Oneway", k => k.oneway && !k.highway && k.lanes == 2);
             if (round != null && !ask.ring.oneway) throw new ToolError($"ring_road: \"{ask.ring.name}\" is a two-way road, and a roundabout needs a one-way one.");
-            var limits = site.limits; limits.border = math.clamp(ask.highway.width - ask.highway.lanes * (float)limits.lane, 2f, 8f);
+            var limits = site.limits; if (ask.ring != null) limits.ringWidth = math.clamp(ask.ring.width, 8f, 24f); limits.border = math.clamp(ask.highway.width - ask.highway.lanes * (float)limits.lane, 2f, 8f);
             for (int n = ask.most = ask.highway.lanes; n <= 6; n++) if (n == ask.highway.lanes || Highway.Wider(ask.highway, n) != null) ask.most = n; else break;
             // Pillars and bridge pieces as the game has them for these road types.
             var lr = GameLimits.Of(ask.ramp.entity); var lh = GameLimits.Of(ask.highway.entity);

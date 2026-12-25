@@ -64,11 +64,11 @@ namespace RampSolver
             return plan.Add(t, 2);
         }
 
-        internal static Track Ring(Plan plan, string name, V middle, double radius, double width, double rank)
+        internal static Track Ring(Plan plan, string name, V middle, double radius, double rank)
         {
             int n = Math.Max(24, (int)(2 * kPi * radius / 5));
             var t = Track.Through(name, Kind.Road, Enumerable.Range(0, n + 1).Select(i => middle + V.Along(2 * kPi * i / n) * radius).ToList(), 2 * kPi * radius / n);
-            t.radius = radius; t.width = width; t.lanes = 2; t.level = true;
+            t.radius = radius; t.width = plan.limits.ringWidth; t.lanes = 2; t.level = true;
             return plan.Add(t, rank);
         }
 
@@ -81,7 +81,7 @@ namespace RampSolver
             if (ring > 0)
             {
                 Lay(plan, site, road, "road in", road.first, -j - ring); Lay(plan, site, road, "road", -j + ring, j - ring); Lay(plan, site, road, "road out", j + ring, road.Last);
-                foreach (var h in halves) { var at = h.road.At(-j, out _); Ring(plan, h.Name("ring"), at, ring, 10, 2); plan.Join(at, ring + 25, h.Name("ring"), "road", "road in", "road out", h.Name("off"), h.Name("on")); }
+                foreach (var h in halves) { var at = h.road.At(-j, out _); Ring(plan, h.Name("ring"), at, ring, 2); plan.Join(at, ring + 25, h.Name("ring"), "road", "road in", "road out", h.Name("off"), h.Name("on")); }
             }
             else Lay(plan, site, road, "road", road.first, road.Last);
             foreach (var h in halves)
