@@ -50,6 +50,14 @@ namespace CityMcp
             string said = FormattableString.Invariant($"at {c.x:0},{c.y:0}, {before:0} m between the lowest and the highest place before, {(after == float.MaxValue ? "water or roads in it" : FormattableString.Invariant($"{after:0.0} m"))} now");
             m_Report.setup["Ground of the batch, " + ++m_Fields] = said;
             m_Report.Add("solver.ground." + m_Fields, "The ground for the interchanges is level enough", level, said + (level ? "" : ". Refusals below can come from the ground"), after < float.MaxValue ? after : (double?)null, "m");
+            if (Mod.Diagnostics && !m_Report.setup.ContainsKey("Pillars"))
+                try
+                {
+                    var pillars = await Main(() => GameLimits.PillarSizes(new[] { "Highway Oneway - 1 lane", "Highway Oneway - 2 lanes", "Highway Oneway - 3 lanes", "Highway Oneway - 4 lanes", "Highway Oneway - 5 lanes", "Medium Road", "Medium Road Oneway" }));
+                    File.WriteAllText(Path.Combine(m_Dir, "pillars.txt"), pillars + "\n");
+                    m_Report.setup["Pillars"] = "pillars.txt";
+                }
+                catch (Exception e) { m_Report.setup["Pillars"] = "not read: " + e.Message; }
         }
 
         /// <summary>A part on ground that is levelled first, when it is not the same as before.</summary>

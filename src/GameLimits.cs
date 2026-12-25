@@ -50,6 +50,42 @@ namespace CityMcp
             return r;
         }
 
+        /// <summary>Diagnostics: every pillar the game can put under these road types, with the numbers that decide where it stands and what it
+        /// hits (ObjectGeometryData size, legs, PillarData). Read from the loaded prefabs; one line a road type.</summary>
+        public static string PillarSizes(IEnumerable<string> roads)
+        {
+            var em = City.EM; var all = City.Prefabs(); var lines = new List<string>();
+            foreach (var road in roads)
+            {
+                var info = all.FirstOrDefault(x => x.name == road);
+                if (info == null) { lines.Add(road + ": not found"); continue; }
+                var g = em.HasComponent<NetGeometryData>(info.entity) ? em.GetComponentData<NetGeometryData>(info.entity) : default;
+                var seen = new HashSet<Entity>(); var parts = new List<string>();
+                void Walk(Entity e, int depth)
+                {
+                    if (depth > 3 || !seen.Add(e)) return;
+                    if (em.HasComponent<PillarData>(e))
+                    {
+                        var pd = em.GetComponentData<PillarData>(e);
+                        var o = em.HasComponent<ObjectGeometryData>(e) ? em.GetComponentData<ObjectGeometryData>(e) : default;
+                        float anchor = em.HasComponent<PlaceableObjectData>(e) ? em.GetComponentData<PlaceableObjectData>(e).m_PlacementOffset.y : 0f;
+                        parts.Add(System.FormattableString.Invariant($"{City.PrefabName(e)} {pd.m_Type} size {o.m_Size.x:0.##}x{o.m_Size.y:0.##}x{o.m_Size.z:0.##} (across x, high, along z) legs {o.m_LegSize.x:0.##}x{o.m_LegSize.y:0.##}x{o.m_LegSize.z:0.##} leg offset {o.m_LegOffset.x:0.##},{o.m_LegOffset.y:0.##} flags {o.m_Flags} offset range {pd.m_OffsetRange.min:0.##}..{pd.m_OffsetRange.max:0.##} anchor {anchor:0.##}"));
+                    }
+                    if (em.HasBuffer<SubObject>(e)) foreach (var x in em.GetBuffer<SubObject>(e, true)) Walk(x.m_Prefab, depth + 1);
+                    if (em.HasBuffer<PlaceholderObjectElement>(e)) foreach (var x in em.GetBuffer<PlaceholderObjectElement>(e, true)) Walk(x.m_Object, depth + 1);
+                }
+                var subs = new List<string>();
+                if (em.HasBuffer<SubObject>(info.entity))
+                    foreach (var x in em.GetBuffer<SubObject>(info.entity, true))
+                    {
+                        subs.Add(System.FormattableString.Invariant($"{City.PrefabName(x.m_Prefab)} pos {x.m_Position.x:0.##},{x.m_Position.y:0.##},{x.m_Position.z:0.##} flags {x.m_Flags}"));
+                        Walk(x.m_Prefab, 0);
+                    }
+                lines.Add(System.FormattableString.Invariant($"{road}: width {g.m_DefaultWidth:0.##}, elevated width {g.m_ElevatedWidth:0.##}, flags {g.m_Flags}; placed: {string.Join("; ", subs)}; pillars: {(parts.Count == 0 ? "none" : string.Join("; ", parts))}"));
+            }
+            return string.Join("\n", lines);
+        }
+
         /// <summary>What the game would refuse about these roads, as far as the mod can tell without asking it. gone: roads that the same step removes.</summary>
         public static List<GameRules.Broken> Check(IEnumerable<Course> courses, Fit.Land land, ICollection<string> gone = null, int most = 8) =>
             GameRules.All(courses.Select(c => new GameRules.New { curve = c.curve, a = c.A, b = c.B, fixedA = c.from != Entity.Null, fixedB = c.to != Entity.Null, limits = Of(c.prefab) }).ToList(), land, gone, most);
