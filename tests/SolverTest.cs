@@ -141,7 +141,7 @@ internal static class SolverTest
         if (args.Length > 0 && System.IO.File.Exists(args[0]))
         {
             var site = Case.Read(System.IO.File.ReadAllText(args[0]), out string type);
-            foreach (var r in Solver.Recipes.Where(r => type == "" || r.name == type)) { var q = Solver.Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
+            foreach (var r in Solver.Recipes.Where(r => type == "" ? r.joins == (site.road != null ? "road" : site.ends ? "end" : "cross") && !r.drawn : r.name == type)) { var q = Run(site, r); Console.WriteLine(r.name + ": " + (q.Best == null ? q.Why : $"fits, {q.Best.Size.x:0} x {q.Best.Size.z:0} m")); }
             return 0;
         }
         // type=Turbine: only the cases that are the same for each type, for one of them.
