@@ -179,6 +179,13 @@ internal static class SolverTest
                 });
             }
         }
+        // Too short by a little and by much: the reason tells the nearest miss, once for all its tries.
+        if (kinds.Any(k => k.name == "Pinavia")) work.Add(() =>
+        {
+            var x = Solver.Recipes.First(k => k.name == "Pinavia"); var s = Place(x, 90, 0, 60); s.a.middle = s.a.middle.Part(-350, 350); var q = Solver.Run(s, x);
+            foreach (var g in q.refused.Keys.Where(w => Solver.Miss(w) > 0).GroupBy(w => System.Text.RegularExpressions.Regex.Replace(w, @"\d+", "#"))) Check(g.Count() == 1, $"told more than once: {string.Join(", ", g)}");
+            Check(q.refused.Values.Sum() == q.tried, $"{q.refused.Values.Sum()} reasons for {q.tried} tries");
+        });
         // On highways that end soon a type may not fit, but it says so.
         foreach (var r in kinds.Where(k => !k.drawn)) foreach (double reach in new[] { 200.0, 350, 500, 700 })
         {

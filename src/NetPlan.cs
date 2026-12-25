@@ -718,7 +718,7 @@ namespace CityMcp
                     int free = 0; string first = null;
                     foreach (var o in n.options) { string no = Blocked(net, n, o); if (no == null) { free++; break; } else if (first == null) first = no; }
                     if (free > 0) continue;
-                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}; solve_interchange may make one to measure"; none = n; break;
+                    if (n.options.Count == 0 && n.banned.Count > 0) n.problem = "the game refuses every interchange tried there"; else n.problem = $"no interchange fits within {(n.accepted ? 1500 : 600)} m: {first ?? why ?? "nothing there is free"}; {Measured(net, n)}"; none = n; break;
                 }
                 if (none == null) break;
                 if (!none.existing && !none.accepted) { string _; var far = Lay(net, none, s_Far, out _).FirstOrDefault(o => Blocked(net, none, o) == null); if (far != null) none.offer = FormattableString.Invariant($"{far.design.name} {far.moved:0} m from there, at {far.at.x:0},{far.at.y:0}"); }
@@ -930,6 +930,23 @@ namespace CityMcp
             o["checks"] = new JObject { ["all_ends_reach_each_other"] = missing.Count == 0 && net.left.Count == 0 && net.stretches.All(s => s.plan != null), ["missing"] = new JArray(missing.Take(8)) };
             return o;
         }
+
+        /// <summary>What to do where no interchange fits: the call that makes one to measure there, ready to use, when the links say enough for it.</summary>
+        internal static string Measured(Net net, Node n)
+        {
+            const string may = "solve_interchange may make one to measure";
+            if (n.existing || n.joins != "highway_crosses" && n.joins != "highway_ends") return may;
+            var through = new List<float2>(); var ends = new List<float2>(); // ways past it, and ways out of it
+            foreach (var l in net.links) for (int i = 0; i < l.Count; i++) if (ReferenceEquals(l[i], n))
+            {
+                if (i > 0 && i < l.Count - 1) through.Add(Place(l[i + 1]) - Place(l[i - 1])); else if (l.Count > 1) ends.Add(Place(l[i == 0 ? 1 : i - 1]) - n.at);
+            }
+            bool cross = n.joins == "highway_crosses"; if (cross ? through.Count != 2 || ends.Count != 0 : through.Count != 1 || ends.Count != 1) return may;
+            float2 a = through[0], b = cross ? through[1] : ends[0]; if (math.length(a) < 1f || math.length(b) < 1f) return may;
+            return FormattableString.Invariant($"solve_interchange makes one to measure: call it first with junction {n.joins}, at [{n.at.x:0},{n.at.y:0}], heading_deg {Compass(a):0}, second_heading_deg {Compass(b):0}, then join its open ends with build_network");
+        }
+
+        private static double Compass(float2 d) => (Math.Atan2(d.x, d.y) * 180 / Math.PI + 360) % 360;
 
         /// <summary>The names whose offers can be taken.</summary>
         public static List<string> Offers(Net net) => net.nodes.Where(n => n.chosen == null && n.offer != null).Select(n => n.name).Concat(net.stretches.Where(s => s.plan == null && s.offer != null).Select(s => s.Name)).ToList();

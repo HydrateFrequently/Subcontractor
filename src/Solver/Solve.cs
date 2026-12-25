@@ -92,7 +92,7 @@ namespace RampSolver
                     if (r.fault == null) { r.fault = e; broke?.Invoke(recipe.name, e); }
                     why = recipe.name + ": a fault of the mod on this place";
                 }
-                if (why != null) { string kind = Plain(why); if (!first.TryGetValue(kind, out string f)) first[kind] = f = why; r.refused.TryGetValue(f, out int c); r.refused[f] = c + 1; continue; }
+                if (why != null) { string kind = Plain(why); r.refused.TryGetValue(first.TryGetValue(kind, out string f) ? f : why, out int c); if (f != null && Miss(why) < Miss(f)) r.refused.Remove(f); else if (f != null) why = f; first[kind] = why; r.refused[why] = c + 1; continue; }
                 // A post on a road is refused by the game: any plan without one is better, and the search goes on for it.
                 if (!recipe.drawn && b.plan.score < least) { int bad = b.plan.onRoads = OnRoads(b.plan); if (bad > 0) b.plan.score += kBad + bad; }
                 for (int i = 0; i < knobs.Length; i++) b.plan.used[knobs[i].name] = Math.Round(at[i], 1);
@@ -137,6 +137,9 @@ namespace RampSolver
         private static int OnRoads(Plan plan) { var copy = plan.Flipped(); Levels.Again(copy); return PostList.Of(new Pieces(copy)).Count(p => p.room < 0); }
 
         /// <summary>Reasons that only differ in their numbers count as one; the numbers of the first are kept.</summary>
+        /// <summary>By how many metres it did not fit, or 0. Of the same reason with other numbers the nearest miss is told: it says how much has to change.</summary>
+        internal static double Miss(string why) { var m = System.Text.RegularExpressions.Regex.Match(why, @"(\d+) m too (short|little)"); return m.Success ? double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
+
         private static string Plain(string why) => System.Text.RegularExpressions.Regex.Replace(why, @"\d+(\.\d+)?", "#");
 
         /// <summary>Checks a plan and gives it its score, or says what is wrong with it.</summary>

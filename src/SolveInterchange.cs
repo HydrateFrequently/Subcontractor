@@ -261,10 +261,12 @@ namespace CityMcp
         private static List<End> Ends(JObject a, Ask ask)
         {
             var r = new List<End>(); if (!(a["legs"] is JArray legs)) return r;
+            var wrong = new List<string>(); // all of them in one answer: each call costs the agent a turn
             foreach (string id in legs.OfType<JObject>().Select(l => Fmt.S(l, "highway")).Where(x => x != null))
+            try
             {
-                var m = Mainline.Find(id, 0.5f); if (m.twin == null) throw new ToolError($"{id}: the highway of a leg needs two one-way carriageways.");
-                var e = new End { id = id, kind = m.mine.kind }; var s = e.stump = new Stump { id = id }; V outward = new V(); double climb = 0; bool open = true;
+                var m = Mainline.Find(id, 0.5f); if (m.twin == null) throw new ToolError($"the highway {id} needs two one-way carriageways");
+                var e = new End { id = id, kind = m.mine.kind }; var s = e.stump = new Stump { id = id }; V outward = new V(); double climb = 0; bool open = true; Entity rightmost = Entity.Null, leftmost = Entity.Null;
                 var two = m.Ways.Select(w => { var old = new Old(); old.line = Line(m, w, m.dir, old); return old; }).ToList(); var here = new V(ask.origin.x, ask.origin.y);
                 foreach (var o in two)
                 {
@@ -272,15 +274,17 @@ namespace CityMcp
                     var at = EM.GetComponentData<Node>(node).m_Position; int i = starts ? 0 : n, k = starts ? Math.Min(n, 2) : Math.Max(0, n - 2); var d = l.p[k] - l.p[i]; outward += d * (1 / Math.Max(0.1, d.Length)); climb += (l.y[k] - l.y[i]) / Math.Max(0.1, d.Length) / 2;
                     open &= Courses.Ends(node).Count == 1; var p = Local(ask, at.xz);
                     // Where a carriageway begins, traffic goes away from the interchange: on the right, or on the left in a city that drives there.
-                    if (starts != ask.left) { s.right = p; s.rightY = at.y; e.right = node; } else { s.left = p; s.leftY = at.y; e.left = node; }
+                    if (starts != ask.left) { s.right = p; s.rightY = at.y; e.right = node; rightmost = o.edges[starts ? 0 : o.edges.Count - 1]; } else { s.left = p; s.leftY = at.y; e.left = node; leftmost = o.edges[starts ? 0 : o.edges.Count - 1]; }
                 }
-                if (e.right == Entity.Null || e.left == Entity.Null || outward.Length < 1.9) throw new ToolError($"legs: the two directions of the highway {id} do not end side by side.");
+                if (e.right == Entity.Null || e.left == Entity.Null || outward.Length < 1.9) throw new ToolError($"the two directions of the highway {id} do not end side by side");
                 s.heading = Math.Atan2(outward.z, outward.x); s.grade = climb; s.at = (s.right + s.left) * 0.5; e.far = s.at.Length; e.way = Math.Atan2(s.at.z, s.at.x);
-                double apart = Math.Abs((s.right - s.left).Dot(V.Along(s.heading)));
-                if (apart > 25) throw new ToolError($"legs: one direction of the highway {id} ends {apart:0} m further on than the other. Make them end side by side first.");
-                if (!open) throw new ToolError($"legs: the highway {id} does not end towards the interchange: other roads go on from there. Give one with an open end.");
+                double apart = (s.right - s.left).Dot(V.Along(s.heading));
+                if (Math.Abs(apart) > 25) throw new ToolError($"of the highway {id}, segment {Fmt.Id(apart > 0 ? leftmost : rightmost)} reaches {Math.Abs(apart):0} m nearer to the interchange than {Fmt.Id(apart > 0 ? rightmost : leftmost)}, the end of the other direction: make them end side by side");
+                if (!open) throw new ToolError($"the highway {id} does not end towards the interchange, other roads go on from there: give one with an open end");
                 r.Add(e);
             }
+            catch (ToolError x) when (!x.halt) { wrong.Add(x.Message.TrimEnd('.')); }
+            if (wrong.Count > 0) throw new ToolError("legs: " + string.Join("; ", wrong) + ".");
             return r;
         }
 
@@ -318,7 +322,7 @@ namespace CityMcp
             }
             // In the middle something between them, when nobody said what.
             if (a["carriageway_gap"] == null) foreach (var w in wide) w.Key.gap = math.clamp(w.Value.Average(), math.max(ask.highway.width, ask.second.width), 40);
-            foreach (var h in into) { string no = Stumps.Join(h.Key, h.Value); if (no != null) throw new ToolError("legs: " + no + "."); }
+            var not = into.Select(h => Stumps.Join(h.Key, h.Value)).Where(no => no != null).ToList(); if (not.Count > 0) throw new ToolError("legs: " + string.Join("; ", not) + ".");
         }
 
         /// <summary>Why a leg does not end before the highway that it should meet, or null.</summary>
