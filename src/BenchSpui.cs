@@ -134,8 +134,9 @@ namespace CityMcp
         /// <summary>The number of light phases at a node, or null without lights.</summary>
         private static int? Phases(Entity node) => node != Entity.Null && City.EM.HasComponent<TrafficLights>(node) ? City.EM.GetComponentData<TrafficLights>(node).m_SignalGroupCount : (int?)null;
 
-        /// <summary>The road service that sets traffic lights and nothing else, or null.</summary>
-        private static string Lamp() => City.Prefabs().Where(p => p.service && City.EM.GetComponentData<PlaceableNetData>(p.entity).m_SetUpgradeFlags.m_General == CompositionFlags.General.TrafficLights).Select(p => p.name).FirstOrDefault();
+        /// <summary>The road service that sets traffic lights and as little else as possible, or null.</summary>
+        private static string Lamp() => City.Prefabs().Where(p => p.service).Select(p => (p.name, set: City.EM.GetComponentData<PlaceableNetData>(p.entity).m_SetUpgradeFlags.m_General)).Where(p => (p.set & CompositionFlags.General.TrafficLights) != 0)
+            .OrderBy(p => math.countbits((uint)p.set)).Select(p => p.name).FirstOrDefault();
 
         /// <summary>Whether cars can drive all six ways that a SPUI needs in its middle.</summary>
         private async Task<string> Drive(List<Seg> roads, float2 c, double far)
