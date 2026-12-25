@@ -1,10 +1,10 @@
 """The real Codex as the agent, against a stand-in for OpenAI's service: nothing leaves this computer and no login is needed.
-Needs Codex: CODEX=<path>, ../.tools/codex/codex, or one in the PATH. Without it the tests are skipped."""
+Needs Codex: CODEX=<path>, local/tools/codex/codex, ../.tools/codex/codex, or one in the PATH. Without it the tests are skipped."""
 import base64, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.dont_write_bytecode = True
 here = pathlib.Path(__file__).parent; exe = sys.argv[1]
-codex = os.environ.get("CODEX") or next((str(p) for p in [here.parent.parent / ".tools/codex/codex"] if p.is_file()), None) or shutil.which("codex")
+codex = os.environ.get("CODEX") or next((str(p) for p in [here.parent / "local/tools/codex/codex", here.parent.parent / ".tools/codex/codex"] if p.is_file()), None) or shutil.which("codex")
 if not codex: print("skipped: no Codex on this computer"); sys.exit(0)
 d = pathlib.Path(tempfile.mkdtemp()); (d / "run").mkdir(); (d / "bin").mkdir(); (d / "bin/python3").symlink_to(sys.executable); n = 0
 def ok(name, cond, extra=""):
