@@ -327,7 +327,7 @@ namespace CityMcp
         }
 
         /// <summary>Bends, slopes and joints as they stand in the city, not as the tool reports them.</summary>
-        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f, float? own = null)
+        private async Task Shape(string id, string what, List<Seg> s, float bend = kMeasured, float steep = 4.5f, float? own = null, float? tight = null)
         {
             float askedBend = bend == kMeasured ? kRadius : bend, askedSlope = steep - 0.5f; // what was asked; a little more may be measured
             if (s.Count == 0) { m_Report.Add(id + ".bends", what + " has wide bends", false, "no road was found there"); return; }
@@ -335,8 +335,8 @@ namespace CityMcp
             float2 kinkAt = default; float kink = await Main(() => Kink(s, out kinkAt));
             // Past the target is for the player to judge; it fails only past the last resort that the mod may use by itself (R, 2026-12-24).
             bool highway = bend == kMeasured;
-            float lastBend = highway ? kLastMeasured : bend, lastSlope = highway ? kLastSlope : steep;
-            m_Report.Add(id + ".bends", what + " has no bend tighter than the last resort", radius >= lastBend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, target {askedBend:0} m, last resort {(highway ? CityMcp.Highway.kLastFloor : bend):0} m; it is {math.distance(bent.a.xz, bent.b.xz):0} m long, at {bentAt.x:0},{bentAt.y:0}"), math.min(radius, 9999f), "m");
+            float lastBend = tight ?? (highway ? kLastMeasured : bend), lastSlope = highway ? kLastSlope : steep;
+            m_Report.Add(id + ".bends", what + " has no bend tighter than the last resort", radius >= lastBend, FormattableString.Invariant($"tightest measured {math.min(radius, 9999f):0} m, target {askedBend:0} m, last resort {tight ?? (highway ? CityMcp.Highway.kLastFloor : bend):0} m; it is {math.distance(bent.a.xz, bent.b.xz):0} m long, at {bentAt.x:0},{bentAt.y:0}"), math.min(radius, 9999f), "m");
             if (radius < bend && radius >= lastBend) m_Report.look.Add(FormattableString.Invariant($"{what}: a bend of {radius:0} m, tighter than the target {askedBend:0} m. Did the answer say so, and was it needed?"));
             if (own == null)
             {

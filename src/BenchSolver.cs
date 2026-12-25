@@ -270,7 +270,8 @@ namespace CityMcp
             bool ring = what.Contains("Roundabout, three levels"); // a highway road of two lanes, and as round as it should be: Circles looks at it
             var main = await Main(() => now.Where(s => { var k = RoadKind.Of(City.EM.GetComponentData<Game.Prefabs.PrefabRef>(s.e).m_Prefab); return k.highway && k.lanes > (ring ? 2 : 1); }).ToList());
             var ramps = await Main(() => now.Where(s => City.PrefabOf(s.e) == kRamp).ToList());
-            if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main);
+            // The ring of a Pinavia and the roads to it are tight by design (ring_radius from 100 m).
+            if (main.Count > 0) await Shape(id + ".highway", what + ", its highways", main, tight: what.Contains("Pinavia") ? 80f : (float?)null);
             if (ramps.Count > 0) await Shape(id + ".ramps", what + ", its ramps", ramps, 40f, made.data["steeper_than_usual"] != null ? 10.5f : 8f);
             await Circles(id, what, now);
             if (made.data["weaves"] == null && !name.StartsWith("Half")) await Reached(id, what, await Main(() => Connected(now, before)), ends);
