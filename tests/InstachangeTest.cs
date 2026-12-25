@@ -26,8 +26,4 @@ static class I { static int bad; static void Ok(string n, bool c, object x=null)
   r = Api.Solve(Q("wrong"), null, default(CancellationToken)).GetAwaiter().GetResult(); Ok("all problems of a question", r.Why.SequenceEqual(new[]{"no such junction","no such highway"}));
   r = Api.Solve(Q("none"), null, default(CancellationToken)).GetAwaiter().GetResult(); Ok("why a type does not fit", r.Why.SequenceEqual(new[]{"Full Y: A- is 26 m too short"}));
   foreach (string x in new[]{"nowhere","garbage","breaks","no id","no node"}) Ok("an answer that cannot be right is refused: "+x, (No(() => Api.Solve(Q(x), null, default(CancellationToken))) ?? "").Contains("fault in one of the two mods"));
-  var types = Api.Describe(null)["types"].ToObject<System.Collections.Generic.List<BenchCase.Type>>(); var all = BenchCase.All(types);
-  Ok("the interchange batch makes its cases from the list of types", all.Count > 60 && all.All(c => c.junction != null) && all.Any(c => c.settings.ContainsKey("loop_radius") && c.settings["loop_radius"] == 40) && BenchCase.Hills(types).Count == types.Count, all.Count);
-  var ends = all.First(c => c.junction == "highway_ends" && c.group == "Angles"); var over = all.First(c => c.junction == "highway_crosses" && c.group == "Angles");
-  Ok("the angle is the one that Instachange counts, on both sides of the road", ends.Second(false) == 180 - ends.angle && ends.Second(true) == ends.angle && over.Second(false) == over.angle && over.Second(true) == 180 - over.angle);
   Console.WriteLine(bad == 0 ? "all ok" : bad + " bad"); return bad; } }

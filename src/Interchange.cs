@@ -146,31 +146,6 @@ namespace CityMcp
             return pieces.Count < 4 ? null : Of(info.name, info.title, info.cost, new Layout(pieces), roads);
         }
 
-        /// <summary>
-        /// How the ready-made interchanges with these words in their names are drawn, one line for each road, for the scripted test. Also the roads
-        /// without a length, which put lights or a turn ban on a node.
-        /// </summary>
-        internal static string Dump(params string[] words)
-        {
-            var b = new System.Text.StringBuilder("interchange\troad\tprefab\tfrom_node\tto_node\ta\tb\tc\td\tupgrade\tupgrade_left\tupgrade_right\tinvert\n");
-            bool left = City.Sys<CityConfigurationSystem>().leftHandTraffic; var look = AgentToolSystem.Instance.GetComponentLookup<NetGeometryData>(true);
-            Func<float3, string> at = p => FormattableString.Invariant($"{p.x:0.00},{p.y:0.00},{p.z:0.00}");
-            int others = 0;
-            foreach (var info in City.Prefabs().Where(p => p.category == "stamp" && words.Any(w => (p.name + " " + p.title).IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)))
-            {
-                if (!EM.HasBuffer<Game.Prefabs.SubNet>(info.entity)) continue;
-                if (!info.name.StartsWith("Intersection ", StringComparison.Ordinal)) others++; // the game's own are named "Intersection <n> ..."
-                var nets = EM.GetBuffer<Game.Prefabs.SubNet>(info.entity, true);
-                for (int i = 0; i < nets.Length; i++)
-                {
-                    var n = NetUtils.GetSubNet(nets, i, left, ref look); if (n.m_Prefab == Entity.Null) continue; var u = n.m_Upgrades;
-                    b.Append(string.Join("\t", info.name, i, City.PrefabName(n.m_Prefab), n.m_NodeIndex.x, n.m_NodeIndex.y, at(n.m_Curve.a), at(n.m_Curve.b), at(n.m_Curve.c), at(n.m_Curve.d), u.m_General, u.m_Left, u.m_Right, nets[i].m_InvertMode)).Append('\n');
-                }
-            }
-            if (others == 0) Mod.log.Info("interchange batch: no ready-made SPUI found besides the game's own");
-            return b.ToString();
-        }
-
         private static bool Whole(Design r) => r.layout.loose.Count == 0 && r.layout.arms.Count >= 3 && r.layout.arms.Count <= 4;
 
         internal static void Kind(string joins, out bool both, out bool fast)

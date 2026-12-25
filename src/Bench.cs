@@ -34,19 +34,14 @@ namespace CityMcp
         public static volatile bool TestCity;
         public static volatile bool Running;
         private static volatile bool s_Loading;
-        /// <summary>The player wants to look at what is shown: the interchange batch waits.</summary>
-        public static volatile bool Hold;
-        /// <summary>It waits now. Until then it still finishes what it is at.</summary>
-        public static volatile bool Held;
         private static volatile string s_Status = "", s_Last = "";
         private static CancellationTokenSource s_Stop = new CancellationTokenSource();
         private static bool s_Achievements;
 
         private static string Root => Path.Combine(Config.Dir, "bench");
 
-        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, hold = Hold, held = Held, holds = s_Holds, status = s_Status, last = s_Last, agent = Chat.Connected && Direct.By == "" && !Agents.Codex, in_city = MainThreadSystem.InCity && !TestCity } : null;
+        public static object Snapshot() => Mod.Diagnostics ? new { running = Running, status = s_Status, last = s_Last, agent = Chat.Connected && Direct.By == "" && !Agents.Codex, in_city = MainThreadSystem.InCity && !TestCity } : null;
 
-        private static volatile bool s_Holds;
 
         internal static void Status(string s) { s_Status = s; Chat.Touch(); }
 
@@ -54,15 +49,14 @@ namespace CityMcp
         public static void Button(string what)
         {
             if (!Mod.Diagnostics) return;
-            if (what == "hold" || what == "go") { Hold = what == "hold" && Running && s_Holds; Chat.Touch(); return; }
-            if (what == "stop") { Hold = false; if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
+            if (what == "stop") { if (Running) { Status("Stopping"); s_Stop.Cancel(); } return; }
             bool agent = what == "agent";
-            if (what != "run" && what != "solver" && !agent || Running) return;
+            if (what != "run" && !agent || Running) return;
             var gm = GameManager.instance;
             string no = Contract.Missing != null ? "the Instachange mod is missing" : Chat.Busy ? "the agent is working" : Plans.Open ? "a plan is open; loading the test city would end it. End the plan first" : Work.Any ? "a tool call is still running" : gm == null || gm.isGameLoading ? "the game is loading" : !gm.gameMode.IsGame() && gm.gameMode != GameMode.MainMenu ? "this works from the main menu or a city" : null;
             if (no == null && agent) no = !Chat.Connected || Direct.By != "" || Agents.Codex ? "the test with an agent needs the Subcontractor app with Claude Code" : Chat.Queued ? "a prompt of yours is still waiting" : null;
             if (no != null) { Chat.Note("The standard test did not start: " + no + "."); return; }
-            Running = true; Hold = false; s_Holds = what == "solver";
+            Running = true;
             s_Stop = new CancellationTokenSource();
             Mcp.Reserved = "The standard test is running, so nothing else may change the city now. Nothing was done.";
             var token = s_Stop.Token;
@@ -118,7 +112,7 @@ namespace CityMcp
                 await City.WarmIndex();
                 await Setup(report, stop);
                 var tasks = new BenchTasks(report, dir, stop);
-                await (kind == "agent" ? tasks.Agent() : kind == "solver" ? tasks.Interchanges() : tasks.All());
+                await (kind == "agent" ? tasks.Agent() : tasks.All());
                 report.finished = !stop.IsCancellationRequested;
                 if (!report.finished) report.problem = "stopped";
             }
@@ -145,7 +139,7 @@ namespace CityMcp
             Mod.log.Info(said);
             s_Last = said.Split('\n')[0];
             Mcp.Reserved = null;
-            Running = false; Hold = false;
+            Running = false;
             Status("");
             Chat.Note(said, dir != null && report.finished && report.Count(BenchReport.Fail) == 0 ? "fee" : "error");
         }

@@ -30,8 +30,7 @@ namespace CityMcp
             if (Fmt.B(a, "inside_selection")) question["inside"] = await MainThreadSystem.City(() => Outline(Selection.Need().points));
             if (!dry) await Saves.BeforeWrite();
             var refused = new List<string>(); var found = await Ask(question, true);
-            var built = await Build(found, dry, Fmt.B(a, "replace_highway"), refused, a["at"] is JArray at ? Fmt.Pos(at) : (float2?)null);
-            if (built == null || refused.Count > 0) Faults.Failed(Fmt.S(a, "junction"), found.replay);
+            var built = await Build(found, dry, Fmt.B(a, "replace_highway"), refused);
             if (built != null) return built;
             bool lines = found.plans.Count > 0;
             throw new ToolError($"Nothing was built. {string.Join("; ", (lines ? refused : found.Why).Take(6).Select(x => x.TrimEnd('.')))}. {(lines ? "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant." : found.problems.Count > 0 ? "" : "No type fits with these values: give more room, another place or angle, or change the setting that the reason names.")}");
@@ -52,7 +51,6 @@ namespace CityMcp
         internal static async Task<Instachange.Answer> Ask(JObject question, bool show)
         {
             if (show) Work.Progress("Working out the interchange");
-            if (Mod.Diagnostics && Bench.TestCity) question["diagnostics"] = true;
             Instachange.Plan newest = null, shown = null; var token = Work.Token;
             var solving = Instachange.Solve(question, show ? p => Volatile.Write(ref newest, p) : (Action<Instachange.Plan>)null, token);
             while (show && await Task.WhenAny(solving, Task.Delay(400)) != solving)
@@ -75,9 +73,9 @@ namespace CityMcp
 
         /// <summary>
         /// Lets the game check the plans in their order, and builds the first that it takes, or with dry shows it. Null when it takes none; refused gets
-        /// the reasons. agreed: highway from before the agent's work may be replaced. middle: for the records of the scripted test.
+        /// the reasons. agreed: highway from before the agent's work may be replaced.
         /// </summary>
-        internal static async Task<object> Build(Instachange.Answer found, bool dry, bool agreed, List<string> refused, float2? middle = null)
+        internal static async Task<object> Build(Instachange.Answer found, bool dry, bool agreed, List<string> refused)
         {
             foreach (var plan in found.plans)
             {
@@ -89,7 +87,6 @@ namespace CityMcp
                 int older = await MainThreadSystem.City(() => Older.Of(City.EM, gone).Count);
                 if (older > 0 && !dry && !agreed) throw new ToolError($"Nothing was built. {plan.type} replaces {older} highway segments that were there before your work. Ask the player first; when they agree, call again with replace_highway true. One undo_last gives the old highway back.");
                 var b = await Tools.Build(new BuildOp { kind = OpKind.Courses, courses = courses, dryRun = dry, show = kShow, prepare = op => Replace(op, gone) });
-                if (Mod.Diagnostics && Bench.TestCity) await MainThreadSystem.City<object>(() => { Faults.Tried(plan, middle, courses, b); return null; });
                 if (!b.ok) { refused.Add($"{plan.type} ({plan.Size:0} m): {string.Join(", ", Few(b.errors, 3))}"); continue; }
                 var off = dry ? default : await Courses.Reached(courses);
                 string dark = dry ? null : await Lights(LightsOf(plan));
