@@ -25,6 +25,7 @@ It acts only when asked, can be kept inside a selected area, and follows the gam
 - Played on Linux so far. It is made for Windows too, and the companion app was tested with Python for Windows, but not yet on a real Windows PC. If something does not work there, please report it on GitHub.
 - Not tested in the game yet: waving protest signs, rows of single trees, the parallel road option, a save loaded without the mod, standing instructions, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and Windows.
 - On steep land a whole highway network can still fail. Single highways and interchanges fit there more often.
+- A second interchange within about 1.7 km on the same new highway is often refused.
 - Demolished roads do not come back with undo.
 - Use a city you can afford to lose. The mod makes a backup save before the agent's first change.
 
@@ -85,7 +86,7 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
   <ModVersion Value="0.5.0" />
-  <!-- Before publishing 0.5.0: <Dependency Id="number of its page" DisplayName="Instachange" />, once Instachange is on Paradox Mods. -->
+  <Dependency Id="174177" DisplayName="Instachange" />
   <GameVersion Value="1.7.*" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>
