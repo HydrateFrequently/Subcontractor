@@ -36,8 +36,9 @@ namespace CityMcp
         /// <summary>True when the prefab can only change a road, and is not a road or wall of its own.</summary>
         public static bool Only(Entity prefab) => Is(prefab) && (City.EM.GetComponentData<PlaceableNetData>(prefab).m_PlacementFlags & PlacementFlags.UpgradeOnly) != 0;
 
-        /// <summary>The service that gives a junction traffic lights and nothing else, or null.</summary>
-        internal static string Lights() => City.Prefabs().Where(p => p.service && City.EM.HasComponent<PlaceableNetData>(p.entity) && City.EM.GetComponentData<PlaceableNetData>(p.entity).m_SetUpgradeFlags is var f && f.m_General == General.TrafficLights && f.m_Left == 0 && f.m_Right == 0).Select(p => p.name).FirstOrDefault();
+        /// <summary>The service that gives a junction traffic lights and as little else as possible, or null.</summary>
+        internal static string Lights() => City.Prefabs().Where(p => p.service && City.EM.HasComponent<PlaceableNetData>(p.entity)).Select(p => (p.name, set: City.EM.GetComponentData<PlaceableNetData>(p.entity).m_SetUpgradeFlags.m_General))
+            .Where(p => (p.set & General.TrafficLights) != 0).OrderBy(p => math.countbits((uint)p.set)).Select(p => p.name).FirstOrDefault();
 
         private static void Flags(PlaceableNetData p, out General general, out Side side)
         {
