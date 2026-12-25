@@ -71,6 +71,8 @@ namespace CityMcp
             public List<Reason> refused = new List<Reason>(), problems = new List<Reason>();
             /// <summary>Types on which the solver itself broke.</summary>
             public JArray faults;
+            /// <summary>Only with diagnostics: the place and the question as text, which Instachange can read again outside the game.</summary>
+            [JsonProperty("case")] public string replay;
 
             /// <summary>Why there is no plan, a sentence for each type or problem.</summary>
             public List<string> Why => problems.Select(x => x.text).Concat(refused.Select(x => x.type == null ? x.text : x.type + ": " + x.text)).Concat(new[] { stopped ? "the time ran out before anything was found" : null }).Where(x => !string.IsNullOrEmpty(x)).ToList();

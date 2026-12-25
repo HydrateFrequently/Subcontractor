@@ -248,6 +248,18 @@ namespace CityMcp
             lock (s_Lines) { if (group == "") s_JointBytes = 0; var r = s_Joints.Select(l => group + "\t" + Clean(name) + "\t" + l + "\n").ToList(); s_Joints.Clear(); return r; }
         }
 
+        private static readonly List<string> s_Cases = new List<string>();
+
+        /// <summary>Keeps a question that had no plan, or a plan that the game refused. The junction is not in the text of the solver, which reads over a line that it does not know.</summary>
+        public static void Failed(string junction, string text)
+        {
+            int head = text?.IndexOf('\n') ?? -1; if (head < 0) return;
+            lock (s_Lines) if (s_Cases.Count < 100) s_Cases.Add(text.Insert(head + 1, "junction " + junction + "\n"));
+        }
+
+        /// <summary>The questions that failed since the last time, each for a file of its own.</summary>
+        public static List<string> TakeCases() { lock (s_Lines) { var r = s_Cases.ToList(); s_Cases.Clear(); return r; } }
+
         /// <summary>What was noted since the last time, as lines for the file.</summary>
         public static List<(string line, string kind, bool warning)> Take(string group, string name, string picture = "", int pictured = 0)
         {

@@ -31,6 +31,7 @@ namespace CityMcp
             if (!dry) await Saves.BeforeWrite();
             var refused = new List<string>(); var found = await Ask(question, true);
             var built = await Build(found, dry, Fmt.B(a, "replace_highway"), refused, a["at"] is JArray at ? Fmt.Pos(at) : (float2?)null);
+            if (built == null || refused.Count > 0) Faults.Failed(Fmt.S(a, "junction"), found.replay);
             if (built != null) return built;
             bool lines = found.plans.Count > 0;
             throw new ToolError($"Nothing was built. {string.Join("; ", (lines ? refused : found.Why).Take(6).Select(x => x.TrimEnd('.')))}. {(lines ? "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant." : found.problems.Count > 0 ? "" : "No type fits with these values: give more room, another place or angle, or change the setting that the reason names.")}");

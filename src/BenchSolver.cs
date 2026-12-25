@@ -31,7 +31,7 @@ namespace CityMcp
             File.WriteAllText(Path.Combine(m_Dir, "cases.tsv"), "group\tcase\tresult\tseconds\ttype\tsize_m\tsaid\n");
             File.WriteAllText(Path.Combine(m_Dir, "errors.tsv"), Faults.kHead); Faults.Take("", "");
             File.WriteAllText(Path.Combine(m_Dir, "joints.tsv"), Faults.kJointHead); Faults.TakeJoints("", "");
-            File.WriteAllText(Path.Combine(m_Dir, "angles.tsv"), Faults.kAngleHead); Faults.TakeAngles("", "");
+            File.WriteAllText(Path.Combine(m_Dir, "angles.tsv"), Faults.kAngleHead); Faults.TakeAngles("", ""); Faults.TakeCases();
             await Part("Interchanges, joints", default, Leveled(c => Cases(c, all, 0, first)), null, Field);
             // First what needs no building: how the SPUIs that this player has are drawn.
             try { File.WriteAllText(Path.Combine(m_Dir, "spui-prefabs.tsv"), await Main(() => Interchange.Dump("single point", "single-point", "spui"))); m_Report.setup["Ready-made SPUIs"] = "spui-prefabs.tsv"; }
@@ -152,7 +152,7 @@ namespace CityMcp
             finally { Bench.Held = false; Chat.Touch(); }
         }
 
-        private int m_Pictured, m_Pictures;
+        private int m_Pictured, m_Pictures, m_Cases;
 
         /// <summary>
         /// A picture of the preview that the game refused, with its red segments and error icons, close to where most of them are. Its name stands in
@@ -192,6 +192,8 @@ namespace CityMcp
         /// <summary>Every error that the game showed for the variants of a case, one line each, with the road it stands on. The report has the sums.</summary>
         private void Errors(string group, string name, string picture)
         {
+            foreach (string text in Faults.TakeCases())
+                try { File.WriteAllText(Path.Combine(m_Dir, FormattableString.Invariant($"case-{++m_Cases:000}-{FileName(name)}.txt")), text); m_Report.setup["Questions that failed"] = m_Cases + ", in the case files, for Instachange. They hold the land around the place"; } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             var angles = Faults.TakeAngles(group, name);
             if (angles.Count > 0) try { File.AppendAllText(Path.Combine(m_Dir, "angles.tsv"), string.Concat(angles)); } catch (IOException e) { Quiet.Warn("interchange batch: " + e.Message); }
             var j = Faults.TakeJoints(group, name);
