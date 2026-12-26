@@ -304,6 +304,7 @@ class Codex:
         if self.thread:
             self.send({"id": 0, "method": "thread/unsubscribe", "params": {"threadId": self.thread}})
         agent.chat, agent.session, self.thread, agent.known, agent.rules = key, None, None, None, ""
+        agent.game.event("fresh")  # the mod gives its planning guides again
         return False
 
     def once(self, job):

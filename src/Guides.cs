@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -23,6 +24,13 @@ namespace CityMcp
         public const string Interchanges = "Interchanges.md";
         /// <summary>The building style, taken out of the fixed instructions so that the player can change it.</summary>
         public const string HowToBuild = "How to build.md";
+        /// <summary>These two go with every chat. Every other guide costs nothing until it is needed: Interchanges.md goes with the search for them, and the
+        /// planning guides (all the rest, so a new file in the folder is one) before the agent plans. See Read, BeforePlan and ForPlanning.</summary>
+        private static readonly string[] s_Always = { HowToBuild, "City planning.md" };
+        /// <summary>The only planning guide that highway work needs.</summary>
+        public const string RoadDesign = "Road design.md";
+        /// <summary>The section of a planning guide that each helper of a split build gets with its area.</summary>
+        private const string AreaSection = "## Inside one area";
         private const string Prefix = "guide/";
         private static readonly object s_Lock = new object();
 
@@ -96,7 +104,7 @@ namespace CityMcp
         {
             if (Shipped.Count == 0) return "";
             var s = State();
-            return string.Join("\n\n", Shipped.Where(g => !Is(g.Key, Interchanges) && On(s, g.Key) && !own.Contains(g.Key, StringComparer.OrdinalIgnoreCase)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Value));
+            return string.Join("\n\n", Shipped.Where(g => !OnDemand(g.Key) && On(s, g.Key) && !own.Contains(g.Key, StringComparer.OrdinalIgnoreCase)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Value));
         }
 
         /// <summary>The building style for a program that connects without the chat, such as --terminal: it gets no standing instructions. With a blank line before it, or "".</summary>
@@ -110,8 +118,9 @@ namespace CityMcp
             catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return ""; }
         }
 
-        /// <summary>A player's file that goes along with the interchange search and not with the prompt.</summary>
-        internal static bool Later(string name, string city) => city == "" && Has(Interchanges) && Is(name, Interchanges);
+        private static bool OnDemand(string name) => Has(name) && !s_Always.Contains(name, StringComparer.OrdinalIgnoreCase);
+        /// <summary>A player's copy of a guide that goes along when it is needed and not with the prompt.</summary>
+        internal static bool Later(string name, string city) => city == "" && OnDemand(name);
         private static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
         private static readonly Regex s_Asks = new Regex(@"interchange|spui|single.?point|diamond|dumbbell|trumpet|clover|stack|turbine", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -129,6 +138,133 @@ namespace CityMcp
             return Give(job);
         }
 
+        // ---- the planning guides ----
+
+        /// <summary>The guides that a conversation has. Of the game's chat, and of the programs that connect without it.</summary>
+        private static readonly HashSet<string> s_Chat = new HashSet<string>(StringComparer.OrdinalIgnoreCase), s_Other = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static HashSet<string> Known(Caller who) => who == null || who.chat ? s_Chat : s_Other; // null: the agent with an API key
+        /// <summary>A conversation began that has no guide yet: a new chat, or a fresh start of a long one.</summary>
+        public static void NewTalk(bool chat = true) { lock (s_Given) (chat ? s_Chat : s_Other).Clear(); }
+
+        private static List<string> Planning() => Shipped.Keys.Where(n => OnDemand(n) && !Is(n, Interchanges)).OrderBy(n => n, StringComparer.Ordinal).ToList();
+        private static string Short(string name) => name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 3) : name;
+        /// <summary>The player's copy, else the mod's text, or "" when it is switched off.</summary>
+        private static string Used(string name) => Rules.Own(name) ?? (On(State(), name) ? Shipped[name] : "");
+
+        /// <summary>The agent asks for guides itself, best before it plans: it hears of this in the fixed instructions.</summary>
+        public static readonly Tool Read = new Tool
+        {
+            name = "read_guide", writes = false,
+            description = "The mod's guides. Without guide: all planning guides at once, City layout (centre, districts, blocks, parks, edges) and Road design (spacing of main roads, junctions, lanes, highways through a city). Read them before you plan a town, district or suburb, or several main roads, once per conversation. Not needed for small jobs. Interchanges is only for building one by hand.",
+            schema = new JObject { ["type"] = "object", ["properties"] = new JObject { ["guide"] = new JObject { ["type"] = "string", ["enum"] = new JArray(Shipped.Keys.OrderBy(n => n, StringComparer.Ordinal).Select(Short)) } }, ["required"] = new JArray() },
+            run = a => Task.FromResult<object>(Asked(Json.Str(a["guide"])))
+        };
+
+        private static object Asked(string guide)
+        {
+            var names = string.IsNullOrWhiteSpace(guide) ? Planning() : Shipped.Keys.Where(n => Is(Short(n), Short(guide.Trim()))).ToList();
+            if (names.Count == 0) throw new ToolError(string.IsNullOrWhiteSpace(guide) ? "There are no planning guides." : "There is no such guide. There are: " + string.Join(", ", Shipped.Keys.Select(Short).OrderBy(n => n, StringComparer.Ordinal)) + ".");
+            var o = new JObject();
+            foreach (string n in names) { string text = Used(n); o[Short(n)] = text == "" ? "The player switched this guide off." : text; }
+            o["note"] = "What the player says counts more.";
+            return o;
+        }
+
+        /// <summary>After an answer of read_guide: the conversation has these now.</summary>
+        private static void Got(JObject args, Caller who)
+        {
+            string guide = Json.Str(args["guide"]);
+            lock (s_Given) foreach (string n in string.IsNullOrWhiteSpace(guide) ? Planning() : new List<string> { Short(guide.Trim()) + ".md" }) Known(who).Add(n);
+        }
+
+        /// <summary>Those of names that are on and that the conversation does not have yet, as one text, or null. It counts as given.</summary>
+        private static string Missing(IEnumerable<string> names, Caller who)
+        {
+            try
+            {
+                var texts = new List<string>();
+                lock (s_Given)
+                    foreach (string n in names)
+                    {
+                        if (!Has(n) || Known(who).Contains(n)) continue;
+                        string text = Used(n);
+                        if (text == "") continue;
+                        Known(who).Add(n);
+                        texts.Add(text);
+                    }
+                return texts.Count == 0 ? null : string.Join("\n\n", texts);
+            }
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return null; }
+        }
+
+        /// <summary>
+        /// The planner did not read the guides first, so its plan comes back once, with them. After the plan is stored would be too late: the player
+        /// builds it with one click. Null when it has them, or when they are off.
+        /// </summary>
+        internal static string BeforePlan(Caller who = null)
+        {
+            string text = Missing(Planning(), who);
+            return text == null ? null : "Not stored yet: this conversation has not had the planning guides, which follow. Check your plan against them, change what does not hold up, and call propose_plan again. " +
+                "Look above all at where main roads end, at each district's centre, shops, school and park, and at power, water and sewage. What the player says counts more.\n\n" + text;
+        }
+
+        /// <summary>
+        /// For who starts on roads without having read them: with the first look or preview for highways, and with the first big street grid or
+        /// batch of main roads. Not for the helpers of a plan, whose brief has what matters. Once per conversation. Else null.
+        /// </summary>
+        internal static string ForPlanning(string tool, JObject args, Caller who)
+        {
+            if (args == null || who?.bench == true || who?.job != null) return null;
+            if (tool == Read.name) { Got(args, who); return null; }
+            string text = tool == "survey_site" || tool == "build_network" && args["dry_run"]?.Type == JTokenType.Boolean && (bool)args["dry_run"] ? Missing(new[] { RoadDesign }, who)
+                : Grid(tool, args) || MainRoads(tool, args) > 1 ? Missing(Planning(), who) : null;
+            return text == null ? null : "[The mod's planning guides, for the rest of this work. What the player says counts more:]\n" + text;
+        }
+
+        private static IEnumerable<JObject> Steps(JObject args) => (args["steps"] as JArray)?.OfType<JObject>() ?? Enumerable.Empty<JObject>();
+        private const double BigGrid = 400; // metres from corner to corner
+        private static bool Grid(string tool, JObject args)
+        {
+            if (args == null) return false;
+            if (tool == "do_steps") return Steps(args).Any(s => Grid(Json.Str(s["tool"]), s["args"] as JObject));
+            if (tool != "build_grid") return false;
+            if (args["selection"]?.Type == JTokenType.Boolean && (bool)args["selection"]) return true;
+            return args["corner"] is JArray a && args["opposite"] is JArray b && a.Count == 2 && b.Count == 2 && Number(a[0], out var x) && Number(a[1], out var z) && Number(b[0], out var u) && Number(b[1], out var v)
+                && Math.Sqrt((u - x) * (u - x) + (v - z) * (v - z)) >= BigGrid;
+        }
+        private static bool Number(JToken t, out double d) { d = 0; if (t.Type != JTokenType.Integer && t.Type != JTokenType.Float) return false; d = (double)t; return true; }
+        private static readonly Regex s_Main = new Regex(@"\b(medium|large)\b.*\broad\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static int MainRoads(string tool, JObject args)
+        {
+            if (args == null) return 0;
+            if (tool == "do_steps") return Steps(args).Sum(s => MainRoads(Json.Str(s["tool"]), s["args"] as JObject));
+            if (tool != "build_road") return 0;
+            string prefab = Json.Str(args["prefab"]) ?? "";
+            return new[] { prefab }.Concat((args["more"] as JArray)?.OfType<JObject>().Select(m => Json.Str(m["prefab"]) ?? prefab) ?? Enumerable.Empty<string>()).Count(s_Main.IsMatch);
+        }
+
+        /// <summary>For a helper's area: the part of the planning guides that is about filling one area. It ends with a line break, or is "".</summary>
+        internal static string ForArea()
+        {
+            try
+            {
+                var parts = new List<string>();
+                foreach (string n in Planning())
+                {
+                    string text = "\n" + Used(n);
+                    int at = text.IndexOf("\n" + AreaSection + "\n", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    at += AreaSection.Length + 2;
+                    int end = text.IndexOf("\n## ", at, StringComparison.Ordinal);
+                    parts.Add((end < 0 ? text.Substring(at) : text.Substring(at, end - at)).Trim());
+                }
+                return parts.Count == 0 ? "" : "[How to fill an area:]\n" + string.Join("\n", parts) + "\n[Your area:]\n";
+            }
+            catch (Exception e) { Mod.log.Warn("guides: " + e.GetType().Name); return ""; }
+        }
+
+        // ---- hints ----
+
         private const string HighwayHint = "For highways and ramps the highway tools are better: build_network for several places or junctions in one call, build_highway for one road, also a ramp partway on a highway. They work out wide bends and exact heights, and build the nearest line that fits. road_calculator only gives a price or a check first. build_road follows the ground between its points.",
             InterchangeHint = "On an existing highway, place_interchange is better than placing one by hand: it makes one to measure for the highway and the land, and joins it.",
             NoHighwayHint = " Where there is no highway yet, build the through highway first, with interchanges_at for its junctions, or the whole network with build_network; roads between interchanges that stand already often do not fit.";
@@ -143,7 +279,7 @@ namespace CityMcp
             if (args == null) return null;
             if (tool == "do_steps")
             {
-                foreach (var s in (args["steps"] as JArray)?.OfType<JObject>() ?? Enumerable.Empty<JObject>()) { string p = Pointer(Json.Str(s["tool"]), s["args"] as JObject, job, calculator); if (p != null) return p; }
+                foreach (var s in Steps(args)) { string p = Pointer(Json.Str(s["tool"]), s["args"] as JObject, job, calculator); if (p != null) return p; }
                 return null;
             }
             if (tool != "build_road" && tool != "place_building") return null;
@@ -195,7 +331,7 @@ namespace CityMcp
             {
                 bool mine = own.Contains(g.Key, StringComparer.OrdinalIgnoreCase);
                 string from = Json.Str((s["from"] as JObject)?[g.Key.ToLowerInvariant()]);
-                return new JObject { ["name"] = g.Key, ["text"] = g.Value, ["on"] = On(s, g.Key), ["own"] = mine, ["newer"] = mine && from != null && from != Mark(g.Value), ["later"] = Is(g.Key, Interchanges) };
+                return new JObject { ["name"] = g.Key, ["text"] = g.Value, ["on"] = On(s, g.Key), ["own"] = mine, ["newer"] = mine && from != null && from != Mark(g.Value), ["later"] = OnDemand(g.Key) };
             }));
         }
     }

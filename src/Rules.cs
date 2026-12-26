@@ -87,6 +87,7 @@ namespace CityMcp
                     {
                         d.text = text;
                         if (text.Trim() == "") d.why = "Empty.";
+                        else if (Guides.Later(f.Name, city)) { } // not in the prompt, so it takes no room there
                         else if (all + text.Length > MaxAll) d.why = $"Not used: all files together are longer than {MaxAll} characters.";
                         else all += text.Length;
                     }

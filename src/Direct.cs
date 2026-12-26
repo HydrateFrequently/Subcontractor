@@ -307,7 +307,7 @@ namespace CityMcp
                     // Another chat was loaded, this one got long and dear, or another maker's model cannot read it: go on from its text alone.
                     if (chat == s_Chat && form == s_Form && s_Context <= wire.LongChat(model) && expired) Chat.Note("The last prompt was more than " + (int)CacheLife.TotalMinutes + " minutes ago, so the stored conversation has run out and this prompt starts fresh from this chat's text. That is cheaper than storing all of it again.", "cost");
                     else if (chat == s_Chat && form == s_Form) Chat.Note($"The conversation reached {s_Context / 1000}k tokens, so this prompt starts a fresh one from this chat's text. That keeps each step cheap; the agent looks at the city again where it needs to.", "cost");
-                    s_Chat = chat; s_Form = form; s_Messages = new JArray(); s_Context = 0; s_Cut = false; s_Known = null; s_Rules = null;
+                    s_Chat = chat; s_Form = form; s_Messages = new JArray(); s_Context = 0; s_Cut = false; s_Known = null; s_Rules = null; Guides.NewTalk();
                     if (!string.IsNullOrEmpty(past)) text = "[Earlier in this chat:]\n" + past + "\n[New message:]\n" + text;
                     list = Rules.Standing(null, rules) + Listing(null, m["prefabs"] as JObject);
                     if (list != "") text = list + (string.IsNullOrEmpty(past) ? "[New message:]\n" : "") + text;
