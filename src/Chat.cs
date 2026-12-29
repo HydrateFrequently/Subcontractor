@@ -280,6 +280,7 @@ namespace CityMcp
                         foreach (var m in read) s_Messages.Add(new Msg { role = m.Key, text = Cut(m.Value, MaxText) });
                         Trim();
                         s_Id = old.id;
+                        Guides.NewTalk();
                         s_Logged = true;
                         s_Old = null;
                         Changed();
@@ -326,6 +327,7 @@ namespace CityMcp
                 s_Hold = false;
                 if (s_Logged) s_Old = new ChatLog.Old { id = s_Id, label = DateTime.Now.ToString("d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture) };
                 s_Id = ChatLog.NewId();
+                Guides.NewTalk();
                 s_Logged = false;
                 Push(new JObject { ["type"] = "reset" });
                 Changed();
@@ -486,6 +488,7 @@ namespace CityMcp
                     case "limits": Usage.Limits(e["windows"]); break;
                     case "status": s_Status = Cut(text, MaxStatus); break;
                     case "note": Add("cost", Cut(text, 400)); break; // a quiet line from the app, such as a fresh start of a long conversation
+                    case "fresh": Guides.NewTalk(); break; // the app started a new conversation: what the old one had read is gone
                     case "error": if (s_Busy) Add("error", text); s_Busy = false; s_Status = ""; ended = true; break;
                     case "done": s_Busy = false; s_Status = ""; ended = true; break;
                 }

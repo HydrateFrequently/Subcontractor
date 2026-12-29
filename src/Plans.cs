@@ -355,6 +355,8 @@ namespace CityMcp
                 if (s_Plan != null && s_Plan.state != "proposed" && (s_Plan.roadsBuilt || s_Plan.areas.Any(x => x.finished > 0)))
                     throw new ToolError("The player's earlier plan is partly built and still open, with Undo for each area. Nothing was stored. Ask the player to press End (or Close) on it first if they want a new plan, then call propose_plan again.");
             }
+            string unread = Guides.BeforePlan();
+            if (unread != null) throw new ToolError(unread);
             var pieces = Pieces(a["highways"] as JArray);
             var list = a["areas"] as JArray ?? (pieces.Count > 0 ? new JArray() : throw new ToolError("areas is missing."));
             if (list.Count == 0 && pieces.Count == 0) throw new ToolError("A plan needs at least one area. For a small job, build it directly instead.");
@@ -821,7 +823,7 @@ namespace CityMcp
             if (p.request != "") job["whole_plan"] = p.request;
             if (joins != null) job["join"] = JToken.FromObject(joins);
             if (contents != null) job["contents"] = JToken.FromObject(contents);
-            return AreaText
+            return AreaText + Guides.ForArea()
                 + job.ToString(Formatting.None);
         }
 

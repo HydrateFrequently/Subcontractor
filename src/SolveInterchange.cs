@@ -25,6 +25,7 @@ namespace CityMcp
         {
             string list = Fmt.S(a, "list_settings");
             if (list != null) return List(list);
+            Buildable(a["settings"] as JObject);
             bool dry = Fmt.B(a, "dry_run");
             var question = (JObject)a.DeepClone(); foreach (string mine in new[] { "dry_run", "replace_highway", "list_settings", "inside_selection" }) question.Remove(mine);
             if (Fmt.B(a, "inside_selection")) question["inside"] = await MainThreadSystem.City(() => Outline(Selection.Need().points));
@@ -36,11 +37,31 @@ namespace CityMcp
             throw new ToolError($"Nothing was built. {string.Join("; ", (lines ? refused : found.Why).Take(6).Select(x => x.TrimEnd('.')))}. {(lines ? "The lines fit, but the game refused them: clear what is in the way, or try another place, type or variant." : found.problems.Count > 0 ? "" : "No type fits with these values: give more room, another place or angle, or change the setting that the reason names.")}");
         }
 
+        /// <summary>
+        /// Instachange also makes ditches and raised land, by changing the ground when the player builds with its own tool. The game refuses such roads
+        /// from here, so it is said at once and not after a search.
+        /// </summary>
+        private static void Buildable(JObject settings)
+        {
+            if (settings == null) return;
+            Func<string, IEnumerable<double>> given = name => new[] { settings[name] }.SelectMany(x => x is JArray l ? l.AsEnumerable() : new[] { x }).Where(x => x != null && (x.Type == JTokenType.Integer || x.Type == JTokenType.Float)).Select(x => (double)x);
+            if (given("layers").Any(x => x > 4)) throw new ToolError("layers above 4, an open ditch or raised land, only works in the player's own Parametric Interchanges tool. Use 0 to 4. Nothing was done.");
+            if (given("elevation").Any(x => x < 0)) throw new ToolError("elevation below 0 digs a ditch, which only works in the player's own Parametric Interchanges tool. Use 0 or more. Nothing was done.");
+            if (given("elevation").Any(x => x > 0) && given("layers").Any(x => x > 2)) throw new ToolError("With an elevation there are no tunnels: layers 3 and 4 become open ditches, which only work in the player's own Parametric Interchanges tool. Leave out one of the two. Nothing was done.");
+        }
+
         /// <summary>The types, and the settings of those with this word in their names, in few words.</summary>
         private static object List(string word)
         {
             var all = Instachange.Describe(null); var types = (all["types"] as JArray ?? new JArray()).OfType<JObject>().ToList();
-            Func<JToken, IEnumerable<string>> lines = s => (s as JArray ?? new JArray()).OfType<JObject>().Select(x => FormattableString.Invariant($"{x["name"]}: {x["about"]}, {x["least"]} to {x["most"]}, usual {x["usual"]}"));
+            Func<JObject, string> line = x =>
+            {
+                string name = (string)x["name"], about = (string)x["about"] ?? ""; JToken least = x["least"], most = x["most"];
+                if (name == "layers") { most = 4; int more = about.IndexOf(", 5:", StringComparison.Ordinal); if (more > 0) about = about.Substring(0, more); } // the rest only the player's own tool can build, see Buildable
+                if (name == "elevation") least = 0;
+                return FormattableString.Invariant($"{name}: {about}, {least} to {most}, usual {x["usual"]}");
+            };
+            Func<JToken, IEnumerable<string>> lines = s => (s as JArray ?? new JArray()).OfType<JObject>().Select(line);
             var mine = types.Where(t => ((string)t["name"] ?? "").IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0).SelectMany(t => lines(t["settings"])).Distinct().ToArray();
             return new { types = types.Select(t => new { name = t["name"], junction = t["junction"], about = t["about"], angles = $"{t["least"]}-{t["most"]}", weaves = (bool?)t["weaves"] == true ? true : (bool?)null }).ToArray(), of_type = mine.Length == 0 ? null : mine, general = lines(all["settings"]).ToArray() };
         }
@@ -89,11 +110,11 @@ namespace CityMcp
                 var b = await Tools.Build(new BuildOp { kind = OpKind.Courses, courses = courses, dryRun = dry, show = kShow, prepare = op => Replace(op, gone) });
                 if (!b.ok) { refused.Add($"{plan.type} ({plan.Size:0} m): {string.Join(", ", Few(b.errors, 3))}"); continue; }
                 var off = dry ? default : await Courses.Reached(courses);
-                string dark = dry ? null : await Lights(LightsOf(plan));
+                string dark = dry ? null : await Lights(LightsOf(plan)), needless = dry ? null : await Lights(DarkOf(plan), true);
                 return new
                 {
                     ok = true, dry_run = dry ? true : (bool?)null, plan.type, made_by = "Instachange", plan.about, size_m = plan.size_m.Select(x => Math.Round(x)).ToArray(), b.cost, highest_road_m = Math.Round(plan.highest_road_m), tightest_ramp_m = Math.Round(plan.tightest_ramp_m),
-                    plan.settings_used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = plan.steeper ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = plan.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null, traffic_lights = dark ?? (dry || plan.lights.Count == 0 ? null : "set"),
+                    plan.settings_used, replaced_segments = gone.Count, zoned_buildings_demolished = b.zoned > 0 ? b.zoned : (int?)null, steeper_than_usual = plan.steeper ? "ramps up to 9 %, highways up to 6 %: nothing fits with less" : null, weaves = plan.weaves ? true : (bool?)null, heights_off_by_at_most_m = dry ? (double?)null : Math.Round(off.off, 1), nodes_missing = off.lost > 0 ? off.lost : (int?)null, traffic_lights = dark ?? (dry || plan.lights.Count == 0 ? null : "set"), needless_lights = needless,
                     others = found.plans.Where(p => p.type != plan.type).GroupBy(p => p.type).Select(g => g.First()).Take(4).Select(p => new { p.type, size_m = Math.Round(p.Size), highest_road_m = Math.Round(p.highest_road_m) }).ToArray(),
                     ends = b.ends, created = b.created, warnings = b.warnings, refused = refused.Count > 0 ? refused.Take(5).ToArray() : null,
                     note = dry ? "Nothing was built. The player sees the plan for a minute, or until they click. Change it with solve_interchange, its type and settings; list_settings names them." + (older > 0 && !agreed ? $" Building it replaces {older} highway segments from before your work: ask the player, then add replace_highway true." : "") + (b.zoned > 0 ? $" It demolishes {b.zoned} zoned buildings: tell the player." : "")
@@ -121,6 +142,7 @@ namespace CityMcp
 
         private static float3 P(double[] p) => new float3((float)p[0], (float)p[1], (float)p[2]);
 
+        internal static List<float3> DarkOf(Instachange.Plan plan) => plan.no_lights.Select(i => P(plan.nodes[i].at)).ToList();
         internal static List<float3> LightsOf(Instachange.Plan plan) => plan.lights.Select(i => P(plan.nodes[i].at)).ToList();
 
         /// <summary>A plan as an interchange that stands at its place, for build_network. Null and why not: then the city changed. On the main thread.</summary>
@@ -138,22 +160,22 @@ namespace CityMcp
             var there = plan.nodes.Where(n => n.joins != null).Select(n => P(n.at)).ToList();
             var t = d.layout.Across(there); if (t == null) { why = "its open ends could not be read"; return null; }
             float2 lo = d.layout.nodes[0].xz, hi = lo; foreach (var n in d.layout.nodes) { lo = math.min(lo, n.xz); hi = math.max(hi, n.xz); }
-            return new Interchange.Placed { design = d, courses = courses, gone = new HashSet<Entity>(gone), through = t, pose = new Layout.Pose(t, t.centre, t.Axis, t.a.Y, t.b.Y), at = (lo + hi) / 2f, dir = t.Axis, lights = LightsOf(plan) };
+            return new Interchange.Placed { design = d, courses = courses, gone = new HashSet<Entity>(gone), through = t, pose = new Layout.Pose(t, t.centre, t.Axis, t.a.Y, t.b.Y), at = (lo + hi) / 2f, dir = t.Axis, lights = LightsOf(plan), dark = DarkOf(plan) };
         }
 
-        /// <summary>Gives junctions traffic lights, in the same undo step as the roads. Null, or what went wrong: the roads stay either way.</summary>
-        internal static async Task<string> Lights(List<float3> at)
+        /// <summary>Gives junctions traffic lights, or with away takes those that the game put there, in the same undo step as the roads. Null, or what went wrong: the roads stay either way.</summary>
+        internal static async Task<string> Lights(List<float3> at, bool away = false)
         {
             if (at.Count == 0) return null;
             try
             {
-                string service = await MainThreadSystem.City(() => RoadServices.Lights()); if (service == null) return "not set: this city has no traffic lights unlocked yet";
+                string service = await MainThreadSystem.City(() => RoadServices.Lights()); if (service == null) return away ? null : "not set: this city has no traffic lights unlocked yet";
                 var ids = await MainThreadSystem.City(() => at.Select(p => Courses.NodeAt(p, 14f)).Where(n => n != Entity.Null).Select(n => Fmt.Id(n)).Distinct().ToList());
-                if (ids.Count < at.Count) return "not set: the junction was not found";
-                var r = JObject.FromObject(await RoadServices.Run(new JObject { ["service"] = service }, ids, Tools.Build));
-                return (bool?)r["ok"] == true ? null : "not set: " + Fmt.Cut(r["failed"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "no reason given", 200);
+                string not = away ? "not removed: " : "not set: "; if (ids.Count < at.Count) return not + "the junction was not found";
+                var r = JObject.FromObject(await RoadServices.Run(new JObject { ["service"] = service, ["remove"] = away }, ids, Tools.Build));
+                return (bool?)r["ok"] == true ? null : not + Fmt.Cut(r["failed"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "no reason given", 200);
             }
-            catch (ToolError e) when (!e.halt) { return "not set: " + Fmt.Cut(e.Message, 200); }
+            catch (ToolError e) when (!e.halt) { return (away ? "not removed: " : "not set: ") + Fmt.Cut(e.Message, 200); }
         }
 
         /// <summary>A few errors that stand for all: one of each kind before a second one of any.</summary>

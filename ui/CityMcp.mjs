@@ -252,7 +252,7 @@ function Rules({ onBack }) {
   const guides = (r.guides || []).map((g) => h("div", { key: "guide/" + g.name, className: "citymcp-row citymcp-item", style: wide(IN_LIST) },
     h("div", { className: "citymcp-text" }, g.name, h("div", { className: "citymcp-dim" },
       g.own ? "You use your own copy, below." + (g.newer ? " The mod has a newer text: read it here, or remove your copy to use it." : "")
-        : !g.on ? "Off" : g.later ? "On, sent when the agent looks for interchanges" : g.name === "How to build.md" ? "On. The agent's building style: edit it to change how it builds." : "On")),
+        : !g.on ? "Off" : g.name === "Interchanges.md" ? "On, sent when the agent looks for interchanges" : g.later ? "On, sent when the agent plans a district or main roads" : g.name === "How to build.md" ? "On. The agent's building style: edit it to change how it builds." : "On")),
     h("div", { className: "citymcp-row" }, g.own ? act("Read", () => open({ name: g.name, text: g.text, read: true }))
       : [h(React.Fragment, { key: "edit" }, act("Edit", () => open({ name: g.name, text: g.text, was: null, city: "", guide: true }))),
         h(React.Fragment, { key: "switch" }, act(g.on ? "Turn off" : "Turn on", () => trigger(G, "switchGuide", JSON.stringify({ name: g.name, on: !g.on }))))])));

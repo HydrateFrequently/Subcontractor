@@ -3,7 +3,7 @@
 Use this when the player leaves the choice open. Where it differs from the city planning guide, this file counts.
 
 New highways with junctions go through build_network in one call, which also makes the interchanges. On a highway that stands already, use place_interchange and let it choose the type. Both make them to measure for the place with the Instachange mod, also slanted and on bends, and take a ready-made one only where that finds none. Name a type only when the player asks for one. The tables are for deciding what should meet where, and for interchanges that you build by hand.
-solve_interchange does the same with every size and angle open to you: use it for two new highways that cross, or when the player asks for a certain size, angle or look.
+solve_interchange does the same with every size and angle open to you: use it for two new highways that cross, or when the player asks for a certain size, angle or look. With existing_road it takes the place of a crossing that is there already, and with star that of a junction.
 
 ## Rules
 - Avoid weaving. It happens when traffic joining a road and traffic leaving it must cross lanes over a short stretch, usually an on-ramp followed closely by an off-ramp. Prefer types without it.

@@ -31,7 +31,7 @@ namespace CityMcp
         internal static Tool Find(string name) => s_Tools.TryGetValue(name ?? "", out var t) ? t : null;
 
         /// <summary>In one order for the whole session: another order would make the agent's service read all of them again at full price.</summary>
-        private static readonly Tool[] s_List = Tools.All().Where(t => t != null).Concat(new[] { Jobs.Wait }).ToArray();
+        private static readonly Tool[] s_List = Tools.All().Where(t => t != null).Concat(new[] { Guides.Read, Jobs.Wait }).ToArray();
         private static readonly Dictionary<string, Tool> s_Tools = s_List.ToDictionary(t => t.name);
 
         /// <summary>For the job log: every finished tool call with its arguments, answer and time in ms.</summary>
@@ -51,7 +51,7 @@ namespace CityMcp
             "A highway network or any highway with a junction: survey_site when places are unclear, then one build_network with named places and which joins which; look at its picture, then build by its number. Never work out bends, heights or ramp places; no propose_plan for highway-only work. " +
             "One highway or ramp: build_highway builds the nearest line that fits. Interchanges are made to measure by the Instachange mod, inside these tools: one on an existing highway with place_interchange, one with a certain size or look, or between two new highways, with solve_interchange. Prefer that to stamps and to ramps by hand. " +
             "Pillars over roads are placed by the mod: don't split ramps for them. Tell the player any past_targets. " +
-            "For a suburb, a district or other big build with several purposes over hundreds of metres, call propose_plan, when you have it, instead of building, then end your reply. Build everything smaller directly, also in a big selection. " +
+            "For a suburb, a district or other big build with several purposes over hundreds of metres, first call read_guide, then propose_plan, when you have it, instead of building, and end your reply. Without propose_plan, and before several main roads, read_guide first too. Build everything smaller directly, also in a big selection. " +
             "Each build checks itself (a road that fails half way is removed) and one undo_last takes back the whole call. When the player wants something undone, use that, not demolition. Use dry_run only for a price the player asks about, to compare interchange types, or before what undo cannot bring back, such as terraforming. Undo cannot bring back demolished roads either: before you bulldoze roads older than your work, ask the player, unless their message asks for that demolition. Your own new roads from this job you may remove freely. " +
             "Every step rereads the whole chat, so do much per step: make independent look-ups together, give get_entity several ids, build several roads or buildings in one call with more, or roads, zoning and buildings with do_steps. " +
             "A failed build returns the game's own error names. In a list of ids, the ones that worked stay. One zone cell is 8 m. Building costs the city money. " +
@@ -78,6 +78,7 @@ namespace CityMcp
             switch (method)
             {
                 case "initialize":
+                    if (!chat) Guides.NewTalk(false); // the chat's app does this with every prompt, also in a conversation that goes on
                     string v = Json.Str(p["protocolVersion"]);
                     return Ok(id, new JObject
                     {
@@ -215,7 +216,7 @@ namespace CityMcp
                     if (img.note != null) content.Add(Text(img.note));
                 }
                 else content.Add(Text(JsonConvert.SerializeObject(result, Formatting.None, s_Json)));
-                string guide = Guides.ForSearch(tool.name, args, who?.job) ?? Guides.Pointer(tool.name, args, who?.job, Find("road_calculator") != null);
+                string guide = Guides.ForSearch(tool.name, args, who?.job) ?? Guides.ForPlanning(tool.name, args, who) ?? Guides.Pointer(tool.name, args, who?.job, Find("road_calculator") != null);
                 if (guide != null) content.Add(Text(guide));
                 return new JObject { ["content"] = content };
             }
