@@ -84,7 +84,7 @@ namespace CityMcp
                     {
                         ["protocolVersion"] = Versions.Contains(v) ? v : Versions[0],
                         ["capabilities"] = new JObject { ["tools"] = new JObject() },
-                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.5.0" },
+                        ["serverInfo"] = new JObject { ["name"] = "Subcontractor", ["version"] = "0.5.1" },
                         ["instructions"] = chat ? Instructions : Instructions + Guides.Style() // the chat sends the guides with the prompt
                     });
                 case "ping": return Ok(id, new JObject());
