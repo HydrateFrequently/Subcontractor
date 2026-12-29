@@ -31,3 +31,5 @@ publish.sh
 # Notes that stay on this computer
 TODO.md
 test-runs/
+# Sheets to look at, which the art scripts write
+art/*.png
