@@ -3,8 +3,8 @@
 name: Windows app
 on:
   push:
-    branches: [wip-0.3.0, main]
-    paths: [bridge/**, tests/test_windows.py, tests/Stub.cs, src/**, .github/workflows/windows.yml]
+    branches: [main]
+    paths: [bridge/**, tests/test_windows.py, tests/Stub.cs, tests/run.sh, src/**, .github/workflows/windows.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,10 @@ jobs:
           $facade = Get-ChildItem "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.*\Facades\netstandard.dll" | Sort-Object FullName | Select-Object -Last 1
           New-Item -ItemType Directory -Force stub | Out-Null
           Copy-Item $json stub/
-          $src = "HttpServer,Mcp,Chat,Direct,Wires,ChatLog,Pairing,Work,Fee,Jobs,Undo,Contract,Usage,Agents,Models,Rules".Split(",") | ForEach-Object { "src/$_.cs" }
+          # The same source files as in tests/run.sh, so that the two lists cannot differ.
+          $list = [regex]::Match((Get-Content -Raw tests/run.sh), 'Stub\.cs" "\$s"/\{([^}]+)\}')
+          if (-not $list.Success) { throw "tests/run.sh has no list of source files for Stub.cs" }
+          $src = $list.Groups[1].Value.Split(",") | ForEach-Object { "src/$_.cs" }
           & $csc -nologo -langversion:latest -unsafe -nowarn:0649,1701,1702 -out:stub/stub.exe "-r:$json" -r:System.Numerics.dll -r:System.Net.Http.dll "-r:$($facade.FullName)" tests/Stub.cs @src
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Test the app
