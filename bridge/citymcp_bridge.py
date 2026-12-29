@@ -906,6 +906,7 @@ class Agent:
         resumed = self.session
         if not resumed:
             self.known, self.rules, self.long = None, "", 0
+            self.game.event("fresh")  # the mod gives its planning guides again
         job.text = self.selected(job) + job.typed  # again on a second try
         before = standing(self.rules, job.rules) + listing(self.known, job.prefabs) + (f"[Earlier in this chat:]\n{job.past}\n" if job.past and not resumed else "")
         if job.agent:

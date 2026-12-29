@@ -9,6 +9,8 @@ Subcontractor is under the GPL-3.0 (see LICENSE). Parts of it follow methods fro
 
 The guide `guides/Interchanges.md` was written in our own words, with facts from the Wikipedia articles [Interchange (road)](https://en.wikipedia.org/wiki/Interchange_(road)) and [Grade separation](https://en.wikipedia.org/wiki/Grade_separation). Its curve sizes start from the numbers in the Steam guide [Advanced Interchange Geometry](https://steamcommunity.com/sharedfiles/filedetails/?id=495789494) by Koesj.
 
+The guides `guides/Road design.md` and `guides/City layout.md` were written in our own words, for this game. `Road design.md` uses facts from *A Policy on Geometric Design of Highways and Streets* (AASHTO, 2001) and the *Manual on Uniform Traffic Control Devices* (US Federal Highway Administration, 2009). `City layout.md` uses ideas from *Town Planning in Practice* (Raymond Unwin), *Garden Cities of To-morrow* (Ebenezer Howard), *Manual for Streets* (UK Department for Transport, 2007) and the *Global Street Design Guide* (Global Designing Cities Initiative). None of them is copied, and none of their publishers has anything to do with this mod.
+
 The MIT licence of those two mods:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:

@@ -1,11 +1,11 @@
-# Subcontractor 0.5.0
+# Subcontractor 0.5.1
 
 Subcontractor brings agentic interaction to Cities: Skylines II. Your imagination and the AI's capabilities are the limit.
 
 A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-game chat window.
 **Early version.** Use a city you can afford to lose; the mod makes a backup save before the agent's first change.
 - **Played on Linux.** Building, moving, zoning, big builds in areas, interchanges, undo and the office with its protest were tested in the game.
-- **Not tested in the game yet**, among smaller things: a real Windows PC, OpenAI's real service (Codex sign-in or API key), local models, joining an open Claude Code or Codex session, standing instructions, the switch for the office requirement, and loading a save without the mod.
+- **Not tested in the game yet**, among smaller things: what is new in 0.5.1 (the two planning guides, interchanges on two-way highways, in place of a junction or mirrored, taking away needless traffic lights, and work with Parametric Interchanges 0.2.0), a real Windows PC, OpenAI's real service (Codex sign-in or API key), local models, joining an open Claude Code or Codex session, standing instructions, the switch for the office requirement, and loading a save without the mod.
 
 **Needs the mod Parametric Interchanges**, called Instachange before its version 0.2.0 and in these texts. It works out the interchanges. Without it Subcontractor loads, but no prompt starts and no tool works; the window says what is missing.
 
@@ -157,7 +157,7 @@ Click the page at the top right of the chat window (**Instructions**, also in **
 - There is one set for all cities, and each city can have its own. The agent gets both, and the city's own files count more. This works with the app and with an API key.
 - A city is known by the id that the game keeps in its saves, so its files stay with it when you rename it, and two cities with one name stay apart. All saves of one city share them, also when you play on from an old one.
 - A change counts from the next prompt. Your prompt counts more than the files.
-- **Guides from the mod**: `How to build.md` (the agent's building style: ready-made layouts, street grids, utilities), `City planning.md` (roads, zoning, industry, utilities) and `Interchanges.md` come with the mod and are on from the start, for people who write no instructions. Your own files count more. **Turn off** switches one off; **Edit** makes your own copy, which updates never change, and the list says when the mod has a newer text. The interchange guide is sent only when the agent looks for ready-made interchanges, or when none fits and it may build one by hand.
+- **Guides from the mod**: `How to build.md` (the agent's building style: ready-made layouts, street grids, utilities), `City planning.md` (roads, zoning, industry, utilities), `Interchanges.md`, `City layout.md` and `Road design.md` come with the mod and are on from the start, for people who write no instructions. Your own files count more. **Turn off** switches one off; **Edit** makes your own copy, which updates never change, and the list says when the mod has a newer text. The interchange guide is sent only when the agent looks for ready-made interchanges, or when none fits and it may build one by hand. `City layout.md` (centres, districts, blocks, parks, edges) and `Road design.md` (spacing of main roads, junctions, lanes, highways through a city) cost nothing in small jobs: the agent reads them before it plans a district, a town or several main roads, and a plan made without them is sent back once. Each helper gets the short part of `City layout.md` about filling one area.
 - **Fixed parts**, at the end of the list, show the rest of what the agents are told: their role, how the tools work, and what protects your city, such as asking before demolishing roads. You can read these but not change them.
 - They are plain files in `ModsData/CityMcp/instructions`, so you can also edit them there. The files of a city are in `cities`, in a folder with its name and id: rename that folder if you like, but keep the id at the end. Other folders are not read. A guide is a file there only when you made your own copy.
 - At most 20 files, 8,000 characters each and 24,000 together; when there is too much, the city's own files are kept first. The list says when a file is not used. Claude reads them once per chat, so long files cost tokens.

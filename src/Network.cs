@@ -227,7 +227,7 @@ namespace CityMcp
                 if (n.existing)
                 {
                     if (!Nearest(n, out string id, out float t)) return null;
-                    var m = Mainline.Find(id, t); return NetPlan.Side(n, n.legs, m.dir, out second) ? Interchange.Question(m, id, t, n.joins, second, type, crossing) : null;
+                    var m = Mainline.Find(id, t); if (m.twin == null) return null; return NetPlan.Side(n, n.legs, m.dir, out second) ? Interchange.Question(m, id, t, n.joins, second, type, crossing) : null;
                 }
                 if (n.joins == "road_ends" || !NetPlan.Directions(n, out first, out second)) return null;
                 var q = new JObject { ["junction"] = n.joins, ["at"] = new JArray(n.at.x, n.at.y), ["heading_deg"] = NetPlan.Compass(first), ["second_heading_deg"] = NetPlan.Compass(second), ["prefab"] = k.kind.name, ["carriageway_gap"] = math.min(net.road.gap, 80f) };
@@ -487,6 +487,8 @@ namespace CityMcp
                 var warnings = r.warnings ?? new List<string>();
                 string dark = await SolveInterchange.Lights(k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().SelectMany(f => f.lights).ToList());
                 if (dark != null) warnings.Add("Traffic lights " + dark + ".");
+                string needless = await SolveInterchange.Lights(k.net.nodes.Select(n => n.chosen?.game).OfType<Interchange.Placed>().SelectMany(f => f.dark).ToList(), true);
+                if (needless != null) warnings.Add("Needless traffic lights " + needless + ".");
                 if (got.off > 0.5f) warnings.Add($"The game built some places up to {got.off:0.0} m higher or lower than planned.");
                 if (got.lost > 0) warnings.Add($"{got.lost} ends of its pieces are not where they were planned. Look at the network with map_image.");
                 if (r.zoned > 0) warnings.Add($"It demolished {r.zoned} zoned buildings, and undo_last cannot bring those back: tell the player how many.");

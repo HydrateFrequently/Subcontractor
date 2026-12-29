@@ -21,6 +21,7 @@ namespace Instachange {
    if (question.Contains("\"wrong\"")) return "{\"ok\":false,\"plans\":[],\"problems\":[{\"code\":\"question\",\"text\":\"no such junction\"},{\"code\":\"place\",\"text\":\"no such highway\"}]}";
    if (question.Contains("\"none\"")) return "{\"ok\":false,\"plans\":[],\"refused\":[{\"type\":\"Full Y\",\"code\":\"too_short\",\"text\":\"A- is 26 m too short\",\"missing_m\":26}],\"faults\":[\"Pinavia\"]}";
    if (question.Contains("\"nowhere\"")) return "{\"ok\":true,\"plans\":[" + kPlan.Replace("\"to\":1", "\"to\":9") + "]}";
+   if (question.Contains("\"dark\"") || question.Contains("\"dark nowhere\"")) return "{\"ok\":true,\"plans\":[" + kPlan.Replace("\"nodes\":", "\"no_lights\":[" + (question.Contains("nowhere") ? 9 : 0) + "],\"ends\":[{\"setting\":\"x\"}],\"extremes\":{\"loop\":1.5},\"nodes\":") + "]}";
    if (question.Contains("\"garbage\"")) return "no";
    if (question.Contains("\"breaks\"")) throw new InvalidOperationException("broken");
    better("garbage"); better("{\"ok\":true,\"plans\":[" + kPlan + "]}");
