@@ -7,7 +7,7 @@ A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-g
 - **Played on Linux.** Building, moving, zoning, big builds in areas, interchanges, undo and the office with its protest were tested in the game.
 - **Not tested in the game yet**, among smaller things: a real Windows PC, OpenAI's real service (Codex sign-in or API key), local models, joining an open Claude Code or Codex session, standing instructions, the switch for the office requirement, and loading a save without the mod.
 
-**Needs the mod Parametric Interchanges** (id 174177, called Instachange before its version 0.2.0, and still in messages of this mod). It works out the interchanges. Without it Subcontractor loads, but no prompt starts and no tool works; the window says what is missing.
+**Needs the mod Parametric Interchanges**, called Instachange before its version 0.2.0 and in these texts. It works out the interchanges. Without it Subcontractor loads, but no prompt starts and no tool works; the window says what is missing.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
@@ -108,10 +108,10 @@ The game normally joins a new road with the straight one it continues. For the a
 - Transit: it places stops beside roads and makes lines through stops and platforms, with colour, schedule, ticket price and number of vehicles. A line can only use stops; points on the way are not supported. Vehicle models are chosen by the game.
 
 ## Highways and interchanges
-- `build_network` builds a whole highway network in one call. The agent names the places and says which joins which; the mod lays the highways round water and hills, makes the interchanges to measure with Parametric Interchanges, and works out bends, heights and bridges. A preview shows a picture, the price and what does not fit, with an offer where there is one. One undo takes all of it back.
+- `build_network` builds a whole highway network in one call. The agent names the places and says which joins which; the mod lays the highways round water and hills, makes the interchanges to measure with Instachange, and works out bends, heights and bridges. A preview shows a picture, the price and what does not fit, with an offer where there is one. One undo takes all of it back.
 - `save_blueprint` keeps an interchange that you built yourself, so that the agent can place it again elsewhere.
 - `check_traffic` says which open ends reach each other, which directions are missing, and where traffic is slow.
-- `place_interchange` puts an interchange on an existing highway: Parametric Interchanges makes one to measure for the lanes and the land, and Subcontractor replaces that stretch and joins both sides. Where Parametric Interchanges finds none, or the game refuses it, the mod takes a ready-made one that fits. Its answer names other types that fit, so the agent can look first with `dry_run` and then build the one it chooses. Undoing a placed interchange gives no money back.
+- `place_interchange` puts an interchange on an existing highway: Instachange makes one to measure for the lanes and the land, and Subcontractor replaces that stretch and joins both sides. Where Instachange finds none, or the game refuses it, the mod takes a ready-made one that fits. Its answer names other types that fit, so the agent can look first with `dry_run` and then build the one it chooses. Undoing a placed interchange gives no money back.
 - `solve_interchange` does the same with every size and angle open to the agent, also for two new highways that cross.
 - `build_highway` builds both carriageways through a few rough points: straight lines with wide bends, as level as the land allows, with bridges over water and roads. It can start and end at open ends, such as those of an interchange, named by a place near them. When the line does not fit, it builds the nearest one that does and says what is different.
 - `road_calculator` says, without building, whether a highway or ramp fits between two places or from partway on a highway, with its price, bends, slope and the roads it crosses. When it does not fit, it gives one way that does, or how far an interchange has to move.
@@ -220,7 +220,7 @@ The AI's cost is paid from the city's money. Set `"hardmode": true` in `ModsData
 Points on the way of a transit line, choice of vehicle models, painting of natural resources, and the map editor.
 
 ## Build and test
-`CityMcp.csproj` compiles with no Unity editor (`dotnet build -c Release`, with the game's managed DLLs found through the toolchain's environment variables); the build and publish scripts stay on the author's computer. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game, with a stand-in for Parametric Interchanges. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
+`CityMcp.csproj` compiles with no Unity editor (`dotnet build -c Release`, with the game's managed DLLs found through the toolchain's environment variables); the build and publish scripts stay on the author's computer. `tests/run.sh` runs the server, login, attacks, bridge and map maths outside the game, with a stand-in for Instachange. `tests/test_windows.sh` runs the app with Python for Windows in Wine. `tests/test_ui.py` tests the chat window in headless Chromium with the game's own UI library. `tests/test_window.py` tests the app's window and tray icon on a Linux desktop.
 
 ## License
 GPL-3.0, see [LICENSE](LICENSE). The font `ui/CityMcpMono.ttf` is DejaVu Sans Mono under its own license, see `ui/CityMcpMono-LICENSE.txt`. The protest signs are lettered in Permanent Marker by Font Diner, under the Apache License 2.0, see `art/fonts/LICENSE.txt`.
