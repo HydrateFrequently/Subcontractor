@@ -10,11 +10,11 @@ Subcontractor adds an AI agent to Cities: Skylines II. It builds roads, street g
 
 It acts only when asked, can be kept inside a selected area, and follows the game's own costs, unlocks and placement checks. It can undo its own latest changes.
 
-**Needs the mod Instachange**, which works out the interchanges. Without it the agent does not start, and the window says so.
+**Needs the mod Parametric Interchanges** (formerly Instachange), which works out the interchanges. Without it the agent does not start, and the window says so.
 
 ## New in 0.5.0
 - Big builds in areas: a big selection is split into numbered parts, the agent proposes a plan, and helpers build the areas (each up to 1.2 km across), up to four at once
-- A whole highway network in one call: routes round water and hills, interchanges made to measure by Instachange, one preview with picture and price, one undo
+- A whole highway network in one call: routes round water and hills, interchanges made to measure by Parametric Interchanges, one preview with picture and price, one undo
 - Highways through a few points, a calculator for whether a road fits, ramps that leave or join partway, and traffic checks
 - Shift+click on the map writes Point A, B, C into the prompt, with markers on the map
 - Guides that come with the mod, among them the agent's building style, which you can change
@@ -86,7 +86,7 @@ Subcontractor is a fan project. It is not made or endorsed by Anthropic, Colossa
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
   <ModVersion Value="0.5.0" />
-  <Dependency Id="174177" DisplayName="Instachange" />
+  <Dependency Id="174177" DisplayName="Parametric Interchanges" />
   <GameVersion Value="1.7.*" />
   <!-- At most 1000 characters. The publishing tool shows the possible AiTag values when one is wrong. -->
   <Disclosure>Subcontractor lets an AI agent act in the game, through the player's own Claude API key, Claude Code, an OpenAI API key, OpenAI's Codex, or a model on the player's own computer (Colibri, llama.cpp, Ollama). The mod's code and texts were written with Claude, an AI model by Anthropic, directed by the author.</Disclosure>

@@ -82,6 +82,8 @@ namespace CityMcp
             public Layout.Pose pose;
             /// <summary>Junctions that get traffic lights once it is built. Only those from Instachange have some.</summary>
             public List<float3> lights = new List<float3>();
+            /// <summary>Junctions that get none, although the game would put them there.</summary>
+            public List<float3> dark = new List<float3>();
             internal List<(Course course, float2 skip, float width)> check = new List<(Course, float2, float)>();
             public bool Tight => bend < kHighway;
         }
@@ -383,7 +385,7 @@ namespace CityMcp
         /// </summary>
         internal static JObject Question(Mainline m, string id, float t, string joins, float2 side, string type, string crossing)
         {
-            if (joins == "road_ends" || m.twin == null) return null;
+            if (joins == "road_ends") return null; // a highway with both directions on one road is fine too
             var q = new JObject { ["junction"] = joins, ["highway"] = id, ["t"] = t, ["second_heading_deg"] = NetPlan.Compass(side) };
             if (type != null) q["type"] = type;
             if (joins == "road_crosses" && crossing != null) q["crossing_road"] = crossing;
@@ -422,7 +424,7 @@ namespace CityMcp
                 List<Design> from;
                 if (made)
                 {
-                    if (m.twin == null) { whyNoMade = "An interchange is made to measure only on a highway with two carriageways."; return new List<Placed>(); }
+                    if (m.twin == null) { whyNoMade = "Parametric Interchanges found none, and the other interchanges made to measure need a highway with two carriageways."; return new List<Placed>(); }
                     from = MadeRoads.For(joins, m.mine.kind, m.Gap, crossing, out whyNoMade).Where(d => d.size <= max && (MadeRoads.Any(prefab) || prefab == null || d.name.Equals(prefab, StringComparison.OrdinalIgnoreCase)) && words.All(d.name.ToLowerInvariant().Contains)).ToList();
                     if (from.Count == 0 && whyNoMade == null && onlyMade) whyNoMade = $"No interchange made to measure is at most {max:0} m large{(MadeRoads.Any(prefab) ? "" : $" and named \"{prefab}\"")} for this.";
                 }

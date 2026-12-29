@@ -9,12 +9,12 @@ A Cities: Skylines II mod that runs an MCP server inside the game, plus one in-g
 - Tested in the game during 0.5.0: big builds in areas with Haiku helpers, points on the map with their markers and **Clear markers**, map pictures for the agent, the standard test with its highways, ramps and even slopes, and interchanges from Instachange.
 - Not tested in the game yet: the message when it is missing, the Subcontractor page in the game's Options (switching off the office requirement), the choice between interchange types with `dry_run`, the fix that keeps an open Pick or area tool from holding up the agent's builds, waving protest signs, rows of single trees (`row_to`), the parallel road option, points measured from an existing road (`rel`), a save loaded without the mod, standing instructions (for all cities and per city), the Agent choices, joining an open Claude Code or Codex session, OpenAI's real service (Codex sign-in or API key), local models, and the game on a real Windows PC. The rest is tested outside the game.
 
-**Needs the mod Instachange.** It works out the interchanges. Without it Subcontractor loads, but no prompt starts and no tool works; the window says what is missing.
+**Needs the mod Parametric Interchanges**, called Instachange before its version 0.2.0 and in these texts. It works out the interchanges. Without it Subcontractor loads, but no prompt starts and no tool works; the window says what is missing.
 
 Built for game version 1.7.0f1. Its files and folders are still named `CityMcp`.
 
 ## Use
-1. Subscribe to **Subcontractor** (id 173110) and **Instachange** on Paradox Mods, start the game and load a city. The mod puts its companion app in `ModsData/CityMcp/app` in the game's user data.
+1. Subscribe to **Subcontractor** (id 173110) and **Parametric Interchanges** (id 174177) on Paradox Mods, start the game and load a city. The mod puts its companion app in `ModsData/CityMcp/app` in the game's user data.
    Developers: build `CityMcp.csproj` with the game's modding toolchain (see below), then copy `dist/CityMcp` to the local `Mods` folder; do not use that together with the subscribed mod, or the game loads two copies.
 2. Choose how the agent connects:
    - **API key:** nothing to install. Make a key for the Claude API in the Claude Console, in a workspace of its own with a monthly spend limit. In the game, click **Agent**, then **Use API key**, and paste it. You pay for the use. The window shows the cost, and the agent stops at 2 dollars per game start until you allow more (`spendLimitUsd` in `ModsData/CityMcp/config.json`, 0 is no limit). An answer that is already running is finished, so the cost can go a little over. The shown cost is calculated from list prices; the Claude Console has the real one. The mod knows the prices of the models in its list.
