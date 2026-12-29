@@ -65,7 +65,9 @@ def shot(name):
     time.sleep(0.5); w = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Subcontractor$"], capture_output=True, text=True).stdout.split()
     if w: subprocess.run(["import", "-silent", "-window", w[-1], str(shots / (name + ".png"))], timeout=10)
 def press(n):
-    b = until(lambda: len(x := look()["buttons"]) > n and x)
+    def still():  # the window redraws every 0.2 s and moves its buttons when its text changes: a click between two layouts would miss
+        x = look()["buttons"]; time.sleep(0.3); return len(x) > n and x == look()["buttons"] and x
+    b = until(still)
     if b: l, t, r, o = b[n]; look([(l + r) // 2, (t + o) // 2])  # from inside Wine: the invisible screen takes no clicks from other programs
 alive = lambda: beat.exists() and time.time() - beat.stat().st_mtime < 1
 def pair(answer, name):
